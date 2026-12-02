@@ -5,7 +5,8 @@ import { initializeDatabase, SCHEMA_VERSION } from './db/schema';
 import { APP_NAME, resolveVersionPolicy } from './version';
 import { authMiddleware } from './middleware/auth';
 import { scopeGuard } from './middleware/scope';
-import { validateAccessToken } from './auth';
+import { validateAccessToken, createAccessToken } from './auth';
+import { setSelfCall } from './mcp/transaction-service';
 import { spaMiddleware } from './middleware/spa';
 import { processBackupSchedule } from './services/backup-scheduler';
 import { initLogger, serverLogger } from './lib/logger';
@@ -77,7 +78,40 @@ type Variables = {
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
+/**
+ * 安装 MCP 工具「自调用 write 路由」默认实现（移植缺口修复）：
+ * transaction-service 的 selfCallAdapter 默认抛 'selfCall not configured'，
+ * 此前只有测试注入 mock —— 生产上 cron 周期规则入账、MCP 写入工具全部失败。
+ *
+ * 实现方式：进程内 app.fetch（同 isolate 直接调用 Hono 应用）——
+ * 不依赖公开域名、fork 用户零配置，比 HTTP 自调用少一跳。
+ */
+function installDefaultSelfCall(env: { JWT_SECRET?: string }) {
+  setSelfCall(async (method, path, userId, body) => {
+    const token = await createAccessToken(userId, env.JWT_SECRET || '', ['app_write'], 60);
+    const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+    const res = await app.fetch(
+      new Request(`https://self.internal${path}`, {
+        method,
+        headers: isForm
+          ? { Authorization: `Bearer ${token}` }
+          : { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: isForm ? (body as unknown as FormData) : JSON.stringify(body),
+      }),
+      env as never,
+      { waitUntil: () => {}, passThroughOnException: () => {} } as never,
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Write request failed: ${res.status} ${text.slice(0, 500)}`);
+    }
+    return res.json() as Promise<Record<string, unknown>>;
+  });
+}
+
 app.use('*', async (c, next) => {
+  // 每个请求安装一次（幂等，覆盖模块级 impl）：MCP 自调用依赖当前 env 的 JWT_SECRET
+  installDefaultSelfCall(c.env);
   const corsOrigins = c.env.CORS_ORIGINS ? c.env.CORS_ORIGINS.split(',') : ['*'];
   return cors({ origin: corsOrigins })(c, next);
 });
@@ -578,8 +612,11 @@ export default {
   
   async scheduled(event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) {
     console.log('[CRON] Scheduled event triggered:', new Date().toISOString());
-    
+
     const db = env.DB;
+
+    // MCP 自调用默认实现（进程内 app.fetch，无需域名配置）
+    installDefaultSelfCall(env);
 
     // MCP 周期规则调度（对齐上游 main.py 的 asyncio tick；MCP_RECURRING_ENABLED=false 跳过）
     if ((env.MCP_RECURRING_ENABLED ?? 'true') !== 'false') {
