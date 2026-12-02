@@ -348,6 +348,18 @@ function jsonParseSafe(value: string | null | undefined): unknown {
   try { return JSON.parse(value); } catch { return null; }
 }
 
+/**
+ * #150（上游 8370eb4）：投影交易时间统一按 UTC 序列化（+00:00 后缀），
+ * 与 Web 写入规范化一致 —— 混用 +08:00/-05:00 会让设备端判等失败并重复应用。
+ * 无法解析的值原样透传。
+ */
+function isoUtcOrOriginal(value: unknown): unknown {
+  if (typeof value !== 'string' || !value) return value;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toISOString().replace(/Z$/, '+00:00');
+}
+
 /** winner payload 里的账户字段规范化（camelCase 版，对齐上游 normalize_transaction_accounts）。 */
 function normalizeWinnerAccounts(payload: Record<string, unknown>): Record<string, unknown> {
   const kind = String(payload.type ?? payload.txType ?? 'expense').toLowerCase();
@@ -419,7 +431,7 @@ async function mergeLedgerProjectionRow(
       syncId: row.sync_id,
       type: row.tx_type,
       amount: row.amount,
-      happenedAt: row.happened_at,
+      happenedAt: isoUtcOrOriginal(row.happened_at),
       note: row.note,
       categoryId: row.category_sync_id,
       categoryName: row.category_name,
@@ -1779,9 +1791,19 @@ syncRouter.get('/pull', async (c) => {
   const since = parseInt(c.req.query('since') ?? '0');
   const limit = Math.min(parseInt(c.req.query('limit') ?? '1000', 10), 5000);
   const ledgerId = c.req.query('ledger_id');
-  const deviceId = c.req.query('device_id');
+  const rawDeviceId = c.req.query('device_id');
+  const restoreDeviceId = c.req.query('restore_device_id');
 
-  serverLogger.info('src.routers.sync', '[SYNC] /sync/pull since:', since, 'limit:', limit, 'ledger_id:', ledgerId, 'device_id:', deviceId);
+  // #124（上游 e2a1ed4）：设备重建本地库时用 restore_device_id（可跨分页续传）。
+  // 冷恢复（since=0 或 restore_device_id）必须包含本设备自己的历史 —— 普通增量
+  // 拉取才依赖 WS 过滤自身变更。
+  if (restoreDeviceId != null && rawDeviceId != null) {
+    return c.json({ error: 'Supply only one device identifier' }, 400);
+  }
+  const restoring = since === 0 || restoreDeviceId != null;
+  const deviceId = restoreDeviceId ?? rawDeviceId;
+
+  serverLogger.info('src.routers.sync', '[SYNC] /sync/pull since:', since, 'limit:', limit, 'ledger_id:', ledgerId, 'device_id:', deviceId, 'restoring:', restoring);
 
   try {
 // 设备验证 + heartbeat
@@ -1841,11 +1863,12 @@ syncRouter.get('/pull', async (c) => {
       params.push(ledgerId);
     }
 
-    // 与原版对齐：过滤设备自身变更（依赖 WS 推送获取实时更新）。
+    // 与原版对齐：普通增量拉取过滤设备自身变更（依赖 WS 推送获取实时更新）；
+    // 冷恢复/重建（restoring）必须返回本设备历史（上游 e2a1ed4 / #124）。
     // SQLite 三值逻辑：NULL != ? 结果为 NULL（视为 false），会把
     // updated_by_device_id IS NULL 的变更（web 端/恢复/导入创建）误过滤掉，
     // 导致 app 拉不到这些交易。必须显式放行 NULL。
-    if (deviceId) {
+    if (deviceId && !restoring) {
       query += ' AND (c.updated_by_device_id IS NULL OR c.updated_by_device_id != ?)';
       params.push(deviceId);
     }
@@ -2121,7 +2144,7 @@ syncRouter.get('/full', async (c) => {
             syncId: row.sync_id,
             type: row.tx_type,
             amount: row.amount,
-            happenedAt: row.happened_at,
+            happenedAt: isoUtcOrOriginal(row.happened_at),
             // 对齐原版 07c4093：全量快照保留交易统计/预算标记，防止 apply 缺省重置
             excludeFromStats: Boolean(row.exclude_from_stats),
             excludeFromBudget: Boolean(row.exclude_from_budget),
