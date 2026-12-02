@@ -70,14 +70,19 @@ export const authMiddleware = async (c: any, next: Next) => {
 
   const deviceId = c.req.header('X-Device-ID') || c.req.header('x-device-id');
 
-  if (deviceId && c.executionCtx) {
+  // 心跳：Hono 的 c.executionCtx 在没有执行上下文时**抛异常**（不是返回 undefined），
+  // 必须 try/catch 包裹，否则测试环境/特殊调用路径会 500；失败也要留日志可观测。
+  let execCtx: ExecutionContext | null = null;
+  try { execCtx = c.executionCtx ?? null; } catch { execCtx = null; }
+  if (deviceId && execCtx) {
     const now = new Date().toISOString();
     const clientIp = c.req.header('CF-Connecting-IP');
-    c.executionCtx.waitUntil(
+    execCtx.waitUntil(
       c.env.DB
         .prepare('UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
         .bind(now, clientIp ?? null, deviceId, userId)
         .run()
+        .catch((err: unknown) => console.error('[DEVICE-BUMP] failed:', deviceId, (err as Error)?.message))
     );
   }
 
