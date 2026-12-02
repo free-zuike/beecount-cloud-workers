@@ -306,8 +306,8 @@ export async function checkMobilePush(
          SELECT ledger_id FROM mcp_state_records
          WHERE kind = 'recurring_handoff'
             OR (kind = 'recurring_rule'
-                AND json_extract(data_json, '$.rule.creation_hash') IS NOT NULL
-                AND json_extract(data_json, '$.rule.creation_hash') != '')
+                AND json_extract(data_json, '$.creation_hash') IS NOT NULL
+                AND json_extract(data_json, '$.creation_hash') != '')
        )`
     )
     .bind(...ledgerArr, ...financialArr)

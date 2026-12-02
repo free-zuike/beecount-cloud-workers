@@ -27,6 +27,7 @@ import { deleteFromStorage } from '../lib/storage-adapter';
 import { isAttachmentStillReferenced } from '../lib/attachment-reference';
 import { healBrokenTxUpserts } from '../lib/tx-heal';
 import { recordSyncFailure, recordSyncRecovery } from '../services/sync-health';
+import { checkMobilePush } from '../services/recurring-handoff';
 import { extractClientAppVersion, isVersionBelow, resolveVersionPolicy, type VersionPolicy } from '../version';
 
 const CODE_VERSION = 'v1.3-projection-fix';
@@ -797,6 +798,34 @@ syncRouter.post('/push', zValidator('json', SyncPushRequestSchema), async (c) =>
       }
     }
     serverLogger.info('src.routers.sync', '[SYNC] ledgerMap keys:', Object.keys(ledgerMap));
+
+    // #148（上游 check_mobile_push）：含云端周期规则/交接的账本，旧客户端（无
+    // X-BeeCount-Recurring: cloud-v1）推财务数据 → 426；带 localRecurringOrigin
+    // 的交易与云端已同步/已删除发生冲突 → 409。整批不确认，避免旧客户端误判。
+    try {
+      await checkMobilePush(
+        db,
+        [...new Set(Object.values(ledgerMap).map(l => l.id))],
+        changes,
+        c.req.header('X-BeeCount-Recurring'),
+      );
+    } catch (gateErr) {
+      const gateStatus = (gateErr as { status?: number }).status;
+      if (gateStatus) {
+        const message = (gateErr as Error).message;
+        const code = gateStatus === 426 ? 'APP_UPGRADE_REQUIRED'
+          : gateStatus === 409 ? 'CONFLICT' : 'VALIDATION_ERROR';
+        return c.json({ error: { code, message, request_id: 'unknown' }, detail: message }, gateStatus as 409);
+      }
+      // 未迁移的旧库/测试夹具缺 mcp_state_records 等表：降级为不拦截
+      // （与 retirement 预载同策略，不影响其余推送逻辑）
+      const gateMessage = (gateErr as Error).message ?? '';
+      if (/no such table|no such column/i.test(gateMessage)) {
+        serverLogger.info('src.routers.sync', '[SYNC] mobile push gate skipped (table missing?):', gateMessage);
+      } else {
+        throw gateErr;
+      }
+    }
 
     // ====================== 预载「已跨账本移动」的源交易（对齐上游 1.10.x push.py） ======================
     // 被移动走的交易在原账本留下 retirement 标记：任何迟到的 upsert 都不能让它复活。
