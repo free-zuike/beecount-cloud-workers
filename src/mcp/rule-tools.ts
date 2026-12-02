@@ -645,17 +645,23 @@ export async function changeRecurringRule(
     if (last !== null) {
       let boundary = last + 1000; // 上游：last + timedelta(microseconds=1)
       if (!previous || prevRule.frequency === data.frequency) {
-        const localDayIso = new Date(last).toISOString().slice(0, 10);
-        const midnight = parseDateBoundary(localDayIso, { timeZone: tz }).getTime();
+        // 上游用「本地日历」推进边界：monthly = 下月 1 号（月初+32 天再取月首），
+        // weekly = 下个周一，daily = 次日，yearly = 次年 1 月 1 日。
+        // 不能用 midnight + 32 天（会推过头，把 Feb 5 的到期点跳到 Mar 5）。
+        const localDayIso = new Date(last).toLocaleDateString('sv-SE', { timeZone: tz });
+        const [ly, lm, ld] = localDayIso.split('-').map(Number);
+        const dayIso = (offsetDays: number) =>
+          new Date(Date.UTC(ly, lm - 1, ld + offsetDays)).toISOString().slice(0, 10);
         if (data.frequency === 'monthly') {
-          boundary = parseDateBoundary(new Date(midnight + 32 * 86400_000).toISOString().slice(0, 10), { timeZone: tz }).getTime();
+          const bumpedMonth = new Date(Date.UTC(ly, lm - 1, 1 + 32)).toISOString().slice(0, 7);
+          boundary = parseDateBoundary(`${bumpedMonth}-01`, { timeZone: tz }).getTime();
         } else if (data.frequency === 'yearly') {
-          boundary = parseDateBoundary(`${new Date(last).getUTCFullYear() + 1}-01-01`, { timeZone: tz }).getTime();
+          boundary = parseDateBoundary(`${ly + 1}-01-01`, { timeZone: tz }).getTime();
         } else if (data.frequency === 'weekly') {
-          const dow = new Date(last).getUTCDay() || 7;
-          boundary = midnight + (8 - dow) * 86400_000;
+          const dow = new Date(`${localDayIso}T00:00:00Z`).getUTCDay() || 7;
+          boundary = parseDateBoundary(dayIso(8 - dow), { timeZone: tz }).getTime();
         } else {
-          boundary = midnight + 86400_000;
+          boundary = parseDateBoundary(dayIso(1), { timeZone: tz }).getTime();
         }
       }
       earliest = earliest !== null ? Math.max(earliest, boundary) : boundary;
@@ -771,7 +777,7 @@ export async function changeRecurringRule(
           payload.rule as { time_zone: string } & Record<string, unknown>,
           args.local_transactions ?? [], { commit: true }
         );
-        const admission = handoffUploadState(db, ledger.id, accepted);
+        const admission = await handoffUploadState(db, ledger.id, accepted);
         if (JSON.stringify(Object.keys(accepted).sort()) !== JSON.stringify(Object.keys(mapping).sort())) {
           throw new Error('REVISION_CONFLICT: another device handed off this period');
         }

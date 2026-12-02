@@ -155,7 +155,13 @@ export async function saveRecord(
     await db.prepare(
       `INSERT INTO audit_logs (user_id, ledger_id, action, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)`
     ).bind(userId, ledger.id, 'mcp_workflow_' + opts.kind, JSON.stringify({ record_id: opts.record_id, before, after: recordOut(afterRow!) }), now).run();
-    return recordOut(afterRow!);
+    const out = recordOut(afterRow!);
+    // #148：update 路径同样要执行 after_save（交接 link/adoption 需要写回执与准入状态）
+    if (opts.after_save && afterRow) {
+      const extra = await opts.after_save(afterRow);
+      if (extra) Object.assign(out, extra);
+    }
+    return out;
   }
   // v1.11（#148）：创建前检查（迁移交接/并发创建去重）— 命中则重放既有记录
   if (opts.check_create) {

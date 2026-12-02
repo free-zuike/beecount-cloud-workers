@@ -183,13 +183,12 @@ export async function localPeriods(
       db
         .prepare(
           `INSERT INTO mcp_source_references
-           (id, ledger_id, user_id, source_system, source_id, tx_sync_id, created_by_user_id, metadata_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, ledger_id, source_system, source_id, tx_sync_id, created_by_user_id, metadata_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           randomId(),
           ledger.id,
-          user.id,
           source,
           ref.source_id,
           ref.tx_sync_id,
