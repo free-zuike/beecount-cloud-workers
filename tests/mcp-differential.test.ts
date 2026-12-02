@@ -11,7 +11,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bindSelfCall, IMPORT_BYTES, IMPORT_SHA, makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
 import { diffJson, formatDiffs, normalize, type Json } from './parity-compare';
 import {
@@ -141,10 +141,29 @@ describe.skipIf(!hasGolden)('MCP 运行时差分（对上游 golden）', () => {
     for (const kase of golden.cases) {
       const fn = TOOL_FNS[kase.tool];
       if (!fn) { failures.push(`[${kase.tool}] 本地未实现该工具`); continue; }
+      // 时间敏感工具：get_net_worth_history 的序列终点取「当前月」，真实时间
+      // 跨月会让序列比 golden 多一个月点（每月一炸的 flake）。冻结 Date 到
+      // golden 序列的最后月份（只冻结 Date，不动定时器）。
+      let restoreTime: (() => void) | null = null;
+      if (kase.tool === 'get_net_worth_history') {
+        const buckets = ((kase.result as { series?: Array<{ bucket?: string }> } | null)?.series ?? [])
+          .map(s => s.bucket)
+          .filter((b): b is string => typeof b === 'string');
+        const last = buckets[buckets.length - 1];
+        if (last) {
+          const [y, m] = last.split('-').map(Number);
+          if (y && m) {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(new Date(Date.UTC(y, m - 1, 15)));
+            restoreTime = () => vi.useRealTimers();
+          }
+        }
+      }
       let local: Json;
       try {
         local = normalize(JSON.parse(JSON.stringify(await fn(c, kase.args))) as Json);
       } catch (err) {
+        restoreTime?.();
         // 上游报错时本地必须报错，且**消息文本**要一致（去掉 Python 侧的
         // `HTTPException: 400: ` 前缀——那是传输层，MCP 契约是消息本身）
         if (kase.error) {
@@ -158,6 +177,7 @@ describe.skipIf(!hasGolden)('MCP 运行时差分（对上游 golden）', () => {
         failures.push(`[${kase.tool}] 本地抛错而上游成功: ${(err as Error).message}`);
         continue;
       }
+      restoreTime?.();
       if (kase.error) {
         failures.push(`[${kase.tool}] 上游报错(${kase.error})而本地成功`);
         continue;
