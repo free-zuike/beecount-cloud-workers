@@ -130,7 +130,6 @@ app.use('*', async (c, next) => {
 });
 
 let initialized = false;
-let initializationPromise: Promise<void> | null = null;
 let setupCompleted = false;
 
 async function waitForSchemaVersion(db: D1Database, timeoutMs = 30000): Promise<boolean> {
@@ -193,17 +192,17 @@ async function initializeOnce(db: D1Database, coordination?: DurableObjectNamesp
 
 async function ensureInitialized(db: D1Database, coordination?: DurableObjectNamespace): Promise<void> {
   if (!initialized) {
-    if (!initializationPromise) {
-      initializationPromise = (async () => {
-        await initializeOnce(db, coordination);
-        initLogger(db, coordination);
-        initialized = true;
-      })().catch((error) => {
-        initializationPromise = null;
-        throw error;
-      });
-    }
-    await initializationPromise;
+    // 注意：不能把初始化 Promise 缓存在模块级跨请求复用！
+    // Workers 的 handle_cross_request_promise_resolution 语义：请求内创建的 Promise
+    // 若在该请求结束后才 settle 会被丢弃并抛 "This promise was created by a request
+    // that has since ended"；首个请求被取消/中断时缓存里的 Promise 永不 settle，
+    // 该 isolate 后续所有请求 await 它都会 500（实测线上事故）。
+    // 改为每个请求自行执行多实例安全的 initializeOnce（内部靠 DO 锁串行 +
+    // waitForSchemaVersion 轮询），成功后仅用布尔 `initialized` 跳过后续请求
+    // （initializeDatabase 命中 schema_version 时 1 次查询即返回，开销极小）。
+    await initializeOnce(db, coordination);
+    initLogger(db, coordination);
+    initialized = true;
   }
   if (!setupCompleted) {
     try {

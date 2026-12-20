@@ -24,6 +24,15 @@ export interface RateSnapshot {
 
 const inflight = new Map<string, Promise<RateSnapshot>>();
 
+/**
+ * Workers handle_cross_request_promise_resolution 语义下，若创建 Promise 的请求
+ * 已结束（被取消/中断），该 Promise 永远不会 settle，await 它会抛这条错误。
+ */
+function isCrossRequestPromiseError(err: unknown): boolean {
+  return err instanceof Error
+    && /request that has since ended|can never settle/i.test(err.message);
+}
+
 function num(value: unknown): number | null {
   const n = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -105,7 +114,15 @@ export async function getRateSnapshot(
   }
 
   const pending = inflight.get(b);
-  if (pending) return pending;
+  if (pending) {
+    try {
+      return await pending;
+    } catch (err) {
+      // 创建该 Promise 的请求已结束（不会 settle）→ 清掉失效条目，回退为当前请求自行取价
+      if (!isCrossRequestPromiseError(err)) throw err;
+      if (inflight.get(b) === pending) inflight.delete(b);
+    }
+  }
   const task = (async () => {
     const snap = await fetchUpstream(b, env);
     await db.prepare(
@@ -118,6 +135,6 @@ export async function getRateSnapshot(
   try {
     return await task;
   } finally {
-    inflight.delete(b);
+    if (inflight.get(b) === task) inflight.delete(b);
   }
 }
