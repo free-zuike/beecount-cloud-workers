@@ -81,8 +81,10 @@ jobs:
             # 默认对齐上游最新 tag（上游按版本发 tag）；golden 自动随上游推进。
             # 注意：GitHub tags API 的返回顺序不保证是最新在前（曾取到 1.10.1 而非
             # 1.11.0），必须按 semver 数值排序取最大。
-            REF="$(gh api "repos/$REPO/tags?per_page=100" --jq '[.[].name] | map(select(test("^[0-9]+\.[0-9]+\.[0-9]+$"))) | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)"
-            if [ -z "$REF" ]; then REF="1.11.0"; fi
+            # jq 正则用 [.] 代替 \.：jq 字符串字面量里 `\.` 是非法转义，整个 jq 程序
+            # 解析失败被 || true 吞掉，导致恒落 fallback 到旧 tag。
+            REF="$(gh api "repos/$REPO/tags?per_page=100" --jq '[.[].name] | map(select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))) | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)"
+            if [ -z "$REF" ]; then REF="1.12.0"; fi
             echo "::notice::对齐上游最新 tag: $REPO@$REF"
           fi
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
