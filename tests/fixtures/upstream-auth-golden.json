@@ -43,7 +43,7 @@
         "error": {
           "code": "AUTH_EMAIL_EXISTS",
           "message": "Email already exists",
-          "request_id": "99d3b953ddcd4b008040fbafff68a11e"
+          "request_id": "b59c623e0b5744d3b017eb5eada929d6"
         },
         "detail": "Email already exists"
       }
@@ -64,7 +64,7 @@
         "error": {
           "code": "VALIDATION_ERROR",
           "message": "Request validation failed",
-          "request_id": "0347a92aa61946298ff21db7a5409ae9"
+          "request_id": "1844208594cd42d290b541144c0608a9"
         },
         "detail": "Request validation failed",
         "validation": [
@@ -99,7 +99,7 @@
         "error": {
           "code": "VALIDATION_ERROR",
           "message": "Request validation failed",
-          "request_id": "c0010bd40b724e7d97ab82c11ee92afa"
+          "request_id": "ca62767d02fe466cbb5558578fcb4957"
         },
         "detail": "Request validation failed",
         "validation": [
@@ -161,7 +161,7 @@
         "error": {
           "code": "AUTH_INVALID_CREDENTIALS",
           "message": "Invalid credentials",
-          "request_id": "1992f63d3cbc4cb19379f2ba0fbcb238"
+          "request_id": "c804f8e9b7e64b0ba014d6238a02d17f"
         },
         "detail": "Invalid credentials"
       }
@@ -172,7 +172,7 @@
         "method": "POST",
         "path": "/api/v1/auth/refresh",
         "json": {
-          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmZjI0YmYwNC00ZjMzLTRiZjItYTA1Zi1hZDZjMjk2MGI4ODkiLCJ0eXBlIjoicmVmcmVzaCIsImNsaWVudF90eXBlIjoid2ViIiwic2NvcGVzIjpbIndlYl9yZWFkIiwid2ViX3dyaXRlIiwib3BzX3dyaXRlIl0sImp0aSI6IjU1ZjZmZjRjZDI1NDQxNTdiZDFhZjM5YmViYjRkZjQ4IiwiaWF0IjoxNzk1Nzk3NTQzLCJleHAiOjE3OTgzODk1NDN9.nMx40hEoqKazSNrwI4RpZE2WW3NvclgPFTEC4ZZQFjg"
+          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJiNmJkOWY4Mi1mYjA5LTQ5OGQtYmRkMy0zZWQ3YjM0NDhiYjQiLCJ0eXBlIjoicmVmcmVzaCIsImNsaWVudF90eXBlIjoid2ViIiwic2NvcGVzIjpbIndlYl9yZWFkIiwid2ViX3dyaXRlIiwib3BzX3dyaXRlIl0sImp0aSI6IjE2MmZhMmE4MWJkZDQ2MWFhZTBlNWM5OGQxMWRiZDBjIiwiaWF0IjoxNzk3NzcyNjMyLCJleHAiOjE4MDAzNjQ2MzJ9.ia311JuigPzQuYJA5TWzF24vUv4M2nJYD7o1pj8CYoM"
         }
       },
       "status": 200,
@@ -195,7 +195,7 @@
         "method": "POST",
         "path": "/api/v1/auth/logout",
         "json": {
-          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmZjI0YmYwNC00ZjMzLTRiZjItYTA1Zi1hZDZjMjk2MGI4ODkiLCJ0eXBlIjoicmVmcmVzaCIsImNsaWVudF90eXBlIjoid2ViIiwic2NvcGVzIjpbIndlYl9yZWFkIiwid2ViX3dyaXRlIiwib3BzX3dyaXRlIl0sImp0aSI6IjU1ZjZmZjRjZDI1NDQxNTdiZDFhZjM5YmViYjRkZjQ4IiwiaWF0IjoxNzk1Nzk3NTQzLCJleHAiOjE3OTgzODk1NDN9.nMx40hEoqKazSNrwI4RpZE2WW3NvclgPFTEC4ZZQFjg"
+          "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJiNmJkOWY4Mi1mYjA5LTQ5OGQtYmRkMy0zZWQ3YjM0NDhiYjQiLCJ0eXBlIjoicmVmcmVzaCIsImNsaWVudF90eXBlIjoid2ViIiwic2NvcGVzIjpbIndlYl9yZWFkIiwid2ViX3dyaXRlIiwib3BzX3dyaXRlIl0sImp0aSI6IjE2MmZhMmE4MWJkZDQ2MWFhZTBlNWM5OGQxMWRiZDBjIiwiaWF0IjoxNzk3NzcyNjMyLCJleHAiOjE4MDAzNjQ2MzJ9.ia311JuigPzQuYJA5TWzF24vUv4M2nJYD7o1pj8CYoM"
         }
       },
       "status": 401,
@@ -203,7 +203,7 @@
         "error": {
           "code": "UNAUTHORIZED",
           "message": "Not authenticated",
-          "request_id": "ee87224030274c20a84f0a7c0bd10e3a"
+          "request_id": "1cbe80a66aac4b36ac4f3460e143c71b"
         },
         "detail": "Not authenticated"
       }

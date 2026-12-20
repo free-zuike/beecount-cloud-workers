@@ -42,7 +42,7 @@
       "name": "update",
       "request": {
         "method": "PATCH",
-        "path": "/api/v1/profile/pats/e1025876-bacd-488c-9e13-ff19956eb144",
+        "path": "/api/v1/profile/pats/c406fd87-8272-42b2-836a-a8677882384d",
         "json": {
           "name": "ci-pat-renamed"
         }
@@ -59,7 +59,7 @@
       "name": "delete",
       "request": {
         "method": "DELETE",
-        "path": "/api/v1/profile/pats/e1025876-bacd-488c-9e13-ff19956eb144",
+        "path": "/api/v1/profile/pats/c406fd87-8272-42b2-836a-a8677882384d",
         "json": null
       },
       "status": 204,

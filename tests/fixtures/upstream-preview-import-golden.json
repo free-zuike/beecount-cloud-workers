@@ -17,6 +17,7 @@
                 "category": null,
                 "account": null,
                 "tags": null,
+                "tag_ids": null,
                 "currency": null,
                 "category_id": "c1",
                 "account_id": "a1",
@@ -27,8 +28,7 @@
                 "native_amount": null,
                 "exclude_from_stats": false,
                 "exclude_from_budget": false,
-                "attachments": null,
-                "tag_ids": null
+                "attachments": null
               },
               "sources": [
                 {
@@ -60,7 +60,7 @@
                   "MCP"
                 ],
                 "tag_ids": [
-                  "tag_6b43e3238c60"
+                  "tag_0dee00f1c93f"
                 ]
               }
             }
