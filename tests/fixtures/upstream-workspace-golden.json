@@ -99,6 +99,7 @@
             "credit_limit": null,
             "billing_day": null,
             "payment_due_day": null,
+            "billing_day_rule": null,
             "bank_name": null,
             "card_last_four": null
           },
@@ -112,6 +113,7 @@
             "credit_limit": null,
             "billing_day": null,
             "payment_due_day": null,
+            "billing_day_rule": null,
             "bank_name": null,
             "card_last_four": null
           }

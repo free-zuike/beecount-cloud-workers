@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { API_BASE } from '@beecount/api-client'
 
 interface SetupFormProps {
   onComplete: () => void
@@ -34,7 +35,7 @@ export function SetupForm({ onComplete }: SetupFormProps) {
     setError('')
 
     try {
-      const res = await fetch('/api/v1/setup', {
+      const res = await fetch(`${API_BASE}/setup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

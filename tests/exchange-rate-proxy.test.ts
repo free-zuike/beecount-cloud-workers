@@ -98,7 +98,7 @@ describe('GET /read/exchange-rates 汇率代理契约', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it('非法 base 在打上游前被 pattern 拦截,返回 400', async () => {
+  it('非法 base 在打上游前被 pattern 拦截,返回 422', async () => {
     const fn = vi.fn(async () => {
       throw new Error('fetcher 不该被非法 base 触达');
     });
@@ -106,7 +106,8 @@ describe('GET /read/exchange-rates 汇率代理契约', () => {
 
     for (const bad of ['../x', 'us d', 'ZZZZZZZZZ', 'x', 'C/N', 'A'.repeat(500)]) {
       const r = await env.app.request(`/api/v1/read/exchange-rates?base=${encodeURIComponent(bad)}`, { headers: authHeaders() });
-      expect(r.status).toBe(400);
+      // 对齐上游 Query(pattern=...) → FastAPI RequestValidationError → 422 验证 envelope
+      expect(r.status).toBe(422);
     }
     expect(fn).not.toHaveBeenCalled();
   });

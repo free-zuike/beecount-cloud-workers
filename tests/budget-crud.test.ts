@@ -190,7 +190,8 @@ describe('web 预算 CRUD(移植上游 test_budget_crud.py)', () => {
     const r2 = await createBudget({ type: 'total', amount: 2000 });
     expect(r2.status).toBe(400);
     const body = await r2.json() as any;
-    expect(String(body.error)).toContain('Total budget');
+    // envelope shape：message 在 body.error.message；对齐上游 ValueError 文案（小写）
+    expect(String(body.error?.message ?? body.detail)).toContain('total budget already exists');
 
     const budgets = await listBudgets();
     expect(budgets).toHaveLength(1);

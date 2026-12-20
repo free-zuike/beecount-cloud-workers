@@ -5,7 +5,7 @@ import { TOOL_DEFS, selfCall, PROTOCOL_VERSION, SUPPORTED_VERSIONS, SERVER_INFO,
 const EXPECTED_TOOLS: { name: string; params: string[]; required: string[] }[] = [
   { name: 'list_ledgers', params: [], required: [] },
   { name: 'get_active_ledger', params: [], required: [] },
-  { name: 'list_transactions', params: ['ledger_id', 'date_from', 'date_to', 'category', 'account', 'min_amount', 'max_amount', 'q', 'limit', 'cursor', 'tx_type', 'category_id', 'account_id', 'tag_id', 'time_zone'], required: [] },
+  { name: 'list_transactions', params: ['ledger_id', 'date_from', 'date_to', 'category', 'account', 'min_amount', 'max_amount', 'q', 'limit', 'cursor', 'tx_type', 'category_id', 'category_ids', 'include_children', 'direct_only', 'include_excluded', 'account_id', 'tag_id', 'time_zone'], required: [] },
   { name: 'get_transaction', params: ['sync_id', 'ledger_id'], required: ['sync_id'] },
   { name: 'list_categories', params: ['kind', 'ledger_id'], required: [] },
   { name: 'list_accounts', params: ['account_type', 'ledger_id'], required: [] },

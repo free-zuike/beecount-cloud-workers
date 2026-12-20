@@ -27,7 +27,8 @@
                 "native_amount": null,
                 "exclude_from_stats": false,
                 "exclude_from_budget": false,
-                "attachments": null
+                "attachments": null,
+                "tag_ids": null
               },
               "sources": [
                 {

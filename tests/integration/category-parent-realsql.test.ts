@@ -98,13 +98,14 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     }, { DB: db });
-    expect(del.status).toBe(409);
+    // 对齐上游 delete_category：ValueError → HTTPException(400)
+    expect(del.status).toBe(400);
 
     const kindChange = await app.request('/api/v1/write/ledgers/ledger-1/categories/cat-food', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: 'income' }),
     }, { DB: db });
-    expect(kindChange.status).toBe(409);
+    expect(kindChange.status).toBe(400);
   });
 });

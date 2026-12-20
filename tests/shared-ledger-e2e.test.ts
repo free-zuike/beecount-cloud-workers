@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
-import workspaceRouter from '../src/routes/workspace';
+import workspaceRouter, { workspaceLedgerRouter } from '../src/routes/workspace';
 import writeRouter from '../src/routes/write';
 import syncRouter from '../src/routes/sync';
 
@@ -41,7 +41,7 @@ function createTables() {
       PRIMARY KEY (ledger_id, sync_id)
     );
     CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0);
-    CREATE TABLE user_account_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER, bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0);
+    CREATE TABLE user_account_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER, billing_day_rule TEXT, bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0);
     CREATE TABLE user_category_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, kind TEXT, level INTEGER, sort_order INTEGER, icon TEXT, icon_type TEXT, custom_icon_path TEXT, icon_cloud_file_id TEXT, icon_cloud_sha256 TEXT, parent_name TEXT, parent_sync_id TEXT, note TEXT, source_change_id INTEGER DEFAULT 0);
     CREATE TABLE user_tag_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, color TEXT, source_change_id INTEGER);
     CREATE TABLE user_exchange_rate_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, base_currency TEXT, quote_currency TEXT, rate REAL);
@@ -94,7 +94,8 @@ beforeEach(() => {
     c.set('userId', c.req.header('X-Test-User') ?? 'user-1');
     await next();
   });
-  app.route('/api/v1', workspaceRouter);
+  app.route('/api/v1/read/workspace', workspaceRouter);
+  app.route('/api/v1', workspaceLedgerRouter);
   app.route('/api/v1/write', writeRouter);
   app.route('/api/v1/sync', syncRouter);
 });

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { hashPassword } from '../auth';
 import { DEFAULT_AI_CONFIG } from '../lib/defaults';
+import { httpError } from '../lib/http-error';
 
 type Bindings = {
   DB: D1Database;
@@ -19,7 +20,7 @@ setupRouter.post('/', async (c) => {
       .first<{ setup_completed: number }>();
 
     if (existing?.setup_completed === 1) {
-      return c.json({ error: 'Setup already completed' }, 403);
+      return httpError(c, 403, 'Setup already completed');
     }
 
     const body = await c.req.json();

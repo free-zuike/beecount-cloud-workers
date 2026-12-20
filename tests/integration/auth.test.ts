@@ -23,7 +23,10 @@ describe('Auth - Register', () => {
     const res = await registerTestUser(env.app, 'dup@example.com', 'password123');
     expect(res.status).toBe(409);
     const body = await res.json() as any;
-    expect(body.error).toBe('Email already exists');
+    // 对齐原版 HTTPException envelope：error 是 {code, message, request_id}
+    expect(body.error?.code).toBe('AUTH_EMAIL_EXISTS');
+    expect(body.error?.message).toBe('Email already exists');
+    expect(body.detail).toBe('Email already exists');
   });
 
   it('should reject short password', async () => {

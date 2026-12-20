@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
+import { httpError } from '../lib/http-error';
 
 type Bindings = {
     DB: D1Database;
@@ -29,7 +30,7 @@ sysConfig.use('/*', async (c, next) => {
         .first<{ is_admin: number }>();
 
     if (!user || !user.is_admin) {
-        return c.json({ error: 'Admin required' }, 403);
+        return httpError(c, 403, 'Admin required');
     }
 
     await next();
@@ -110,7 +111,7 @@ sysConfig.post('/s3', async (c) => {
         return c.json(newConfig);
     } catch (error: any) {
         serverLogger.error('app', '[S3] Failed to create config:', error);
-        return c.json({ error: 'Failed to create configuration: ' + (error?.message || 'Unknown error') }, 500);
+        return httpError(c, 500, `Failed to create configuration: ${error?.message || 'Unknown error'}`);
     }
 });
 
@@ -126,7 +127,7 @@ sysConfig.put('/s3/:id', async (c) => {
         const index = s3Channels.findIndex((c: any) => c.id === id);
         
         if (index === -1) {
-            return c.json({ error: 'Config not found' }, 404);
+            return httpError(c, 404, 'Config not found');
         }
         
         s3Channels[index] = {
@@ -154,7 +155,7 @@ sysConfig.put('/s3/:id', async (c) => {
         return c.json(s3Channels[index]);
     } catch (error) {
         serverLogger.error('app', 'Failed to update S3 config:', error);
-        return c.json({ error: 'Failed to update configuration' }, 500);
+        return httpError(c, 500, 'Failed to update configuration');
     }
 });
 
@@ -169,7 +170,7 @@ sysConfig.post('/s3/:id/toggle', async (c) => {
         const index = s3Channels.findIndex((c: any) => c.id === id);
         
         if (index === -1) {
-            return c.json({ error: 'Config not found' }, 404);
+            return httpError(c, 404, 'Config not found');
         }
         
         s3Channels[index].enabled = !s3Channels[index].enabled;
@@ -186,7 +187,7 @@ sysConfig.post('/s3/:id/toggle', async (c) => {
         return c.json(s3Channels[index]);
     } catch (error) {
         serverLogger.error('app', 'Failed to toggle S3 config:', error);
-        return c.json({ error: 'Failed to toggle configuration' }, 500);
+        return httpError(c, 500, 'Failed to toggle configuration');
     }
 });
 
@@ -212,7 +213,7 @@ sysConfig.delete('/s3/:id', async (c) => {
         return c.json({ success: true });
     } catch (error) {
         serverLogger.error('app', 'Failed to delete S3 config:', error);
-        return c.json({ error: 'Failed to delete configuration' }, 500);
+        return httpError(c, 500, 'Failed to delete configuration');
     }
 });
 
@@ -239,7 +240,7 @@ sysConfig.post('/upload', async (c) => {
         return c.json(body);
     } catch (error) {
         serverLogger.error('app', 'Failed to save upload config:', error);
-        return c.json({ error: 'Failed to save configuration' }, 500);
+        return httpError(c, 500, 'Failed to save configuration');
     }
 });
 

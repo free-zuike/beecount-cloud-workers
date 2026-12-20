@@ -17,6 +17,7 @@ import { Hono } from 'hono';
 
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { listSyncFailures } from '../services/sync-health';
+import { httpError } from '../lib/http-error';
 
 // ===========================
 // 辅助函数
@@ -215,7 +216,7 @@ devicesRouter.post('/:id/revoke', async (c) => {
     .first<{ id: string }>();
 
   if (!device) {
-    return c.json({ error: 'Device not found' }, 404);
+    return httpError(c, 404, 'Device not found');
   }
 
   await db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').bind(serverNow, deviceId).run();

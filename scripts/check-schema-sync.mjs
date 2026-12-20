@@ -233,6 +233,10 @@ function parseUpstreamSchema() {
         ? batchVars[prefix]
         : (op === 'create_table' || op !== 'create_index' ? args[0] : args[1]);
       if (!t) continue;
+      // alembic_version 是 Alembic 自己的版本簿记表，不是业务表：上游后来给已发布的
+      // 0013 加了 PostgreSQL 专用的 op.alter_column("alembic_version", ...)，解析器会把
+      // 它误当成「上游新增表」报缺表。Workers 侧没有 Alembic，直接忽略该表的操作。
+      if (t === 'alembic_version') continue;
       const tbl = ensure(t);
 
       if (op === 'create_table') {

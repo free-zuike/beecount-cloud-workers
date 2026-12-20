@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
+import { httpError } from '../lib/http-error';
 
 // ===========================
 // 辅助函数
@@ -245,12 +246,12 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
     .first<{ id: string; revoked_at: string | null }>();
 
   if (!pat) {
-    return c.json({ error: 'PAT not found' }, 404);
+    return httpError(c, 404, 'PAT not found');
   }
 
   // 已撤销的 PAT 不能编辑（对齐上游：返回 409）
   if (pat.revoked_at) {
-    return c.json({ error: 'PAT has been revoked' }, 409);
+    return httpError(c, 409, 'Cannot edit a revoked token');
   }
 
   // 构建更新语句
@@ -268,7 +269,7 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
   }
 
   if (updates.length === 0) {
-    return c.json({ error: 'No updates provided' }, 400);
+    return httpError(c, 400, 'No updates provided');
   }
 
   bindings.push(patId);
@@ -295,7 +296,7 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
     }>();
 
   if (!updatedPat) {
-    return c.json({ error: 'PAT not found after update' }, 500);
+    return httpError(c, 500, 'PAT not found after update');
   }
 
   return c.json({
@@ -330,7 +331,7 @@ patsRouter.delete('/:id', async (c) => {
     .first<{ id: string }>();
 
   if (!pat) {
-    return c.json({ error: 'PAT not found' }, 404);
+    return httpError(c, 404, 'PAT not found');
   }
 
   await db

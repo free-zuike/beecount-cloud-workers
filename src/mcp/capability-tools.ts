@@ -264,6 +264,7 @@ export async function getBookkeepingContext(
         credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : Number(r.credit_limit),
         billing_day: r.billing_day ?? null,
         payment_due_day: r.payment_due_day ?? null,
+        billing_day_rule: r.billing_day_rule ?? null,
         bank_name: r.bank_name ?? null,
         card_last_four: r.card_last_four ?? null,
       })),

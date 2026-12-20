@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import syncRouter from '../src/routes/sync';
 import { app as fullApp } from '../src/index';
 import { createRealDb } from './helpers/realsql-db';
-import { parseSemver, isVersionBelow, resolveVersionPolicy } from '../src/version';
+import { APP_VERSION, parseSemver, isVersionBelow, resolveVersionPolicy } from '../src/version';
 
 // 移植上游 tests/test_version_compatibility.py（#151）：
 // - parse_semver / is_version_below 纯函数语义;
@@ -46,6 +46,7 @@ beforeEach(() => {
     );
     CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0);
     CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
       sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT,
       initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
       bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0
@@ -130,11 +131,14 @@ describe('版本解析(移植上游 test_parse_semver_and_comparison)', () => {
     expect(isVersionBelow(null, '4.0.0')).toBe(false);
   });
 
-  it('resolveVersionPolicy 支持 env 覆盖并有默认值', () => {
+  it('resolveVersionPolicy：MIN/REC/版本号为写死能力，#156 起 env 一律忽略', () => {
     expect(resolveVersionPolicy().minAppVersion).toBe('4.0.0');
-    expect(resolveVersionPolicy().recommendedAppVersion).toBe('4.1.0');
-    expect(resolveVersionPolicy({ MIN_APP_VERSION: '4.1.0', RECOMMENDED_APP_VERSION: '4.2.0' }).minAppVersion).toBe('4.1.0');
-    expect(resolveVersionPolicy({ APP_VERSION: '1.11.0' }).version).toBe('1.11.0');
+    expect(resolveVersionPolicy().recommendedAppVersion).toBe('4.2.0');
+    // env 钉值必须被忽略（上游 #156：产品决策不读 env，任何钉值无效）
+    expect(resolveVersionPolicy({ MIN_APP_VERSION: '9.9.9' }).minAppVersion).toBe('4.0.0');
+    expect(resolveVersionPolicy({ RECOMMENDED_APP_VERSION: '9.9.9' }).recommendedAppVersion).toBe('4.2.0');
+    // 版本上报以构建期常量为准，env 不参与（上游 #152：env 钉旧版本不污染上报）
+    expect(resolveVersionPolicy({ APP_VERSION: '1.7.0' }).version).toBe(APP_VERSION);
   });
 });
 
@@ -142,18 +146,19 @@ describe('/version 公开端点(移植上游 test_public_version_exposes_app_com
   it('下发 min_app_version / recommended_app_version + capabilities', async () => {
     // fullApp 的全局中间件会跑 ensureInitialized，需要真实 D1 适配器
     const real = createRealDb();
+    // #156 回归：env 钉旧 APP_VERSION / 门槛 也以上报构建期常量与写死门槛为准
     const res = await fullApp.request('/api/v1/version', {}, {
       DB: real.db,
       JWT_SECRET: 'x',
-      APP_VERSION: '1.11.0',
-      MIN_APP_VERSION: '4.0.0',
-      RECOMMENDED_APP_VERSION: '4.1.0',
+      APP_VERSION: '1.7.0',
+      MIN_APP_VERSION: '9.9.9',
+      RECOMMENDED_APP_VERSION: '9.9.9',
     } as never);
     expect(res.status).toBe(200);
     const body = await res.json() as Record<string, unknown>;
-    expect(body.version).toBe('1.11.0');
+    expect(body.version).toBe(APP_VERSION);
     expect(body.min_app_version).toBe('4.0.0');
-    expect(body.recommended_app_version).toBe('4.1.0');
+    expect(body.recommended_app_version).toBe('4.2.0');
     expect(body.capabilities).toContain('recurring_rules_v1');
   });
 });
@@ -177,39 +182,35 @@ describe('同步从请求头刷新 App 版本(移植上游 test_sync_refreshes_d
 });
 
 describe('低于最低版本的 App 被拦截(移植上游 test_sync_rejects_app_below_min_version_with_426)', () => {
-  const env = {
-    DB: null as unknown as D1Database,
-    JWT_SECRET: 'x',
-    APP_VERSION: '1.12.0',
-    MIN_APP_VERSION: '4.1.0',
-    RECOMMENDED_APP_VERSION: '4.2.0',
-  };
+  // #156：MIN_APP_VERSION 写死 4.0.0（env 忽略）—— 用真实低于门槛的 3.x 设备验证
+  const env = { DB: null as unknown as D1Database, JWT_SECRET: 'x' };
 
   beforeEach(() => {
     env.DB = db;
+    sqlite.prepare("INSERT INTO devices (id, user_id, name, platform, app_version, created_at) VALUES ('d-old', 'user-1', 'old', 'ios', '3.9.9', '2025-01-01T00:00:00Z')").run();
   });
 
   it('1. header 低于 min → push/pull/full 全部 426,响应体含完整策略字段', async () => {
     const pushRes = await app.request('/api/v1/sync/push', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-BeeCount-App-Version': '4.0.1' },
-      body: JSON.stringify({ device_id: 'd1', changes: [] }),
+      headers: { 'Content-Type': 'application/json', 'X-BeeCount-App-Version': '3.9.9' },
+      body: JSON.stringify({ device_id: 'd-old', changes: [] }),
     }, env);
     expect(pushRes.status).toBe(426);
     const body = await pushRes.json() as Record<string, any>;
     expect(body.error.code).toBe('APP_UPGRADE_REQUIRED');
     expect(body.code).toBe('app_upgrade_required');
-    expect(body.min_app_version).toBe('4.1.0');
+    expect(body.min_app_version).toBe('4.0.0');
     expect(body.recommended_app_version).toBe('4.2.0');
-    expect(body.server_version).toBe('1.12.0');
-    expect(body.client_app_version).toBe('4.0.1');
+    expect(body.server_version).toBe(APP_VERSION);
+    expect(body.client_app_version).toBe('3.9.9');
 
     // 2. 无 header 的移动端 → 回退用落库的 app_version 拦截
-    const pullRes = await app.request('/api/v1/sync/pull?since=0&device_id=d1', {}, env);
+    const pullRes = await app.request('/api/v1/sync/pull?since=0&device_id=d-old', {}, env);
     expect(pullRes.status).toBe(426);
 
     const fullRes = await app.request('/api/v1/sync/full?ledger_id=ledger-1', {
-      headers: { 'X-BeeCount-App-Version': '4.0.1' },
+      headers: { 'X-BeeCount-App-Version': '3.9.9' },
     }, env);
     expect(fullRes.status).toBe(426);
   });
@@ -217,16 +218,24 @@ describe('低于最低版本的 App 被拦截(移植上游 test_sync_rejects_app
   it('3. 升级到 >= min 后恢复同步,且 Device.app_version 被刷新', async () => {
     const upgraded = await app.request('/api/v1/sync/push', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-BeeCount-App-Version': '4.1.0' },
-      body: JSON.stringify({ device_id: 'd1', changes: [] }),
+      headers: { 'Content-Type': 'application/json', 'X-BeeCount-App-Version': '4.0.0' },
+      body: JSON.stringify({ device_id: 'd-old', changes: [] }),
     }, env);
     expect(upgraded.status).toBe(200);
-    expect(deviceRow('d1')?.app_version).toBe('4.1.0');
+    expect(deviceRow('d-old')?.app_version).toBe('4.0.0');
   });
 
   it('4. web 平台设备不受移动端最低版本约束', async () => {
     sqlite.prepare("INSERT INTO devices (id, user_id, name, platform, app_version, created_at) VALUES ('d2', 'user-1', 'browser', 'web', '1.12.0', '2025-01-01T00:00:00Z')").run();
     const webPull = await app.request('/api/v1/sync/pull?since=0&device_id=d2', {}, env);
     expect(webPull.status).toBe(200);
+  });
+
+  it('5. env 钉高门槛不生效（#156）：3.x 设备仍按写死 4.0.0 判定', async () => {
+    const pinned = await app.request('/api/v1/sync/pull?since=0&device_id=d1', {
+      headers: { 'X-BeeCount-App-Version': '4.0.1' },
+    }, { DB: db, JWT_SECRET: 'x', MIN_APP_VERSION: '9.9.9' } as never);
+    // d1=4.0.1 低于被钉的 9.9.9，但写死门槛 4.0.0 下应放行
+    expect(pinned.status).toBe(200);
   });
 });

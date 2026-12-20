@@ -53,7 +53,7 @@ describe('Net worth history', () => {
       });
     }
 
-    const res = await env.app.request(`/api/v1/net-worth-history`, {
+    const res = await env.app.request(`/api/v1/read/workspace/net-worth-history`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(res.status).toBe(200);

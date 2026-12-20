@@ -39,6 +39,7 @@ beforeEach(() => {
     );
     CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0);
     CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
       sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT,
       initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
       bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0
@@ -179,6 +180,28 @@ describe('user-global 同步(移植上游 test_user_global_sync.py)', () => {
     for (const sid of ['tx-A', 'tx-B']) {
       const tx = sqlite.prepare('SELECT account_name FROM read_tx_projection WHERE sync_id = ?').get(sid) as { account_name: string | null };
       expect(tx.account_name).toBe('New');
+    }
+  });
+
+  // 上游 test_user_global_sync.py::test_full_sync_latest_cursor_covers_user_global_changes
+  // 快照含 user-global 字典，latest_cursor 必须覆盖 user-scope 变更，否则客户端
+  // 拿到新状态却收到落后游标，增量同步会重复重放/回退。
+  it('full sync latest_cursor 覆盖 user-global 变更', async () => {
+    sqlite.prepare("INSERT INTO ledgers (id, user_id, external_id, name, currency, created_at) VALUES ('ledger-1', 'user-1', 'first', 'F', 'CNY', '2025-01-01T00:00:00Z'), ('ledger-2', 'user-1', 'second', 'S', 'CNY', '2025-01-01T00:00:00Z')").run();
+    sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('ledger-1', 'user-1', 'owner', '2025-01-01T00:00:00Z'), ('ledger-2', 'user-1', 'owner', '2025-01-01T00:00:00Z')").run();
+
+    await push('first', 'ledger', 'first', { syncId: 'first', ledgerName: 'first', currency: 'CNY' });
+    await push('second', 'ledger', 'second', { syncId: 'second', ledgerName: 'second', currency: 'CNY' });
+    // 最后一条是 user-global：其 change_id 最大，必须体现在任意账本的 full 游标里
+    const changed = await push('first', 'category', 'breakfast', { syncId: 'breakfast', name: 'Breakfast', kind: 'expense' });
+    const userCursor = changed.server_cursor as number;
+    expect(userCursor).toBeGreaterThan(0);
+
+    for (const lg of ['first', 'second']) {
+      const res = await app.request(`/api/v1/sync/full?ledger_id=${lg}`, {}, { DB: db });
+      expect(res.status).toBe(200);
+      const body = await res.json() as { latest_cursor: number };
+      expect(body.latest_cursor).toBe(userCursor);
     }
   });
 });

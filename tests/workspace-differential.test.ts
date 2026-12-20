@@ -19,7 +19,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeHarness, seed, buildRouterApp } from './mcp-harness';
-import workspaceRouter from '../src/routes/workspace';
+import { workspaceLedgerRouter } from '../src/routes/workspace';
 
 const GOLDEN_PATH = join(process.cwd(), 'tests/fixtures/upstream-workspace-golden.json');
 const hasGolden = existsSync(GOLDEN_PATH);
@@ -73,7 +73,7 @@ describe.skipIf(!hasGolden)('workspace differential vs upstream', () => {
     it(c.name, async () => {
       const h = makeHarness();
       seed(h);
-      const app = buildRouterApp(workspaceRouter as never, '/api/v1', h.db);
+      const app = buildRouterApp(workspaceLedgerRouter as never, '/api/v1', h.db);
       const res = await app.request(c.path, {
         method: 'GET',
         headers: { 'X-Test-User': 'u1' },

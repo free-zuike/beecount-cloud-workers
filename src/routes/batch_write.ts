@@ -25,6 +25,7 @@ import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/
 import { randomUUID } from 'crypto';
 import { insertAuditLog } from '../lib/audit';
 import { idempotencyMiddleware } from '../lib/idempotency';
+import { httpError, httpErrorPayload } from '../lib/http-error';
 
 // ===========================
 // 辅助函数
@@ -293,7 +294,7 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
     .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
     .bind(userId, ledgerExternalId)
     .first<{ id: string; external_id: string }>();
-  if (!ledger) return c.json({ error: 'Ledger not found' }, 404);
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
   const deviceId = req.device_id || c.req.header('X-Device-ID') || 'unknown';
   const createdSyncIds: string[] = [];
@@ -355,7 +356,13 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: message, error_code: 'BATCH_TX_INVALID', failed_index: i }, 400);
+      // 对齐原版 transactions_batch：detail={"error_code","message":str(exc),"failed_index"}
+      // → envelope message 为异常原文，error_code/failed_index 作为顶层额外字段
+      return c.json({
+        ...httpErrorPayload(400, message, c.req.header('cf-ray') || ''),
+        error_code: 'BATCH_TX_INVALID',
+        failed_index: i,
+      }, 400);
     }
   }
 
@@ -484,20 +491,6 @@ const batchWriteRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>(
 // Idempotency-Key 幂等中间件（对齐上游 _prepare_write，batch create/delete 端点）。
 batchWriteRouter.use('*', idempotencyMiddleware);
 
-// ---------------------------------------------------------------------------
-// POST /write/transactions/batch - 批量创建交易
-// ---------------------------------------------------------------------------
-
-batchWriteRouter.post('/transactions/batch', zValidator('json', BatchTransactionCreateSchema), async (c) => {
-  const ledgerIdFromPath = c.req.param('ledgerId');
-  const req = c.req.valid('json');
-  const ledgerExternalId = req.ledger_id || ledgerIdFromPath;
-  if (!ledgerExternalId) {
-    return c.json({ error: 'ledger_id is required' }, 400);
-  }
-  return runBatchCreate(c, ledgerExternalId);
-});
-
 const batchDeleteHandler = async (c: any) => {
   serverLogger.info('app', '[BATCH] batchDeleteHandler matched, url:', c.req.url);
   const userId = c.get('userId');
@@ -529,7 +522,7 @@ const batchDeleteHandler = async (c: any) => {
   }
 
   if (!ledgerId) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const deviceId = req.device_id ?? 'batch-write';
@@ -612,23 +605,17 @@ const batchDeleteHandler = async (c: any) => {
   });
 };
 
-// ---------------------------------------------------------------------------
-// POST /write/transactions/batch-delete - 批量删除交易
-// ---------------------------------------------------------------------------
-
-batchWriteRouter.post('/transactions/batch/delete', zValidator('json', BatchTransactionDeleteSchema), batchDeleteHandler);
-
-// POST /write/ledgers/:ledgerId/transactions/batch/delete - 批量删除交易（前端路径别名）
+// POST /write/ledgers/:ledgerId/transactions/batch/delete - 批量删除交易
 // ---------------------------------------------------------------------------
 
 batchWriteRouter.post('/ledgers/:ledgerId/transactions/batch/delete', zValidator('json', BatchTransactionDeleteSchema), batchDeleteHandler);
 
-// POST /write/ledgers/:ledgerId/transactions/batch - 批量创建交易（前端路径别名）
+// POST /write/ledgers/:ledgerId/transactions/batch - 批量创建交易
 // ---------------------------------------------------------------------------
 batchWriteRouter.post('/ledgers/:ledgerId/transactions/batch', zValidator('json', BatchTransactionCreateSchema), async (c) => {
   const req = c.req.valid('json');
   const ledgerExternalId = req.ledger_id || c.req.param('ledgerId');
-  if (!ledgerExternalId) return c.json({ error: 'ledger_id is required' }, 400);
+  if (!ledgerExternalId) return httpError(c, 400, 'ledger_id is required');
   return runBatchCreate(c, ledgerExternalId);
 });
 

@@ -65,7 +65,7 @@ const _TX_DRAFTS_SCHEMA_ZH = `**输出格式必须严格遵守**:返回一个 JS
   - \`type\`: "expense" | "income" | "transfer"
   - \`amount\`: 数字,绝对值(不带正负号)
   - \`happened_at\`: ISO 8601 datetime,根据原文/图片日期推断;没日期用 "{{NOW}}"
-  - \`category_name\`: 从「可用类目」选,选不到用 ""(留给用户在前端选)
+  - \`category_name\`: 从「可用类目」选最贴切的名称（只填类目名本身，不要带括号或分类类型前缀；能明确归入二级子分类时优先选子分类，只确定大类或无匹配子分类时可直接选一级父分类；完全无法判断时用 ""）
   - \`account_name\`: 从「可用账户」选,选不到用 "";仅 expense/income 有意义
   - \`from_account_name\` / \`to_account_name\`: 仅 transfer 用
   - \`note\`: ≤15 字商家名 / 商品名 / 简短描述
@@ -92,7 +92,7 @@ Each draft has fields:
   - \`type\`: "expense" | "income" | "transfer"
   - \`amount\`: number, absolute value (no signs)
   - \`happened_at\`: ISO 8601 datetime; infer from source; fallback to "{{NOW}}"
-  - \`category_name\`: pick from available categories; "" if no match
+  - \`category_name\`: pick the best matching name from available categories (output only the category name itself without parenthetical notes or kind prefixes; prefer a specific subcategory when clear, or use the top-level parent category when only the broad category applies; "" if no match)
   - \`account_name\`: pick from available accounts; "" if no match (for expense/income)
   - \`from_account_name\` / \`to_account_name\`: only for transfer
   - \`note\`: ≤15 chars merchant/item/short description
@@ -196,7 +196,42 @@ Output JSON only, no prefix/suffix text.`;
 
 // ── helpers ──────────────────────────────────────────────────────────────
 
-export function formatCategoriesHint(categories: string[]): string {
+/** #157：按 kind 分组的 (一级分类, [二级子分类...]) 层级提示 */
+export type CategoryHierarchyHint = Record<string, Array<[string, string[]]>>;
+
+/** 把类目列表格式化成 LLM 友好的字符串。有层级时按「一级（子类: …）」分组输出。 */
+export function formatCategoriesHint(
+  categories: string[],
+  opts: { categoryHierarchy?: CategoryHierarchyHint | null; isZh?: boolean } = {},
+): string {
+  const hierarchy = opts.categoryHierarchy;
+  if (hierarchy && Object.keys(hierarchy).length > 0) {
+    const isZh = opts.isZh ?? true;
+    const kindLabelsZh: Record<string, string> = { expense: '支出', income: '收入', transfer: '转账' };
+    const kindLabelsEn: Record<string, string> = { expense: 'Expense', income: 'Income', transfer: 'Transfer' };
+    const known = new Set(['expense', 'income', 'transfer']);
+    const orderedKinds = ['expense', 'income', 'transfer', ...Object.keys(hierarchy).filter((k) => !known.has(k)).sort()];
+    const sections: string[] = [];
+    for (const kind of orderedKinds) {
+      const entries = hierarchy[kind] ?? [];
+      if (!entries.length) continue;
+      const formattedItems: string[] = [];
+      for (const [parentName, childNames] of entries) {
+        if (!parentName) continue;
+        if (childNames.length) {
+          formattedItems.push(
+            isZh ? `${parentName}（子类: ${childNames.join('、')}）` : `${parentName} (subcategories: ${childNames.join(', ')})`,
+          );
+        } else {
+          formattedItems.push(parentName);
+        }
+      }
+      if (!formattedItems.length) continue;
+      const label = isZh ? (kindLabelsZh[kind] ?? kind) : (kindLabelsEn[kind] ?? kind);
+      sections.push(isZh ? `${label}: ${formattedItems.join('、')}` : `${label}: ${formattedItems.join(', ')}`);
+    }
+    if (sections.length) return isZh ? sections.join('；') : sections.join('; ');
+  }
   if (!categories.length) return '(none — leave category_name empty for user to pick)';
   return categories.filter(c => c).join(', ');
 }
@@ -248,6 +283,7 @@ function fillTemplate(
 
 export function buildParseTxImageMessages(opts: {
   categories: string[];
+  categoryHierarchy?: CategoryHierarchyHint | null;
   accounts: Array<[string, string | null]>;
   ledgerCurrency?: string;
   now: Date;
@@ -260,7 +296,7 @@ export function buildParseTxImageMessages(opts: {
   const schema = isZh ? _TX_DRAFTS_SCHEMA_ZH : _TX_DRAFTS_SCHEMA_EN;
   const prompt = fillTemplate(template, {
     NOW: opts.now.toISOString().slice(0, 19),
-    CATEGORIES: formatCategoriesHint(opts.categories),
+    CATEGORIES: formatCategoriesHint(opts.categories, { categoryHierarchy: opts.categoryHierarchy, isZh }),
     ACCOUNTS: formatAccountsHint(opts.accounts, opts.ledgerCurrency || 'CNY'),
     CURRENCY_HINT: formatCurrencyHint(opts.accounts, opts.ledgerCurrency || 'CNY', isZh),
     SCHEMA: schema,
@@ -279,6 +315,7 @@ export function buildParseTxImageMessages(opts: {
 export function buildParseTxTextMessages(opts: {
   text: string;
   categories: string[];
+  categoryHierarchy?: CategoryHierarchyHint | null;
   accounts: Array<[string, string | null]>;
   ledgerCurrency?: string;
   now: Date;
@@ -290,7 +327,7 @@ export function buildParseTxTextMessages(opts: {
   const schema = isZh ? _TX_DRAFTS_SCHEMA_ZH : _TX_DRAFTS_SCHEMA_EN;
   const prompt = fillTemplate(template, {
     NOW: opts.now.toISOString().slice(0, 19),
-    CATEGORIES: formatCategoriesHint(opts.categories),
+    CATEGORIES: formatCategoriesHint(opts.categories, { categoryHierarchy: opts.categoryHierarchy, isZh }),
     ACCOUNTS: formatAccountsHint(opts.accounts, opts.ledgerCurrency || 'CNY'),
     CURRENCY_HINT: formatCurrencyHint(opts.accounts, opts.ledgerCurrency || 'CNY', isZh),
     TEXT: opts.text,

@@ -343,7 +343,7 @@ export async function previewImport(
       // 不能只放 CSV 里出现的列
       transaction: {
         amount: 0, tx_type: 'expense', happened_at: null, note: null, category: null,
-        account: null, tags: null, currency: null, category_id: null, account_id: null,
+        account: null, tags: null, tag_ids: null, currency: null, category_id: null, account_id: null,
         from_account_id: null, to_account_id: null, from_account: null, to_account: null,
         native_amount: null, exclude_from_stats: false, exclude_from_budget: false,
         attachments: null,

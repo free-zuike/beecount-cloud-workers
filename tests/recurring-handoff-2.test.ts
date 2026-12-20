@@ -147,8 +147,12 @@ describe('周期规则交接（续：上游其余场景）', () => {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ device_id: 'dev-1', changes }),
       }, { DB: db, JWT_SECRET: JWT });
-    // 旧客户端：426（协议门控）
-    expect((await push({}, [change])).status).toBe(426);
+    // 旧客户端：426（协议门控）。对齐上游 #151：426 经状态映射 → APP_UPGRADE_REQUIRED
+    const oldClient = await push({}, [change]);
+    expect(oldClient.status).toBe(426);
+    const oldBody = await oldClient.json() as { error?: { code?: string; message?: string } };
+    expect(oldBody.error?.code).toBe('APP_UPGRADE_REQUIRED');
+    expect(oldBody.error?.message).toBe('Update BeeCount to sync a ledger with Cloud recurring rules');
     // 现代客户端：未审阅的本地周期交易 → 409
     const modern = { 'X-BeeCount-Recurring': 'cloud-v1' };
     expect((await push(modern, [change])).status).toBe(409);

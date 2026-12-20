@@ -14,6 +14,7 @@ import { uuid4, revision, parseDateBoundary } from './query-context';
 import { parseXlsx } from './xlsx';
 import { previewImport, type ImportCandidate } from './workflow-tools';
 import { selfCallAdapter } from './transaction-service';
+import { buildCategoryFilterSql, expandCategorySyncIds, loadOwnerHierarchies } from '../lib/category-hierarchy';
 import type { McpContext } from './types';
 
 export interface ImportMapping {
@@ -614,7 +615,7 @@ function csvEscape(value: unknown): string {
 
 export async function exportTransactions(
   c: McpContext,
-  args: { ledger_id: string; date_from?: string | null; date_to?: string | null; tx_type?: string | null; account_id?: string | null; category_id?: string | null; tag_id?: string | null; time_zone?: string | null },
+  args: { ledger_id: string; date_from?: string | null; date_to?: string | null; tx_type?: string | null; account_id?: string | null; category_id?: string | null; include_children?: boolean | null; direct_only?: boolean | null; tag_id?: string | null; time_zone?: string | null },
 ): Promise<Record<string, unknown>> {
   const ledger = await requireLedger(c, args.ledger_id);
   const baseline = await revision(c.db, [ledger.id], ledger.user_id);
@@ -629,7 +630,24 @@ export async function exportTransactions(
     q += ' AND tx_type = ?'; p.push(args.tx_type);
   }
   if (args.account_id) { q += ' AND (account_sync_id = ? OR from_account_sync_id = ? OR to_account_sync_id = ?)'; p.push(args.account_id, args.account_id, args.account_id); }
-  if (args.category_id) { q += ' AND category_sync_id = ?'; p.push(args.category_id); }
+  if (args.category_id) {
+    // #157：分类过滤按 owner 分类树展开二级子分类（include_children 默认 true）
+    const hierarchies = await loadOwnerHierarchies(c.db, [ledger.user_id]);
+    const { matchedSyncIds, legacyPairs } = expandCategorySyncIds(
+      hierarchies.values(),
+      [args.category_id],
+      { includeChildren: args.include_children ?? true, directOnly: args.direct_only ?? false },
+    );
+    const filter = buildCategoryFilterSql({
+      syncIdCol: 'category_sync_id',
+      nameCol: 'category_name',
+      kindCol: 'category_kind',
+      matchedSyncIds,
+      legacyPairs,
+    });
+    q += ' AND ' + filter.sql;
+    p.push(...filter.params);
+  }
   q += ' ORDER BY happened_at, sync_id';
   // 对齐上游：只有不带 tag_id 时才用 LIMIT 50001 提前截断（带 tag_id 需内存筛选，不能先截断）
   if (!args.tag_id) { q += ' LIMIT ?'; p.push(50001); }

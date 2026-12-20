@@ -14,6 +14,8 @@ import { getFirstEnabledS3Config } from './routes/sys_config';
 import { signRequest } from './lib/s3';
 import { downloadFromStorage, deleteFromStorage } from './lib/storage-adapter';
 import { detectSafeImageMime } from './lib/image-mime';
+import { DEFAULT_API_PREFIX, resolveApiPrefix, publicApiUrl, rewriteApiPrefixRequest } from './lib/api-prefix';
+import { httpError, httpErrorPayload } from './lib/http-error';
 
 import setupRouter from './routes/setup';
 import authRouter from './routes/auth';
@@ -21,7 +23,7 @@ import twoFactorRouter from './routes/two_factor';
 import syncRouter from './routes/sync';
 import readRouter from './routes/read';
 import summaryRouter from './routes/summary';
-import workspaceRouter from './routes/workspace';
+import workspaceRouter, { workspaceLedgerRouter } from './routes/workspace';
 import writeRouter from './routes/write';
 import batchWriteRouter from './routes/batch_write';
 import transactionMoveRouter from './routes/transactions_move';
@@ -34,12 +36,11 @@ import attachmentsRouter from './routes/attachments';
 import importRouter from './routes/import_data';
 import aiRouter from './routes/ai';
 import backupRouter from './routes/backup';
-import adminBackupRouter from './routes/admin_backup';
+import adminBackupRouter, { adminBackupsRouter } from './routes/admin_backup';
 import mcpCallsRouter from './routes/mcp_calls';
 import mcpRouter from './routes/mcp';
 import adminRouter from './routes/admin';
 import sysConfigRouter from './routes/sys_config';
-import csvRouter from './routes/csv';
 import wsRouter from './routes/websocket';
 
 import { BeeCountDO } from './do';
@@ -49,7 +50,7 @@ type Bindings = {
   ASSETS: { fetch: (request: Request) => Promise<Response> };
   BEECOUNT_DO: DurableObjectNamespace;
   R2?: R2Bucket;
-  API_PREFIX: string;
+  API_PREFIX?: string;
   JWT_SECRET: string;
   CORS_ORIGINS?: string;
   S3_ENDPOINT?: string;
@@ -61,6 +62,7 @@ type Bindings = {
   S3_CDN_DOMAIN?: string;
   CLOUDFLARE_API_TOKEN?: string;
   REGISTRATION_ENABLED?: string;
+  PROJECT_PARTNERSHIPS_ENABLED?: string;
   BACKUP_WORKFLOW?: any;
   RAG_INDEX_SOURCE_URL?: string;
   RAG_INDEX_REFRESH_INTERVAL_SECONDS?: string;
@@ -248,9 +250,9 @@ app.get('/metrics', (c) => {
 // Cursor / Cline）连接前会探测此端点。我们只有静态 PAT、无 OAuth server，
 // 所以声明 authorization_servers=[] + bearer header，让客户端走 Bearer 鉴权。
 // 该端点必须存在且是可解析 JSON，否则 SDK 握手会因 schema 不匹配报错。
-export function oauthProtectedResourceJson(base: string): Record<string, unknown> {
+export function oauthProtectedResourceJson(base: string, apiPrefix: string = DEFAULT_API_PREFIX): Record<string, unknown> {
   return {
-    resource: `${base}/api/v1/mcp`,
+    resource: `${base}${apiPrefix}/mcp`,
     authorization_servers: [],
     bearer_methods_supported: ['header'],
     resource_documentation: 'https://github.com/free-zuike/beecount-cloud-workers',
@@ -258,12 +260,12 @@ export function oauthProtectedResourceJson(base: string): Record<string, unknown
 }
 app.get('/.well-known/oauth-protected-resource', (c) => {
   const base = new URL(c.req.url).origin;
-  return c.json(oauthProtectedResourceJson(base));
+  return c.json(oauthProtectedResourceJson(base, resolveApiPrefix(c.env.API_PREFIX)));
 });
 // 部分 SDK 会按 oauth-protected-resource/<resource_path> 形式探测，同样返回
 app.get('/.well-known/oauth-protected-resource/*', (c) => {
   const base = new URL(c.req.url).origin;
-  return c.json(oauthProtectedResourceJson(base));
+  return c.json(oauthProtectedResourceJson(base, resolveApiPrefix(c.env.API_PREFIX)));
 });
 
 // ---- 公共路由（无需鉴权）----
@@ -282,9 +284,11 @@ app.get('/api/v1/version', (c) => {
   });
 });
 
-// 公开 Web 展示开关（与原版 /web-config 对齐）：仅暴露合作入口等开关，不泄漏实例配置。
+// 公开 Web 展示开关（对齐原版 /web-config）：仅暴露合作入口等开关，不泄漏实例配置。
+// 原版 Settings.project_partnerships_enabled 默认 True，由环境变量控制；
+// 这里同样读 vars（PROJECT_PARTNERSHIPS_ENABLED=false 关闭），fork 部署可控。
 app.get('/api/v1/web-config', (c) =>
-  c.json({ project_partnerships_enabled: false })
+  c.json({ project_partnerships_enabled: c.env.PROJECT_PARTNERSHIPS_ENABLED !== 'false' })
 );
 
 // 头像下载公开访问（与原版一致）
@@ -297,11 +301,11 @@ app.get('/api/v1/profile/avatar/:userId', async (c) => {
   const { isRateLimitedDistributed } = await import('./lib/rate-limit');
   const clientIp = c.req.header('CF-Connecting-IP') || c.req.header('x-real-ip') || 'unknown';
   if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, 'avatar-download', clientIp, 60, 60)) {
-    return c.json({ error: 'Rate limit exceeded' }, 429);
+    return httpError(c, 429, 'Rate limit exceeded');
   }
 
   const profile = await db.prepare('SELECT avatar_file_id, avatar_version FROM user_profiles WHERE user_id = ?').bind(userId).first<{ avatar_file_id: string; avatar_version: number }>();
-  if (!profile?.avatar_file_id) return c.json({ error: 'Avatar not found' }, 404);
+  if (!profile?.avatar_file_id) return httpError(c, 404, 'Profile avatar not found');
 
   const key = profile.avatar_file_id;
 
@@ -309,9 +313,9 @@ app.get('/api/v1/profile/avatar/:userId', async (c) => {
   // 与上传端 uploadToStorage(prefixKey) 的 key 语义一致；兼容 avatar_file_id 为
   // 纯文件名（原版恢复导入）或已带前缀（beecount/avatars/...）的存量。
   const data = await downloadFromStorage(db, c.env, key.replace(/^beecount\//, ''));
-  if (!data) return c.json({ error: 'Avatar not found' }, 404);
+  if (!data) return httpError(c, 404, 'Profile avatar not found');
   const imgType = detectSafeImageMime(data);
-  if (!imgType) return c.json({ error: 'Avatar content is not a supported image' }, 415);
+  if (!imgType) return httpError(c, 415, 'Avatar content is not a supported image');
   return new Response(data, {
     headers: {
       'Content-Type': imgType,
@@ -346,6 +350,7 @@ const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 app.get('/api/v1/admin/backup/remotes/oauth2/callback', async (c) => {
+  const apiPrefix = resolveApiPrefix(c.env.API_PREFIX);
   const code = c.req.query('code');
   const provider = c.req.query('provider') || c.req.query('state') || '';
   if (!code) return c.text('Missing authorization code', 400);
@@ -389,7 +394,7 @@ app.get('/api/v1/admin/backup/remotes/oauth2/callback', async (c) => {
         try {
           const accessToken = findAccessToken();
           if (!accessToken) throw new Error('请先在当前站点登录管理员账户');
-          const r = await fetch('/api/v1/admin/backup/remotes/oauth2/token', {
+          const r = await fetch('${apiPrefix}/admin/backup/remotes/oauth2/token', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + accessToken },
             body: JSON.stringify({
@@ -411,29 +416,29 @@ app.get('/api/v1/admin/backup/remotes/oauth2/callback', async (c) => {
 app.post('/api/v1/admin/backup/remotes/oauth2/token', async (c) => {
   const authHeader = c.req.header('Authorization');
   if (!authHeader?.startsWith('Bearer ') || !c.env.JWT_SECRET) {
-    return c.json({ error: 'Unauthorized' }, 401);
+    return httpError(c, 401, 'Unauthorized');
   }
   const validation = await validateAccessToken(authHeader.slice(7), c.env.JWT_SECRET);
   if (!validation || !('userId' in validation) || !validation.userId) {
-    return c.json({ error: 'Unauthorized' }, 401);
+    return httpError(c, 401, 'Unauthorized');
   }
   const admin = await c.env.DB.prepare('SELECT is_admin, is_enabled FROM users WHERE id = ?')
     .bind(validation.userId).first<{ is_admin: number; is_enabled: number }>();
-  if (!admin?.is_admin || !admin.is_enabled) return c.json({ error: 'Forbidden' }, 403);
+  if (!admin?.is_admin || !admin.is_enabled) return httpError(c, 403, 'Forbidden');
 
   let body: Record<string, string>;
   try {
     body = await c.req.json();
   } catch (_) {
-    return c.json({ error: 'Invalid JSON body' }, 400);
+    return httpError(c, 400, 'Invalid JSON body');
   }
   const { code, provider, client_id, client_secret } = body;
-  if (!code || !client_id || !client_secret) return c.json({ error: 'Missing required fields' }, 400);
+  if (!code || !client_id || !client_secret) return httpError(c, 400, 'Missing required fields');
   const tokenEndpoints: Record<string, string> = { drive: 'https://oauth2.googleapis.com/token', onedrive: 'https://login.microsoftonline.com/common/oauth2/v2.0/token', dropbox: 'https://api.dropbox.com/oauth2/token' };
   const tokenUrl = tokenEndpoints[provider || 'drive'];
-  if (!tokenUrl) return c.json({ error: `Unsupported provider: ${provider}` }, 400);
+  if (!tokenUrl) return httpError(c, 400, `Unsupported provider: ${provider}`);
   try {
-    const redirectUri = new URL('/api/v1/admin/backup/remotes/oauth2/callback', c.req.url).toString();
+    const redirectUri = publicApiUrl(c, '/admin/backup/remotes/oauth2/callback');
     const params = new URLSearchParams({ code, client_id, client_secret, redirect_uri: redirectUri, grant_type: 'authorization_code' });
     if (provider === 'onedrive') params.set('scope', 'offline_access Files.ReadWrite');
     const resp = await fetch(tokenUrl, {
@@ -442,36 +447,28 @@ app.post('/api/v1/admin/backup/remotes/oauth2/token', async (c) => {
       body: params.toString(),
     });
     const tokenData = await resp.json();
-    if (!resp.ok) return c.json({ error: 'Token exchange failed', details: tokenData }, 400);
+    // fork 扩展端点（上游无 oauth2/token 交换）：统一 envelope，details 作为顶层额外字段
+    if (!resp.ok) {
+      return c.json({
+        ...httpErrorPayload(400, 'Token exchange failed', c.req.header('cf-ray') || ''),
+        details: tokenData,
+      }, 400);
+    }
     return c.json({ message: 'Token obtained successfully', token: tokenData });
   } catch (e) {
-    return c.json({ error: (e as Error).message }, 500);
+    return httpError(c, 500, (e as Error).message);
   }
 });
 
 // ---- 鉴权中间件 ----
 app.use('/api/v1/*', authMiddleware);
-app.use('/sync/*', authMiddleware);
-app.use('/read/*', authMiddleware);
-app.use('/write/*', authMiddleware);
-app.use('/devices/*', authMiddleware);
-app.use('/profile/*', authMiddleware);
-app.use('/attachments/*', authMiddleware);
 app.use('/api/v1/attachments/*', authMiddleware);
-app.use('/import/*', authMiddleware);
 app.use('/api/v1/import/*', authMiddleware);
-app.use('/ai/*', authMiddleware);
-app.use('/backup/*', authMiddleware);
-app.use('/sys-config/*', authMiddleware);
-app.use('/export/*', authMiddleware);
 
 // ---- Scope 门禁(对齐上游 require_scopes;默认宽松 ALLOW_APP_RW_SCOPES=true 与生产一致) ----
 app.use('/api/v1/read/*', scopeGuard);
-app.use('/read/*', scopeGuard);
 app.use('/api/v1/write/*', scopeGuard);
-app.use('/write/*', scopeGuard);
 app.use('/api/v1/devices/*', scopeGuard);
-app.use('/devices/*', scopeGuard);
 
 // ---- 受保护路由 ----
 app.route('/api/v1/sync', syncRouter);
@@ -479,7 +476,7 @@ app.route('/api/v1/read', readRouter);
 app.route('/api/v1/read/summary', summaryRouter);
 app.route('/api/v1/read/workspace', workspaceRouter);
 // 共享账本成员管理端点（与原版 /api/v1/ledgers/{ext}/members 对齐）
-app.route('/api/v1', workspaceRouter);
+app.route('/api/v1', workspaceLedgerRouter);
 app.route('/api/v1/write', writeRouter);
 app.route('/api/v1/write', batchWriteRouter);
 app.route('/api/v1/write', transactionMoveRouter);
@@ -494,43 +491,29 @@ app.route('/api/v1/attachments', attachmentsRouter);
 app.route('/api/v1/import', importRouter);
 app.route('/api/v1/ai', aiRouter);
 app.route('/api/v1/backup', backupRouter);
-app.route('/api/v1/mcp-calls', mcpCallsRouter);
 app.route('/api/v1/admin/backup', adminBackupRouter);
+// 上游的历史命名：/admin/backups/upload-db、/admin/backups/upload-snapshot（复数）
+app.route('/api/v1/admin', adminBackupsRouter);
 app.route('/api/v1/admin', adminRouter);
 app.route('/api/v1/sys-config', sysConfigRouter);
 app.route('/api/v1/profile/mcp-calls', mcpCallsRouter);
-app.route('/api/v1/export', csvRouter);
 app.route('/api/v1/mcp', mcpRouter);
 app.route('/api/v1/mcp/', mcpRouter); // 尾斜杠变体：标准 SDK 客户端常带尾斜杠
-app.route('/mcp', mcpRouter);
-app.route('/mcp/', mcpRouter);
-app.route('/sync', syncRouter);
-app.route('/read', readRouter);
-app.route('/read/summary', summaryRouter);
-app.route('/write', writeRouter);
-app.route('/write', batchWriteRouter);
-app.route('/devices', devicesRouter);
-app.route('/profile', profileRouter);
-app.route('/attachments', attachmentsRouter);
-app.route('/import', importRouter);
-app.route('/ai', aiRouter);
-app.route('/backup', backupRouter);
-app.route('/export', csvRouter);
 
 app.onError((err, c) => {
   try {
     serverLogger.error('app', `[ERROR] ${c.req.method} ${c.req.path} → ${err.message}\n${err.stack ?? ''}`);
   } catch { console.error('[ERROR]', err.message); }
   const requestId = c.req.header('cf-ray') || '';
-  return c.json({
-    error: {
-      code: 'INTERNAL_ERROR',
-      message: 'Internal Server Error',
-      request_id: requestId,
-    },
-    detail: 'Internal Server Error',
-  }, 500);
+  // 对齐原版 _unhandled_exception_handler：message "Internal server error"
+  return c.json(httpErrorPayload(500, 'Internal server error', requestId), 500);
 });
+
+// 未匹配路由的 404（对齐原版生产形态：SPA catch-all 对 api/、ws 等前缀抛
+// HTTPException(404, "Not found")，由 _http_exception_handler 包装成统一 envelope。
+// 原版未部署静态目录时是 FastAPI 默认 {"detail": "Not Found"}；Workers 部署恒带
+// 静态资源，取生产形态。非 API 路径由 spaMiddleware 回落 index.html，到不了这里）
+app.notFound((c) => httpError(c, 404, 'Not found'));
 
 app.route('/ws', wsRouter);
 
@@ -566,6 +549,16 @@ export default {
     const url = new URL(request.url);
     const start = Date.now();
 
+    // 部署可配置的 API 前缀（wrangler [vars] API_PREFIX，默认 /api/v1）：入口先把外部前缀
+    // 重写回 Hono 静态注册的 canonical /api/v1。自定义前缀生效时，旧默认前缀不再暴露。
+    const requestToDispatch = rewriteApiPrefixRequest(request, resolveApiPrefix(env.API_PREFIX));
+    if (requestToDispatch === null) {
+      return new Response(
+        JSON.stringify(httpErrorPayload(404, 'Not found', request.headers.get('cf-ray') || '')),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
     // WebSocket 升级必须在 Worker 层处理（Hono 中间件会丢失 Upgrade 头）
     if (url.pathname === '/ws' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const token = url.searchParams.get('token');
@@ -600,7 +593,7 @@ export default {
     }
 
     // 兜底日志：记录所有经过 Hono 的 HTTP 请求（中间件也可能记录，但这里确保不遗漏）
-    const response = await app.fetch(request, env, ctx);
+    const response = await app.fetch(requestToDispatch, env, ctx);
     const elapsed = Date.now() - start;
     ctx.waitUntil((async () => {
       try {

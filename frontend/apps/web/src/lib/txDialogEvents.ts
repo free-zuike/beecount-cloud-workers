@@ -102,15 +102,28 @@ export type DetailScope = 'all' | 'current'
 
 export type DetailOpenOptions = {
   defaultScope?: DetailScope
+  /** 仅分类详情使用：true 表示仅查看直接归属该父分类的交易（未细分）。 */
+  directOnly?: boolean
 }
 
 // ========== Account ==========
 const DETAIL_ACCOUNT_EVENT = 'bee:open-detail-account'
+const EDIT_ACCOUNT_EVENT = 'bee:open-edit-account'
+
+export type AccountEditFocusField = 'billing_day' | 'payment_due_day'
 
 type AccountDetailPayload = {
   account: WorkspaceAccount
   defaultScope: DetailScope
 }
+
+type AccountEditPayload = {
+  account: WorkspaceAccount
+  focusField?: AccountEditFocusField
+}
+
+let editAccountHandlerCount = 0
+let pendingEditAccount: AccountEditPayload | null = null
 
 export function dispatchOpenDetailAccount(
   account: WorkspaceAccount,
@@ -132,6 +145,40 @@ export function onOpenDetailAccount(
   }
   window.addEventListener(DETAIL_ACCOUNT_EVENT, wrapped)
   return () => window.removeEventListener(DETAIL_ACCOUNT_EVENT, wrapped)
+}
+
+export function dispatchOpenEditAccount(
+  account: WorkspaceAccount,
+  focusField?: AccountEditFocusField,
+) {
+  const payload: AccountEditPayload = { account, focusField }
+  if (editAccountHandlerCount > 0) {
+    window.dispatchEvent(new CustomEvent(EDIT_ACCOUNT_EVENT, { detail: payload }))
+  } else {
+    // 跨页跳转（如从首页点信用卡详情 -> 去设置账单日 -> 切到资产页）时先暂存，
+    // 待 AccountsPage 挂载后立即消费，避免 setTimeout 竞态。
+    pendingEditAccount = payload
+  }
+}
+
+export function onOpenEditAccount(
+  handler: (account: WorkspaceAccount, focusField?: AccountEditFocusField) => void,
+): () => void {
+  const wrapped = (e: Event) => {
+    const detail = (e as CustomEvent<AccountEditPayload>).detail
+    if (detail?.account) handler(detail.account, detail.focusField)
+  }
+  window.addEventListener(EDIT_ACCOUNT_EVENT, wrapped)
+  editAccountHandlerCount += 1
+  if (pendingEditAccount) {
+    const pending = pendingEditAccount
+    pendingEditAccount = null
+    queueMicrotask(() => handler(pending.account, pending.focusField))
+  }
+  return () => {
+    window.removeEventListener(EDIT_ACCOUNT_EVENT, wrapped)
+    editAccountHandlerCount -= 1
+  }
 }
 
 // ========== Tag ==========
@@ -171,6 +218,7 @@ const EDIT_CATEGORY_EVENT = 'bee:open-edit-category'
 type CategoryDetailPayload = {
   category: WorkspaceCategory
   defaultScope: DetailScope
+  directOnly?: boolean
 }
 
 export function dispatchOpenDetailCategory(
@@ -180,6 +228,7 @@ export function dispatchOpenDetailCategory(
   const payload: CategoryDetailPayload = {
     category,
     defaultScope: options?.defaultScope ?? 'current',
+    directOnly: options?.directOnly ?? false,
   }
   window.dispatchEvent(
     new CustomEvent(DETAIL_CATEGORY_EVENT, { detail: payload }),
@@ -193,11 +242,19 @@ export function dispatchOpenEditCategory(category: WorkspaceCategory) {
 }
 
 export function onOpenDetailCategory(
-  handler: (category: WorkspaceCategory, defaultScope: DetailScope) => void,
+  handler: (
+    category: WorkspaceCategory,
+    defaultScope: DetailScope,
+    options?: { directOnly?: boolean },
+  ) => void,
 ): () => void {
   const wrapped = (e: Event) => {
     const detail = (e as CustomEvent<CategoryDetailPayload>).detail
-    if (detail?.category) handler(detail.category, detail.defaultScope)
+    if (detail?.category) {
+      handler(detail.category, detail.defaultScope, {
+        directOnly: Boolean(detail.directOnly),
+      })
+    }
   }
   window.addEventListener(DETAIL_CATEGORY_EVENT, wrapped)
   return () => window.removeEventListener(DETAIL_CATEGORY_EVENT, wrapped)

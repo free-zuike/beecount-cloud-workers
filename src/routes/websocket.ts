@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { validateAccessToken, base64urlDecode } from '../auth';
+import { httpError } from '../lib/http-error';
 
 type Bindings = {
   JWT_SECRET: string;
@@ -13,13 +14,13 @@ const wsRouter = new Hono<{ Bindings: Bindings }>();
 wsRouter.get('/', async (c) => {
   const token = c.req.query('token');
   if (!token) {
-    return c.json({ error: 'Missing token' }, 400);
+    return httpError(c, 400, 'Missing token');
   }
 
   try {
     const validationResult = await validateAccessToken(token, c.env.JWT_SECRET);
     if (!validationResult || !('userId' in validationResult)) {
-      return c.json({ error: 'Invalid token' }, 401);
+      return httpError(c, 401, 'Invalid token');
     }
 
     // 与原版对齐：校验 token type 必须是 access
@@ -30,13 +31,13 @@ wsRouter.get('/', async (c) => {
         if (payloadStr) {
           const payload = JSON.parse(payloadStr);
           if (payload.type !== 'access') {
-            return c.json({ error: 'Invalid token type' }, 401);
+            return httpError(c, 401, 'Invalid token type');
           }
           // 与原版对齐：校验 scope
           const scopes: string[] = payload.scopes || [];
           const hasScope = scopes.includes('app_write') || scopes.includes('web_write');
           if (!hasScope) {
-            return c.json({ error: 'Insufficient scope' }, 403);
+            return httpError(c, 403, 'Insufficient scope');
           }
         }
       } catch { /* token 解析失败由 validateAccessToken 处理 */ }
@@ -47,12 +48,12 @@ wsRouter.get('/', async (c) => {
     const db = c.env.DB;
     const user = await db.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first<{ id: string }>();
     if (!user) {
-      return c.json({ error: 'User not found' }, 401);
+      return httpError(c, 401, 'User not found');
     }
 
     const upgradeHeader = c.req.header('Upgrade');
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
-      return c.json({ error: 'Expected WebSocket upgrade' }, 426);
+      return httpError(c, 426, 'Expected WebSocket upgrade');
     }
 
     // 通过 Durable Object 处理 WebSocket 连接
@@ -63,7 +64,7 @@ wsRouter.get('/', async (c) => {
     return doStub.fetch(c.req.raw);
   } catch (error) {
     serverLogger.error('src.routers.ws', '[WS] Connection error:', error);
-    return c.json({ error: 'WebSocket connection failed' }, 500);
+    return httpError(c, 500, 'WebSocket connection failed');
   }
 });
 

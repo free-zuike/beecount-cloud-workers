@@ -7,9 +7,10 @@ compatibility_flags = ["nodejs_compat"]
 __dirname = '""'
 __filename = '""'
 
-# 定时任务触发器 - 每5分钟检查一次
+# 定时任务触发器 - 每分钟检查一次
+# 上游为 30 秒 tick（recurring 调度 + 附件 GC），Cloudflare Cron 最细粒度为 1 分钟，取其下限。
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 [alias]
 tslib = "tslib"
@@ -40,6 +41,9 @@ tag = "v3"
 new_sqlite_classes = ["BeeCountDO"]
 
 [vars]
+# API 前缀（部署可换）：默认 /api/v1（与上游一致）。改成别的路径即可整体迁移 API，
+# 例如 "/edge/api"；同时必须把前端构建变量 VITE_API_BASE_URL 设为相同值，
+# MCP 客户端使用 {origin}{API_PREFIX}/mcp。自定义前缀生效后旧 /api/v1 不再暴露。
 API_PREFIX = "/api/v1"
 # Cloud 默认时区：对齐原版 Dockerfile 的 ENV TZ=Asia/Shanghai（原版 config.py 中
 # cloud_timezone 的 env 别名就是 TZ）。裸时间（无 UTC 偏移）按此时区解释，
@@ -47,6 +51,9 @@ API_PREFIX = "/api/v1"
 TZ = "Asia/Shanghai"
 # 是否允许注册新用户（"true"/"false" 字符串），生产环境建议设为 "false"
 REGISTRATION_ENABLED = "true"
+# Web 合作入口开关（"true"/"false" 字符串）：对齐原版 PROJECT_PARTNERSHIPS_ENABLED，
+# 默认开启；fork 部署若不希望展示官网合作入口，设为 "false"
+PROJECT_PARTNERSHIPS_ENABLED = "true"
 # D1 Export API 所需：账户 ID 和数据库 ID（对应 [[d1_databases]] 中的 database_id）
 # 以下两项在 CI 部署时通过 sed 动态注入（不提交到 git），Fork 用户无需手动配置
 CLOUDFLARE_ACCOUNT_ID = "ci-injected-at-deploy-time"

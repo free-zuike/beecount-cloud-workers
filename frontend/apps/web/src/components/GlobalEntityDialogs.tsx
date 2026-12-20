@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
+  fetchSharedResources,
+  fetchWorkspaceCategories,
   fetchWorkspaceTags,
   fetchWorkspaceTransactions,
   type WorkspaceAccount,
@@ -9,18 +11,23 @@ import {
   type WorkspaceTag,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
+import type { CreditCardStatement } from '@beecount/web-features'
 
 import { useAttachmentPreview } from '../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
+import { loadCreditCardStatement } from '../lib/creditStatementLoader'
+import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
+  dispatchOpenEditAccount,
   dispatchOpenEditCategory,
   dispatchOpenEditTx,
   onOpenDetailAccount,
   onOpenDetailCategory,
   onOpenDetailTag,
   onOpenDetailTx,
+  type AccountEditFocusField,
   type DetailScope,
 } from '../lib/txDialogEvents'
 import { AccountDetailDialog } from './dialogs/AccountDetailDialog'
@@ -64,9 +71,15 @@ export function GlobalEntityDialogs() {
   const [accountTotal, setAccountTotal] = useState(0)
   const [accountOffset, setAccountOffset] = useState(0)
   const [accountLoading, setAccountLoading] = useState(false)
+  const [creditStatement, setCreditStatement] = useState<CreditCardStatement | null>(null)
+  const [creditStatementLoading, setCreditStatementLoading] = useState(false)
+  const [creditStatementError, setCreditStatementError] = useState(false)
+  const creditStatementSeq = useRef(0)
 
   const [category, setCategory] = useState<WorkspaceCategory | null>(null)
   const [categoryScope, setCategoryScope] = useState<DetailScope>('current')
+  const [categoryDirectOnly, setCategoryDirectOnly] = useState(false)
+  const [categoryCatalog, setCategoryCatalog] = useState<WorkspaceCategory[]>([])
   const [categoryTxs, setCategoryTxs] = useState<WorkspaceTransaction[]>([])
   const [categoryTotal, setCategoryTotal] = useState(0)
   const [categoryOffset, setCategoryOffset] = useState(0)
@@ -122,6 +135,35 @@ export function GlobalEntityDialogs() {
     [token, activeLedgerId],
   )
 
+  const loadAccountCreditStatement = useCallback(
+    async (acc: WorkspaceAccount) => {
+      const seq = ++creditStatementSeq.current
+      if ((acc.account_type || '') !== 'credit_card' || !acc.billing_day) {
+        setCreditStatement(null)
+        setCreditStatementLoading(false)
+        setCreditStatementError(false)
+        return
+      }
+      setCreditStatement(null)
+      setCreditStatementLoading(true)
+      setCreditStatementError(false)
+      try {
+        const stmt = await loadCreditCardStatement(token, acc)
+        if (creditStatementSeq.current !== seq) return
+        setCreditStatement(stmt)
+      } catch {
+        if (creditStatementSeq.current !== seq) return
+        setCreditStatement(null)
+        setCreditStatementError(true)
+      } finally {
+        if (creditStatementSeq.current === seq) {
+          setCreditStatementLoading(false)
+        }
+      }
+    },
+    [token],
+  )
+
   // 监听 account detail
   useEffect(() => {
     return onOpenDetailAccount((acc, defaultScope) => {
@@ -131,12 +173,13 @@ export function GlobalEntityDialogs() {
       setAccountTotal(0)
       setAccountOffset(0)
       void loadAccountTxs(acc.name, defaultScope, 0)
+      void loadAccountCreditStatement(acc)
       // 同时拉一份 tags 字典(如还没拉)
       if (tagsDict.length === 0) {
         void fetchWorkspaceTags(token, { limit: 500 }).then(setTagsDict).catch(() => undefined)
       }
     })
-  }, [loadAccountTxs, token, tagsDict.length])
+  }, [loadAccountTxs, loadAccountCreditStatement, token, tagsDict.length])
 
   const handleAccountScopeChange = useCallback(
     (next: DetailScope) => {
@@ -150,12 +193,40 @@ export function GlobalEntityDialogs() {
     [account, accountScope, loadAccountTxs],
   )
 
+  const loadCategoryCatalog = useCallback(
+    async (scope: DetailScope) => {
+      try {
+        if (scope === 'current' && activeLedgerId && currentLedger?.is_shared) {
+          const bundle = await fetchSharedResources(token, activeLedgerId)
+          setCategoryCatalog(
+            bundle.categories.map(sharedCategoryToReadCategory) as unknown as WorkspaceCategory[],
+          )
+          return
+        }
+        const rows = await fetchWorkspaceCategories(token, {
+          ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
+          limit: 500,
+        })
+        setCategoryCatalog(rows)
+      } catch {
+        // 静默降级：即使目录拉取失败，仍可按 tx 里的 category_id/name 展示明细
+      }
+    },
+    [token, activeLedgerId, currentLedger?.is_shared],
+  )
+
   const loadCategoryTxs = useCallback(
-    async (categorySyncId: string, scope: DetailScope, offset: number) => {
+    async (
+      categorySyncId: string,
+      scope: DetailScope,
+      offset: number,
+      directOnly: boolean,
+    ) => {
       setCategoryLoading(true)
       try {
         const page = await fetchWorkspaceTransactions(token, {
           categorySyncId,
+          directOnly,
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
           limit: DETAIL_PAGE_SIZE,
           offset,
@@ -172,15 +243,16 @@ export function GlobalEntityDialogs() {
     [token, activeLedgerId],
   )
 
-  /** 拉一次大批量用于客户端聚合 KPI / 趋势 / Top。scope=current 限定当前账本,
+  /** 拉一次大批量用于客户端聚合 KPI / 趋势 / Top / 二级分类拆解。scope=current 限定当前账本,
    *  scope=all 跨账本。cap=1000 — 超过显示截断提示,KPI 仍可用但精度下降。 */
   const loadCategoryStats = useCallback(
-    async (categorySyncId: string, scope: DetailScope) => {
+    async (categorySyncId: string, scope: DetailScope, directOnly: boolean) => {
       setCategoryStatsLoading(true)
       setCategoryStatsTruncated(false)
       try {
         const page = await fetchWorkspaceTransactions(token, {
           categorySyncId,
+          directOnly,
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
           limit: CATEGORY_STATS_LIMIT,
           offset: 0,
@@ -196,37 +268,54 @@ export function GlobalEntityDialogs() {
     [token, activeLedgerId],
   )
 
-  // 监听 category detail
-  useEffect(() => {
-    return onOpenDetailCategory((cat, defaultScope) => {
+  const openCategoryDetail = useCallback(
+    (cat: WorkspaceCategory, scope: DetailScope, directOnly: boolean) => {
       setCategory(cat)
-      setCategoryScope(defaultScope)
+      setCategoryScope(scope)
+      setCategoryDirectOnly(directOnly)
       setCategoryTxs([])
       setCategoryTotal(0)
       setCategoryOffset(0)
       setCategoryStatsTxs([])
       setCategoryStatsTruncated(false)
-      void loadCategoryTxs(cat.id, defaultScope, 0)
-      void loadCategoryStats(cat.id, defaultScope)
+      void loadCategoryTxs(cat.id, scope, 0, directOnly)
+      void loadCategoryStats(cat.id, scope, directOnly)
+      void loadCategoryCatalog(scope)
       if (tagsDict.length === 0) {
         void fetchWorkspaceTags(token, { limit: 500 }).then(setTagsDict).catch(() => undefined)
       }
+    },
+    [loadCategoryTxs, loadCategoryStats, loadCategoryCatalog, token, tagsDict.length],
+  )
+
+  // 监听 category detail
+  useEffect(() => {
+    return onOpenDetailCategory((cat, defaultScope, options) => {
+      openCategoryDetail(cat, defaultScope, Boolean(options?.directOnly))
     })
-  }, [loadCategoryTxs, loadCategoryStats, token, tagsDict.length])
+  }, [openCategoryDetail])
 
   const handleCategoryScopeChange = useCallback(
     (next: DetailScope) => {
       if (!category || next === categoryScope) return
-      setCategoryScope(next)
-      setCategoryTxs([])
-      setCategoryTotal(0)
-      setCategoryOffset(0)
-      setCategoryStatsTxs([])
-      setCategoryStatsTruncated(false)
-      void loadCategoryTxs(category.id, next, 0)
-      void loadCategoryStats(category.id, next)
+      openCategoryDetail(category, next, categoryDirectOnly)
     },
-    [category, categoryScope, loadCategoryTxs, loadCategoryStats],
+    [category, categoryScope, categoryDirectOnly, openCategoryDetail],
+  )
+
+  const handleCategoryDirectOnlyChange = useCallback(
+    (nextDirectOnly: boolean) => {
+      if (!category || nextDirectOnly === categoryDirectOnly) return
+      openCategoryDetail(category, categoryScope, nextDirectOnly)
+    },
+    [category, categoryScope, categoryDirectOnly, openCategoryDetail],
+  )
+
+  const handleCategoryDrillDown = useCallback(
+    (nextCategory: WorkspaceCategory, nextDirectOnly = false) => {
+      openCategoryDetail(nextCategory, categoryScope, nextDirectOnly)
+    },
+    [categoryScope, openCategoryDetail],
   )
 
   const loadTagTxs = useCallback(
@@ -297,15 +386,31 @@ export function GlobalEntityDialogs() {
     [],
   )
 
+  const handleSetupCreditDates = useCallback(
+    (target: WorkspaceAccount, focusField: AccountEditFocusField) => {
+      creditStatementSeq.current += 1
+      setAccount(null)
+      setCreditStatement(null)
+      setCreditStatementLoading(false)
+      setCreditStatementError(false)
+      dispatchOpenEditAccount(target, focusField)
+      navigate('/app/accounts')
+    },
+    [navigate],
+  )
+
   const handleJumpToTransactions = useCallback(
-    (cat: WorkspaceCategory) => {
+    (cat: WorkspaceCategory, directOnly = false) => {
       const scopeAtJump = categoryScope
       setCategory(null)
-      // 跳过去的 TransactionsPage ledger filter 跟当前 scope 对齐:current
-      // 时带 ledger=...,all 时不限制账本,避免用户切到「全部账本」却跳进单
-      // 账本列表造成迷惑。
+      // 跳过去的 TransactionsPage 精确携带 category_sync_id + direct_only，
+      // 替代早年 ?q=cat.name 模糊搜索；ledger filter 跟当前 scope 对齐。
       const params = new URLSearchParams()
-      params.set('q', cat.name)
+      params.set('category_sync_id', cat.id)
+      params.set('category_name', cat.name)
+      if (directOnly) {
+        params.set('direct_only', 'true')
+      }
       if (scopeAtJump === 'current' && activeLedgerId) {
         params.set('ledger', activeLedgerId)
       }
@@ -331,14 +436,33 @@ export function GlobalEntityDialogs() {
         offset={accountOffset}
         loading={accountLoading}
         tags={tagsDict}
+        creditStatement={creditStatement}
+        creditStatementLoading={creditStatementLoading}
+        creditStatementError={creditStatementError}
+        onRetryCreditStatement={() => {
+          if (account) void loadAccountCreditStatement(account)
+        }}
+        onSetupCreditDates={(target, focusField) =>
+          handleSetupCreditDates(target as WorkspaceAccount, focusField)
+        }
         onPreviewAttachment={previewAttachment}
         resolveAttachmentPreviewUrl={ref => resolvePreview(ref.cloudFileId || '')}
-        onClose={() => setAccount(null)}
+        onClose={() => {
+          creditStatementSeq.current += 1
+          setAccount(null)
+          setCreditStatement(null)
+          setCreditStatementLoading(false)
+          setCreditStatementError(false)
+        }}
         onLoadMore={(name, off) => void loadAccountTxs(name, accountScope, off)}
       />
       <CategoryDetailDialog
         onPreviewAttachment={previewAttachment}
         category={category}
+        allCategories={categoryCatalog}
+        directOnly={categoryDirectOnly}
+        onDirectOnlyChange={handleCategoryDirectOnlyChange}
+        onSelectCategory={handleCategoryDrillDown}
         scope={categoryScope}
         onScopeChange={handleCategoryScopeChange}
         currency={activeCurrency}
@@ -352,8 +476,13 @@ export function GlobalEntityDialogs() {
         tags={tagsDict}
         iconPreviewUrlByFileId={iconPreviewByFileId}
         ledgerMonthStartDay={currentLedger?.month_start_day ?? 1}
-        onClose={() => setCategory(null)}
-        onLoadMore={(syncId, off) => void loadCategoryTxs(syncId, categoryScope, off)}
+        onClose={() => {
+          setCategory(null)
+          setCategoryDirectOnly(false)
+        }}
+        onLoadMore={(syncId, off) =>
+          void loadCategoryTxs(syncId, categoryScope, off, categoryDirectOnly)
+        }
         onEdit={handleEditCategory}
         onJumpToTransactions={handleJumpToTransactions}
       />

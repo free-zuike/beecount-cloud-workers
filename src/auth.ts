@@ -295,8 +295,9 @@ export async function decodeRefreshToken(
       deviceId: result.device_id,
       scopes,
     };
-  } catch (err) {
-    return { valid: false, reason: (err as Error).message };
+  } catch {
+    // 对齐原版 refresh：decode 任意异常 → 401 "Invalid refresh token"（不外泄原始错误文本）
+    return { valid: false, reason: 'Invalid refresh token' };
   }
 }
 

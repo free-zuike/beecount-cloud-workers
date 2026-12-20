@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { authMiddleware } from '../src/middleware/auth';
 import authRouter from '../src/routes/auth';
 import adminRouter from '../src/routes/admin';
-import adminBackupRouter from '../src/routes/admin_backup';
+import adminBackupRouter, { adminBackupsRouter } from '../src/routes/admin_backup';
 
 const TEST_JWT_SECRET = 'test-secret-key-for-testing';
 const TEST_PASSWORD = '12345678';
@@ -59,6 +59,7 @@ const DDL = `
     created_by_user_id TEXT, last_edited_by_user_id TEXT, currency_code TEXT, native_amount REAL
   );
   CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
     sync_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, account_type TEXT, currency TEXT,
     initial_balance REAL, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
     bank_name TEXT, card_last_four TEXT, hidden INTEGER NOT NULL DEFAULT 0, source_change_id INTEGER DEFAULT 0,
@@ -118,6 +119,8 @@ beforeEach(() => {
   app.use('/api/v1/*', authMiddleware as any);
   app.route('/api/v1/auth', authRouter);
   app.route('/api/v1/admin/backup', adminBackupRouter);
+  // 上游路径 /admin/backups/upload-*（复数）挂在与 index.ts 相同的位置
+  app.route('/api/v1/admin', adminBackupsRouter);
   app.route('/api/v1/admin', adminRouter);
 });
 
@@ -164,13 +167,14 @@ describe('备份产物与恢复链路', () => {
     fd.append('note', 'nightly-db');
     fd.append('metadata', JSON.stringify({ channel: 'mobile' }));
     fd.append('file', new File(['sqlite-payload'], 'ledger-backup.sqlite3', { type: 'application/octet-stream' }));
-    const uploadDb = await api('POST', '/api/v1/admin/backup/upload-db', { token: ownerToken, form: fd });
+    // 路径与上游一致：/api/v1/admin/backups/upload-db、/upload-snapshot（复数；admin.py 的历史命名）
+    const uploadDb = await api('POST', '/api/v1/admin/backups/upload-db', { token: ownerToken, form: fd });
     expect(uploadDb.status).toBe(200);
     const dbUpload = await uploadDb.json() as any;
     expect(dbUpload.success).toBe(true);
     expect(dbUpload.size).toBe('sqlite-payload'.length);
 
-    const uploadSnapshot = await api('POST', '/api/v1/admin/backup/upload-snapshot', {
+    const uploadSnapshot = await api('POST', '/api/v1/admin/backups/upload-snapshot', {
       token: ownerToken,
       body: {
         ledger_id: 'ledger-backup',
@@ -213,7 +217,26 @@ describe('备份产物与恢复链路', () => {
     });
     expect(restore.status).toBe(404);
     const restoreBody = await restore.json() as any;
-    expect(restoreBody.error).toBe('Backup artifact not found');
+    // 对齐上游 restore_backup：404 "Snapshot not found"（envelope shape）
+    expect(restoreBody.error?.message ?? restoreBody.detail).toBe('Snapshot not found');
+  });
+
+  it('upload-db / upload-snapshot：只提供上游路径（复数），旧单数路径不再存在', async () => {
+    const member = await registerApp('member-upload@example.com');
+    const fd = new FormData();
+    fd.append('file', new File(['x'], 'a.db', { type: 'application/octet-stream' }));
+    // 非管理员 → 403（管理员中间件同样作用于 /admin/backups/*）
+    const forbidden = await api('POST', '/api/v1/admin/backups/upload-db', { token: member.access_token as string, form: fd });
+    expect(forbidden.status).toBe(403);
+
+    sqlite.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(member.user.id as string);
+    // 我们早期误用的单数路径已移除（与上游一致，不留别名）
+    const legacy = await api('POST', '/api/v1/admin/backup/upload-db', { token: member.access_token as string, form: fd });
+    expect(legacy.status).toBe(404);
+    const upload = await api('POST', '/api/v1/admin/backups/upload-db', { token: member.access_token as string, form: fd });
+    expect(upload.status).toBe(200);
+    expect(sqlite.prepare("SELECT COUNT(*) AS cnt FROM backup_artifacts WHERE kind = 'db' AND user_id = ?").get(member.user.id as string))
+      .toEqual({ cnt: 1 });
   });
 });
 

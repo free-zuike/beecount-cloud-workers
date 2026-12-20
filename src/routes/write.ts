@@ -39,6 +39,8 @@ import { insertAuditLog } from '../lib/audit';
 import { deleteFromStorage } from '../lib/storage-adapter';
 import { isAttachmentStillReferenced } from '../lib/attachment-reference';
 import { idempotencyMiddleware } from '../lib/idempotency';
+import { apiValidator } from '../lib/api-validator';
+import { httpError } from '../lib/http-error';
 
 /** 空串/undefined/null 统一归一为 null —— 对齐原版：无值字段是 NULL 而非空字符串 */
 function nullOr(v: unknown): unknown {
@@ -321,6 +323,8 @@ const WriteAccountCreateSchema = WriteBaseSchema.extend({
   credit_limit: z.number().nullable().optional(),
   billing_day: z.number().int().min(1).max(31).nullable().optional(),
   payment_due_day: z.number().int().min(1).max(31).nullable().optional(),
+  // #155：信用卡账单日当天消费归属偏好（非法枚举 422，对齐上游 BillingDayRule）
+  billing_day_rule: z.enum(['next_cycle', 'current_cycle']).nullable().optional(),
   bank_name: z.string().nullable().optional(),
   card_last_four: z.string().max(8).nullable().optional(),
   hidden: z.boolean().optional(),
@@ -336,6 +340,8 @@ const WriteAccountUpdateSchema = WriteBaseSchema.extend({
   credit_limit: z.number().nullable().optional(),
   billing_day: z.number().int().min(1).max(31).nullable().optional(),
   payment_due_day: z.number().int().min(1).max(31).nullable().optional(),
+  // #155：信用卡账单日当天消费归属偏好（非法枚举 422，对齐上游 BillingDayRule）
+  billing_day_rule: z.enum(['next_cycle', 'current_cycle']).nullable().optional(),
   bank_name: z.string().nullable().optional(),
   card_last_four: z.string().max(8).nullable().optional(),
   hidden: z.boolean().optional(),
@@ -462,7 +468,17 @@ writeRouter.use('*', async (c, next) => {
   if (!led) return next();
   const latest = await db.prepare('SELECT MAX(change_id) AS m FROM sync_changes WHERE ledger_id = ?').bind(led.id).first<{ m: number | null }>();
   if ((body.base_change_id as number) < (latest?.m ?? 0)) {
-    return c.json({ error: 'base_change_id is stale, reload and retry' }, 409);
+    // 对齐原版 strict_base_change_id 的 409：detail 是 {"message": "Write conflict",
+    // "latest_change_id": N}，经 _http_exception_handler 展开成顶层额外字段
+    return c.json({
+      error: {
+        code: 'WRITE_CONFLICT',
+        message: 'Write conflict',
+        request_id: c.req.header('cf-ray') || '',
+      },
+      detail: 'Write conflict',
+      latest_change_id: latest?.m ?? 0,
+    }, 409);
   }
   return next();
 });
@@ -510,7 +526,7 @@ writeRouter.post('/ledgers', zValidator('json', WriteLedgerCreateSchema), async 
 
   if (existing) {
     serverLogger.info('src.routers.write', '[WRITE] Ledger already exists, returning 409');
-    return c.json({ error: 'Ledger already exists', detail: `ledger_id "${ledgerExternalId}" already exists` }, 409);
+    return httpError(c, 409, 'Ledger already exists');
   }
 
   // 创建账本（ledgers + ledger_members + sync_changes 同事务原子写入，对齐原版单 commit）
@@ -597,7 +613,7 @@ writeRouter.patch('/ledgers/:ledgerId/meta', zValidator('json', WriteLedgerMetaU
     .first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const syncId = randomUUID();
@@ -683,7 +699,7 @@ writeRouter.delete('/ledgers/:ledgerId/transactions/:id', zValidator('json', Wri
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 修订乐观锁（对齐原版 _commit_write_fast_tx 的删除路径：#133 MCP 工作流）
@@ -693,7 +709,7 @@ writeRouter.delete('/ledgers/:ledgerId/transactions/:id', zValidator('json', Wri
       .bind(ledger.id, txSyncId)
       .first<{ source_change_id: number | null }>();
     if (!revRow || Number(revRow.source_change_id ?? 0) !== req.expected_revision) {
-      return c.json({ error: 'REVISION_CONFLICT: transaction changed since it was read' }, 409);
+      return httpError(c, 409, 'REVISION_CONFLICT: transaction changed since it was read');
     }
   }
 
@@ -777,7 +793,7 @@ writeRouter.delete('/ledgers/:ledgerId', async (c) => {
     .first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 先收集附件并 best-effort 清理存储文件（统一入口：R2 + WebDAV/S3/B2/FTP/SFTP，对齐原版 commit 后 file_ops）
@@ -848,7 +864,7 @@ writeRouter.post('/ledgers/:ledgerId/transactions', zValidator('json', WriteTran
 
   // 显式指定了账本但找不到(不存在或已软删)→ 404,不静默 fallback(对齐上游 B2:写软删账本 404 且不复活)
   if (!ledger && (urlLedgerId || req.ledger_id)) {
-    return c.json({ error: 'Ledger not found or has been deleted' }, 404);
+    return httpError(c, 404, 'Ledger not found or has been deleted');
   }
 
   // 未指定账本时,回退到用户的第一个账本(排除软删)
@@ -871,7 +887,7 @@ writeRouter.post('/ledgers/:ledgerId/transactions', zValidator('json', WriteTran
   serverLogger.info('src.routers.write', '[WRITE] Found ledger:', ledger);
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const syncId = newSyncId('tx');
@@ -980,8 +996,9 @@ writeRouter.post('/ledgers/:ledgerId/transactions', zValidator('json', WriteTran
         txAccountCols.to_account_sync_id, txAccountCols.to_account_name,
         resolvedTagsCsv, req.tag_ids ? safeJsonStringify(req.tag_ids) : null,
         req.attachments ? safeJsonStringify(req.attachments) : null, 0,
-        req.exclude_from_stats != null ? (req.exclude_from_stats ? 1 : 0) : null,
-        req.exclude_from_budget != null ? (req.exclude_from_budget ? 1 : 0) : null,
+        // 对齐上游 WriteTransactionCreateRequest（缺省 False）；列是 NOT NULL，缺省不能绑 NULL
+        req.exclude_from_stats ? 1 : 0,
+        req.exclude_from_budget ? 1 : 0,
         userId, userId,
         req.currency_code ?? req.currencyCode ?? null,
         req.native_amount ?? req.nativeAmount ?? null,
@@ -1013,7 +1030,7 @@ writeRouter.post('/ledgers/:ledgerId/transactions', zValidator('json', WriteTran
 // PATCH /write/accounts/:id - 更新账户
 // ---------------------------------------------------------------------------
 
-writeRouter.patch('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteAccountUpdateSchema), async (c) => {
+writeRouter.patch('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteAccountUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
@@ -1028,7 +1045,7 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteAcc
     .first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 只改 hidden 时带上现有 account_type，防止 App 覆写为 null
@@ -1058,6 +1075,7 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteAcc
     creditLimit: req.credit_limit !== undefined ? req.credit_limit : (full?.credit_limit ?? null),
     billingDay: req.billing_day !== undefined ? req.billing_day : (full?.billing_day ?? null),
     paymentDueDay: req.payment_due_day !== undefined ? req.payment_due_day : (full?.payment_due_day ?? null),
+    billingDayRule: req.billing_day_rule !== undefined ? req.billing_day_rule : (full?.billing_day_rule ?? null),
     bankName: req.bank_name !== undefined ? req.bank_name : (full?.bank_name ?? null),
     cardLastFour: req.card_last_four !== undefined ? req.card_last_four : (full?.card_last_four ?? null),
     hidden: req.hidden !== undefined ? req.hidden : Boolean(full?.hidden),
@@ -1086,6 +1104,7 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteAcc
     if (req.credit_limit !== undefined) { sets.push('credit_limit = ?'); vals.push(req.credit_limit); }
     if (req.billing_day !== undefined) { sets.push('billing_day = ?'); vals.push(req.billing_day); }
     if (req.payment_due_day !== undefined) { sets.push('payment_due_day = ?'); vals.push(req.payment_due_day); }
+    if (req.billing_day_rule !== undefined) { sets.push('billing_day_rule = ?'); vals.push(req.billing_day_rule); }
     if (req.bank_name !== undefined) { sets.push('bank_name = ?'); vals.push(req.bank_name); }
     if (req.card_last_four !== undefined) { sets.push('card_last_four = ?'); vals.push(req.card_last_four); }
     if (req.hidden !== undefined) { sets.push('hidden = ?'); vals.push(req.hidden ? 1 : 0); }
@@ -1103,12 +1122,13 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteAcc
       .prepare(
         `INSERT INTO user_account_projection
          (sync_id, user_id, name, account_type, currency, initial_balance,
-          note, credit_limit, billing_day, payment_due_day, bank_name, card_last_four, hidden, source_change_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
+          note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, source_change_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
       )
       .bind(accountSyncId, userId, req.name ?? null, req.account_type ?? null,
         req.currency ?? null, req.initial_balance ?? 0, req.note ?? null,
         req.credit_limit ?? null, req.billing_day ?? null, req.payment_due_day ?? null,
+        req.billing_day_rule ?? null,
         req.bank_name ?? null, req.card_last_four ?? null, req.hidden != null ? (req.hidden ? 1 : 0) : null);
   }
 
@@ -1225,7 +1245,7 @@ writeRouter.delete('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteBa
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // tombstone + 投影删除同事务原子执行
@@ -1276,7 +1296,7 @@ writeRouter.patch('/ledgers/:ledgerId/tags/:id', zValidator('json', WriteTagUpda
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 取完整标签数据写入 payload（与原版 _diff_entity_list 一致）
@@ -1340,7 +1360,7 @@ writeRouter.delete('/ledgers/:ledgerId/tags/:id', zValidator('json', WriteBaseSc
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // tombstone + 投影删除同事务原子执行
@@ -1395,7 +1415,7 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', Writ
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 获取现有变更
@@ -1409,7 +1429,7 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', Writ
     .first<{ payload_json: string }>();
 
   if (!latestChange) {
-    return c.json({ error: 'Transaction not found' }, 404);
+    return httpError(c, 404, 'Transaction not found');
   }
 
   // 修订乐观锁（对齐原版 _commit_write_fast_tx：#133 MCP 工作流）
@@ -1419,7 +1439,7 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', Writ
       .bind(ledger.id, txSyncId)
       .first<{ source_change_id: number | null }>();
     if (!current || Number(current.source_change_id ?? 0) !== req.expected_revision) {
-      return c.json({ error: 'REVISION_CONFLICT: transaction changed since it was read' }, 409);
+      return httpError(c, 409, 'REVISION_CONFLICT: transaction changed since it was read');
     }
   }
 
@@ -1510,8 +1530,9 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', Writ
         newPayload.tags ? (Array.isArray(newPayload.tags) ? newPayload.tags.join(',') : newPayload.tags) : null, newPayload.tagIds ? safeJsonStringify(newPayload.tagIds) : null,
         newPayload.attachments ? safeJsonStringify(newPayload.attachments) : null,
         newPayload.currencyCode ?? null, newPayload.nativeAmount ?? null,
-        newPayload.excludeFromStats != null ? (newPayload.excludeFromStats ? 1 : 0) : null,
-        newPayload.excludeFromBudget != null ? (newPayload.excludeFromBudget ? 1 : 0) : null,
+        // 缺省 False（上游 upsert_tx `_as_bool` 默认值）；列是 NOT NULL，合并结果缺键不能绑 NULL
+        newPayload.excludeFromStats ? 1 : 0,
+        newPayload.excludeFromBudget ? 1 : 0,
         ledger.id, txSyncId,
       ),
   ]);
@@ -1543,7 +1564,7 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', Writ
 // POST /write/accounts - 创建账户
 // ---------------------------------------------------------------------------
 
-writeRouter.post('/ledgers/:ledgerId/accounts', zValidator('json', WriteAccountCreateSchema), async (c) => {
+writeRouter.post('/ledgers/:ledgerId/accounts', apiValidator('json', WriteAccountCreateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
@@ -1555,7 +1576,7 @@ writeRouter.post('/ledgers/:ledgerId/accounts', zValidator('json', WriteAccountC
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const syncId = newSyncId('acc');
@@ -1570,6 +1591,7 @@ writeRouter.post('/ledgers/:ledgerId/accounts', zValidator('json', WriteAccountC
     creditLimit: req.credit_limit ?? null,
     billingDay: req.billing_day ?? null,
     paymentDueDay: req.payment_due_day ?? null,
+    billingDayRule: req.billing_day_rule ?? null,
     bankName: req.bank_name ?? null,
     cardLastFour: req.card_last_four ?? null,
     hidden: false,
@@ -1588,13 +1610,14 @@ writeRouter.post('/ledgers/:ledgerId/accounts', zValidator('json', WriteAccountC
     db.prepare(
       `INSERT INTO user_account_projection
        (sync_id, user_id, name, account_type, currency, initial_balance,
-        note, credit_limit, billing_day, payment_due_day, bank_name, card_last_four, source_change_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
+        note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, source_change_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
     )
       .bind(
         syncId, userId, req.name, req.account_type ?? null,
         req.currency ?? null, req.initial_balance ?? 0, req.note ?? null,
         req.credit_limit ?? null, req.billing_day ?? null, req.payment_due_day ?? null,
+        req.billing_day_rule ?? null,
         req.bank_name ?? null, req.card_last_four ?? null,
       ),
   ]);
@@ -1636,7 +1659,7 @@ writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCatego
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 检查是否已存在同名同类型的分类
@@ -1652,11 +1675,9 @@ writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCatego
     .first<{ sync_id: string; name: string; kind: string }>();
   
   if (existingCategory) {
-    return c.json({
-      error: 'Category already exists',
-      detail: `A category named "${existingCategory.name}" with kind "${existingCategory.kind}" already exists`,
-      existing_id: existingCategory.sync_id,
-    }, 409);
+    // 对齐原版 snapshot_mutator.create_category：重名重类型 → 400
+    // "write validation failed: duplicated category"（rule 解析为 WRITE_VALIDATION_FAILED）
+    return httpError(c, 400, 'write validation failed: duplicated category');
   }
 
   const syncId = newSyncId('cat');
@@ -1746,7 +1767,7 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteC
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 取完整分类数据写入 payload（与原版 _diff_entity_list 一致）
@@ -1769,7 +1790,7 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteC
     req.level === 2 ||
     parentEditRequested
   )) {
-    return c.json({ error: 'Category has child categories, cannot change its kind or parent' }, 409);
+    return httpError(c, 400, 'write validation failed: category with children cannot change kind or parent');
   }
 
   const resolvedParent = parentEditRequested
@@ -1897,7 +1918,7 @@ writeRouter.delete('/ledgers/:ledgerId/categories/:id', zValidator('json', Write
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 有子分类禁止删除（对齐上游 0758b41：比允许删除并 orphan 更安全）
@@ -1909,7 +1930,7 @@ writeRouter.delete('/ledgers/:ledgerId/categories/:id', zValidator('json', Write
      AND (parent_sync_id = ? OR (parent_sync_id IS NULL AND parent_name = ? AND kind = ?))`
   ).bind(userId, categorySyncId, categorySyncId, catRow?.name ?? null, catRow?.kind ?? null).first<{ cnt: number }>();
   if ((childCount?.cnt ?? 0) > 0) {
-    return c.json({ error: `Category has ${childCount!.cnt} child categories` }, 409);
+    return httpError(c, 400, `write validation failed: category has ${childCount!.cnt} child categories`);
   }
 
   // 分类被交易引用禁止删除(对齐上游:防止 orphan category 污染)
@@ -1918,7 +1939,7 @@ writeRouter.delete('/ledgers/:ledgerId/categories/:id', zValidator('json', Write
      WHERE user_id = ? AND (category_sync_id = ? OR (category_name = ? AND category_kind = ?))`
   ).bind(userId, categorySyncId, catRow?.name ?? null, catRow?.kind ?? null).first<{ cnt: number }>();
   if ((txRef?.cnt ?? 0) > 0) {
-    return c.json({ error: `Category is referenced by ${txRef!.cnt} transactions` }, 409);
+    return httpError(c, 400, `write validation failed: category has ${txRef!.cnt} transactions`);
   }
 
   // 清理分类图标 R2 文件（先删 projection 行，再检查引用计数）
@@ -1991,7 +2012,7 @@ writeRouter.post('/ledgers/:ledgerId/tags', zValidator('json', WriteTagCreateSch
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const syncId = newSyncId('tag');
@@ -2055,7 +2076,7 @@ writeRouter.post('/ledgers/:ledgerId/budgets', zValidator('json', WriteBudgetCre
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const syncId = newSyncId('bgt');
@@ -2077,7 +2098,7 @@ writeRouter.post('/ledgers/:ledgerId/budgets', zValidator('json', WriteBudgetCre
     const dup = await db.prepare('SELECT sync_id FROM read_budget_projection WHERE ledger_id = ? AND budget_type = ? LIMIT 1')
       .bind(ledger.id, 'total').first();
     if (dup) {
-      return c.json({ error: 'Total budget already exists' }, 400);
+      return httpError(c, 400, 'write validation failed: total budget already exists');
     }
   }
 
@@ -2138,7 +2159,7 @@ writeRouter.patch('/ledgers/:ledgerId/budgets/:id', zValidator('json', WriteBudg
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const existingBudget = await db
@@ -2146,7 +2167,7 @@ writeRouter.patch('/ledgers/:ledgerId/budgets/:id', zValidator('json', WriteBudg
     .bind(ledger.id, budgetSyncId)
     .first<Record<string, unknown>>();
 
-  if (!existingBudget) return c.json({ error: 'Budget not found' }, 404);
+  if (!existingBudget) return httpError(c, 404, 'Budget not found');
 
   const budgetType = existingBudget.budget_type as string;
   const categoryId = existingBudget.category_sync_id as string | null;
@@ -2228,7 +2249,7 @@ writeRouter.delete('/ledgers/:ledgerId/budgets/:id', zValidator('json', WriteBas
     : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // tombstone + 投影删除同事务原子执行
@@ -2363,130 +2384,7 @@ const DEFAULT_CATEGORIES: DefaultCategory[] = [
   ]},
 ];
 
-writeRouter.post('/categories/init-defaults', async (c) => {
-  const userId = c.get('userId');
-  const db = c.env.DB;
-  const serverNow = nowUtc();
 
-  const ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?')
-    .bind(userId)
-    .first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return c.json({ error: 'No ledger found' }, 400);
-  }
-
-  const existingCategories = await db
-    .prepare('SELECT name, kind FROM user_category_projection WHERE user_id = ? AND level = 1')
-    .bind(userId)
-    .all<{ name: string; kind: string }>();
-
-  const existingNames = new Set(existingCategories.results.map(c => `${c.kind}:${c.name}`));
-  let createdCount = 0;
-  const parentSyncIds: Record<string, string> = {};
-
-  for (const cat of DEFAULT_CATEGORIES) {
-    const key = `${cat.kind}:${cat.name}`;
-    if (existingNames.has(key)) {
-      continue;
-    }
-
-    const parentSyncId = newSyncId('cat');
-    parentSyncIds[cat.name] = parentSyncId;
-
-    const payload: Record<string, unknown> = {
-      syncId: parentSyncId,
-      name: cat.name,
-      kind: cat.kind,
-      level: 1,
-      sortOrder: cat.sort_order,
-      icon: cat.icon,
-      iconType: 'emoji',
-      parentName: null,
-    };
-
-    // 父分类 + 子分类（同一分组）的 sync_changes + projection 同事务原子写入
-    const stmts = [
-      db.prepare(
-        `INSERT INTO sync_changes
-         (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-      )
-        .bind(userId, 'category', parentSyncId, 'upsert', safeJsonStringify(payload), serverNow, userId),
-      db.prepare(
-        `INSERT INTO user_category_projection
-         (sync_id, user_id, name, kind, level, sort_order,
-          icon, icon_type, custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
-          parent_name, source_change_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-      )
-        .bind(
-          parentSyncId, userId, cat.name, cat.kind, 1,
-          cat.sort_order, cat.icon, 'emoji', null, null, null, null,
-        ),
-    ];
-    createdCount++;
-
-    if (cat.children) {
-      for (const child of cat.children) {
-        const childSyncId = newSyncId('cat');
-        const childPayload: Record<string, unknown> = {
-          syncId: childSyncId,
-          name: child.name,
-          kind: cat.kind,
-          level: 2,
-          sortOrder: cat.sort_order * 100 + (cat.children.indexOf(child) + 1),
-          icon: child.icon,
-          iconType: 'emoji',
-          parentName: cat.name,
-        };
-
-        stmts.push(
-          db.prepare(
-            `INSERT INTO sync_changes
-             (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-             VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-          )
-            .bind(userId, 'category', childSyncId, 'upsert', safeJsonStringify(childPayload), serverNow, userId),
-          db.prepare(
-            `INSERT INTO user_category_projection
-             (sync_id, user_id, name, kind, level, sort_order,
-              icon, icon_type, custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
-              parent_name, source_change_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-          )
-            .bind(
-              childSyncId, userId, child.name, cat.kind, 2,
-              cat.sort_order * 100 + (cat.children.indexOf(child) + 1),
-              child.icon, 'emoji', null, null, null, cat.name,
-            ),
-        );
-
-        createdCount++;
-      }
-    }
-
-    await db.batch(stmts);
-  }
-
-  await insertAuditLog({
-    db, userId, ledgerId: ledger.id, action: 'init_defaults', entityType: 'category',
-    details: { created_count: createdCount },
-  });
-
-  return c.json({
-    success: true,
-    message: `Created ${createdCount} default categories`,
-    created_count: createdCount,
-  });
-});
-
-writeRouter.get('/categories/defaults', async (c) => {
-  return c.json({
-    categories: DEFAULT_CATEGORIES,
-  });
-});
 
 // ---------------------------------------------------------------------------
 // PUT /write/exchange-rate-overrides - 设置汇率覆盖
@@ -2509,10 +2407,10 @@ writeRouter.put('/exchange-rate-overrides', zValidator('json', ExchangeRateSchem
   const quote = String(quote_currency).trim().toUpperCase();
   const rateNum = typeof rate === 'number' ? rate : parseFloat(String(rate));
   if (!Number.isFinite(rateNum) || rateNum <= 0 || rateNum >= 1e9) {
-    return c.json({ error: 'rate must be a positive finite number below 1e9' }, 422);
+    return httpError(c, 422, 'rate must be a positive finite number below 1e9');
   }
   if (base === quote) {
-    return c.json({ error: 'base_currency and quote_currency must differ' }, 422);
+    return httpError(c, 422, 'base_currency and quote_currency must differ');
   }
 
   // 与原版一致：更新时复用现有 sync_id（币对大小写不敏感），新建时生成新 UUID
@@ -2573,7 +2471,7 @@ writeRouter.delete('/exchange-rate-overrides', async (c) => {
   const serverNow = nowUtc();
 
   if (!baseCurrency || !quoteCurrency) {
-    return c.json({ error: 'base_currency and quote_currency are required' }, 400);
+    return httpError(c, 400, 'base_currency and quote_currency are required');
   }
 
   const base = String(baseCurrency).trim().toUpperCase();
@@ -2584,7 +2482,7 @@ writeRouter.delete('/exchange-rate-overrides', async (c) => {
     .bind(userId, base, quote).first<{ sync_id: string }>();
   // 对齐上游：删除不存在的币对 → 404
   if (!existingRow) {
-    return c.json({ error: 'Exchange rate override not found' }, 404);
+    return httpError(c, 404, 'override not found');
   }
   const deleteSyncId = existingRow.sync_id;
 

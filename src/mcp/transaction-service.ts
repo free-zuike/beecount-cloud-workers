@@ -238,7 +238,16 @@ export async function createMany(
   if (!Array.isArray(transactions) || transactions.length === 0 || transactions.length > 200) {
     throw new McpToolError('transactions must contain 1..200 entries');
   }
-  const rawRequest = { transactions, ledger_id: opts.ledger_id ?? null, time_zone: opts.time_zone ?? null, single: opts.single ?? false };
+  // #159：tag_ids 缺省（None）时不进入幂等指纹，兼容旧客户端/在途请求的原始 hash
+  const rawTransactions = transactions.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    if (item.tag_ids === undefined || item.tag_ids === null) {
+      const { tag_ids: _omit, ...rest } = item as Record<string, unknown>;
+      return rest;
+    }
+    return item;
+  });
+  const rawRequest = { transactions: rawTransactions, ledger_id: opts.ledger_id ?? null, time_zone: opts.time_zone ?? null, single: opts.single ?? false };
   const key = opts.idempotency_key || uuid4();
   if (typeof key !== 'string' || !key.trim() || key.length > 128) {
     throw new McpToolError('idempotency_key must be a non-empty string of at most 128 characters');
@@ -272,9 +281,18 @@ export async function createMany(
   // 默认标签（owner 自己）；add_mcp_tag=false（App 迁移周期规则）时跳过
   if (ledger.user_id === userId && opts.add_mcp_tag !== false) {
     await ensureMcpTag(c, ledger.external_id);
-    for (const body of normalized) {
-      const names = (body.tags as string[] | undefined) || [];
-      body.tag_ids = await lookupTagSyncIds(c, ledger, names);
+    for (let i = 0; i < normalized.length; i++) {
+      const body = normalized[i];
+      const raw = transactions[i];
+      // #159：显式 tag_ids 的条目只补默认 MCP 标签 ID（显式 ID 已在 prepareTransaction 校验）
+      const explicitIds = !!raw && typeof raw === 'object'
+        && (raw as Record<string, unknown>).tag_ids !== undefined
+        && (raw as Record<string, unknown>).tag_ids !== null;
+      const names = explicitIds ? [MCP_DEFAULT_TAG] : ((body.tags as string[] | undefined) || []);
+      const resolved = await lookupTagSyncIds(c, ledger, names);
+      body.tag_ids = explicitIds
+        ? [...new Set([...((body.tag_ids as string[] | undefined) ?? []), ...(resolved ?? [])])]
+        : resolved;
     }
   }
 
@@ -309,7 +327,7 @@ export async function createMany(
  * 原版靠 pydantic 在入口拦住非法条目，TS 侧此前零校验。
  */
 const BATCH_ITEM_KEYS = [
-  'amount', 'tx_type', 'happened_at', 'note', 'category', 'account', 'tags', 'currency',
+  'amount', 'tx_type', 'happened_at', 'note', 'category', 'account', 'tags', 'tag_ids', 'currency',
   'category_id', 'account_id', 'from_account_id', 'to_account_id', 'from_account', 'to_account',
   'native_amount', 'exclude_from_stats', 'exclude_from_budget', 'attachments',
 ] as const;
@@ -352,6 +370,12 @@ function validateBatchItem(item: Record<string, unknown>, index: number): void {
   if (item.tags !== undefined && item.tags !== null) {
     if (!Array.isArray(item.tags) || item.tags.some(t => typeof t !== 'string')) {
       throw new McpToolError(bad('tags', 'an array of strings'));
+    }
+  }
+  // #159（上游 BatchTransactionItem.tag_ids）：账本 owner 字典里的标签 ID 列表
+  if (item.tag_ids !== undefined && item.tag_ids !== null) {
+    if (!Array.isArray(item.tag_ids) || item.tag_ids.some(t => typeof t !== 'string')) {
+      throw new McpToolError(bad('tag_ids', 'an array of strings'));
     }
   }
   if (item.attachments !== undefined && item.attachments !== null) {
@@ -522,7 +546,32 @@ export async function prepareTransaction(
     body.attachments = await resolveTransactionAttachmentsRef(c, ledger.id, raw.attachments as string[]);
   }
 
-  if (!partial || (raw.tags !== undefined && raw.tags !== null)) {
+  const explicitTagIds = raw.tag_ids as string[] | null | undefined;
+  if (explicitTagIds !== undefined && explicitTagIds !== null) {
+    // #159（对齐上游 prepare_transaction）：显式 tag_ids 只保留 owner 字典里仍存在的
+    // 标签（按给定顺序去重）；名称从字典补全。旧 App 不会发该字段，走 tags 名称路径。
+    const currentTags = new Map<string, string>();
+    if (explicitTagIds.length > 0) {
+      const ph = explicitTagIds.map(() => '?').join(',');
+      const rows = await db
+        .prepare(`SELECT sync_id, name FROM user_tag_projection WHERE user_id = ? AND sync_id IN (${ph})`)
+        .bind(ledger.user_id, ...explicitTagIds)
+        .all<{ sync_id: string; name: string | null }>();
+      for (const r of rows.results) {
+        if (r.name) currentTags.set(r.sync_id, r.name);
+      }
+    }
+    const ids: string[] = [];
+    const names: string[] = [];
+    for (const id of explicitTagIds) {
+      const name = currentTags.get(id);
+      if (name === undefined || ids.includes(id)) continue;
+      ids.push(id);
+      names.push(name);
+    }
+    body.tag_ids = ids;
+    body.tags = (!partial && addMcpTag) ? mergeDefaultTag(names) : names;
+  } else if (!partial || (raw.tags !== undefined && raw.tags !== null)) {
     // 对齐上游 add_mcp_tag=False：App 迁移的周期规则生成不走 MCP 默认标签
     const tags = !partial
       ? (addMcpTag ? mergeDefaultTag(raw.tags as string[] | null | undefined) : (raw.tags as string[] | null | undefined ?? []))

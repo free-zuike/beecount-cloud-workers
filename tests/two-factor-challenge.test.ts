@@ -47,9 +47,9 @@ describe('2FA login challenge token（totp_challenge）', () => {
     const app = buildApp(db);
     const challenge = await createAccessToken('u1', SECRET, [], 300, 'totp_challenge');
     const res = await verifyCall(app, db, challenge);
-    const body = await res.json() as { error: string };
+    const body = await res.json() as { error: { message: string } };
     expect(res.status).toBe(401);
-    expect(body.error).toBe('Invalid 2FA code.'); // 走到了验证码校验：challenge 已通过
+    expect(body.error.message).toBe('Invalid 2FA code.'); // 走到了验证码校验：challenge 已通过
   });
 
   it('access token 不能用做 challenge（防绕过 2FA）→ 仍报 challenge 错误', async () => {
@@ -62,9 +62,9 @@ describe('2FA login challenge token（totp_challenge）', () => {
     const app = buildApp(db);
     const access = await createAccessToken('u1', SECRET, ['app_write']);
     const res = await verifyCall(app, db, access);
-    const body = await res.json() as { error: string };
+    const body = await res.json() as { error: { message: string } };
     expect(res.status).toBe(401);
-    expect(body.error).toBe('Invalid or expired challenge token.');
+    expect(body.error.message).toBe('Invalid or expired challenge token.');
   });
 
   it('refreshtoken 同样不能用作 challenge', async () => {
@@ -77,8 +77,8 @@ describe('2FA login challenge token（totp_challenge）', () => {
     const app = buildApp(db);
     const refresh = await createAccessToken('u1', SECRET, ['app_write'], 30 * 24 * 3600, 'refresh');
     const res = await verifyCall(app, db, refresh);
-    const body = await res.json() as { error: string };
-    expect(body.error).toBe('Invalid or expired challenge token.');
+    const body = await res.json() as { error: { message: string } };
+    expect(body.error.message).toBe('Invalid or expired challenge token.');
   });
 
   it('过期 challenge token 被拒', async () => {
@@ -91,7 +91,7 @@ describe('2FA login challenge token（totp_challenge）', () => {
     const app = buildApp(db);
     const expired = await createAccessToken('u1', SECRET, [], -10, 'totp_challenge');
     const res = await verifyCall(app, db, expired);
-    const body = await res.json() as { error: string };
-    expect(body.error).toBe('Invalid or expired challenge token.');
+    const body = await res.json() as { error: { message: string } };
+    expect(body.error.message).toBe('Invalid or expired challenge token.');
   });
 });

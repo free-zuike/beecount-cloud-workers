@@ -31,7 +31,7 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 async function batchCreate(transactions: Record<string, unknown>[]) {
-  const res = await app.request('/api/v1/write/transactions/batch', {
+  const res = await app.request('/api/v1/write/ledgers/ledger-1/transactions/batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'dev-1' },
     body: JSON.stringify({ ledger_id: 'ledger-1', device_id: 'dev-1', transactions }),

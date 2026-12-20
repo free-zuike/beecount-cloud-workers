@@ -54,6 +54,7 @@ const DDL = `
   CREATE TABLE ledgers (id TEXT PRIMARY KEY, user_id TEXT, external_id TEXT, name TEXT, currency TEXT, month_start_day INTEGER DEFAULT 1, created_at TEXT);
   CREATE TABLE user_category_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, kind TEXT, level INTEGER, sort_order INTEGER, icon TEXT, icon_type TEXT, custom_icon_path TEXT, icon_cloud_file_id TEXT, icon_cloud_sha256 TEXT, parent_name TEXT, parent_sync_id TEXT, source_change_id INTEGER DEFAULT 0);
   CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
     sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT,
     initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
     bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0
@@ -131,7 +132,8 @@ describe('parse-tx-image（移植上游 test_ai_parse_tx.py）', () => {
     }, env());
     expect(res.status).toBe(400);
     const body = await res.json() as any;
-    expect(body.error.code).toBe('AI_NO_VISION_PROVIDER');
+    // 对齐上游 envelope：error_code 为顶层额外字段（error.code 是状态映射的 generic code）
+    expect(body.error_code).toBe('AI_NO_VISION_PROVIDER');
   });
 
   it('happy path：mock LLM 返合规 tx_drafts → normalized + image_id', async () => {
@@ -177,7 +179,8 @@ describe('parse-tx-image（移植上游 test_ai_parse_tx.py）', () => {
     }, env());
     expect(res.status).toBe(413);
     const body = await res.json() as any;
-    expect(body.error.code).toBe('AI_IMAGE_TOO_LARGE');
+    // 对齐上游 envelope：413 无状态映射 → error.code 兜底 INTERNAL_ERROR，真实码在顶层 error_code
+    expect(body.error_code).toBe('AI_IMAGE_TOO_LARGE');
   });
 });
 
@@ -190,7 +193,8 @@ describe('parse-tx-text（移植上游 test_ai_parse_tx.py）', () => {
     }, env());
     expect(res.status).toBe(400);
     const body = await res.json() as any;
-    expect(body.error.code).toBe('AI_NO_CHAT_PROVIDER');
+    // 对齐上游 envelope：error_code 为顶层额外字段
+    expect(body.error_code).toBe('AI_NO_CHAT_PROVIDER');
   });
 
   it('happy path：mock LLM → 1 笔 draft', async () => {

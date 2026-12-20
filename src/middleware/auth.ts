@@ -1,5 +1,6 @@
 import { Context, Next } from 'hono';
 import { validateAccessToken } from '../auth';
+import { httpError, httpErrorPayload } from '../lib/http-error';
 
 function isPathOrChild(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
@@ -9,18 +10,21 @@ export const authMiddleware = async (c: any, next: Next) => {
   const path = c.req.path;
   // Only these exact route trees are self-authenticating/public. Bare startsWith
   // would also exempt siblings such as /api/v1/mcp-calls.
+  // 头像例外仅限 GET 下载（<img> 不带 Authorization）；POST /profile/avatar 上传
+  // 与原版一致需鉴权（上游 Depends(get_current_user)）。
   if (
     isPathOrChild(path, '/api/v1/auth') ||
     isPathOrChild(path, '/api/v1/mcp') ||
     isPathOrChild(path, '/api/v1/setup') ||
-    isPathOrChild(path, '/api/v1/profile/avatar')
+    (c.req.method === 'GET' && isPathOrChild(path, '/api/v1/profile/avatar'))
   ) {
     return next();
   }
 
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return c.json({ error: 'Unauthorized' }, 401);
+    // 对齐原版：OAuth2 scheme 无凭据 → 401 "Not authenticated"
+    return httpError(c, 401, 'Not authenticated');
   }
 
   const token = authHeader.slice(7);
@@ -29,30 +33,31 @@ export const authMiddleware = async (c: any, next: Next) => {
     const parts = token.split('.');
     if (parts.length !== 3) {
       console.log(`[AUTH-MW] Invalid token format: parts=${parts.length}`);
-      return c.json({ error: 'Unauthorized' }, 401);
+      return httpError(c, 401, 'Invalid token');
     }
   } catch {
-    return c.json({ error: 'Unauthorized' }, 401);
+    return httpError(c, 401, 'Invalid token');
   }
 
   if (!c.env?.JWT_SECRET) {
-    return c.json({ 
-      error: 'Server configuration: JWT_SECRET not configured',
-      hint: 'Please set JWT_SECRET in your Cloudflare Worker environment variables'
+    // fork 部署守卫（原版 secret 恒在 env）：envelope + hint 额外字段提示部署者
+    return c.json({
+      ...httpErrorPayload(500, 'Server configuration: JWT_SECRET not configured', c.req.header('cf-ray') || ''),
+      hint: 'Please set JWT_SECRET in your Cloudflare Worker environment variables',
     }, 500);
   }
 
   const validationResult = await validateAccessToken(token, c.env.JWT_SECRET);
   if (!validationResult) {
     console.log(`[AUTH-MW] Token rejected for ${path}: validation failed`);
-    return c.json({ error: 'Unauthorized' }, 401);
+    return httpError(c, 401, 'Invalid token');
   }
   if ('expired' in validationResult && validationResult.expired) {
     console.log(`[AUTH-MW] Token expired for ${path}`);
-    return c.json({ error: 'Token expired' }, 401);
+    return httpError(c, 401, 'Token expired');
   }
   if (!('userId' in validationResult) || !validationResult.userId) {
-    return c.json({ error: 'Unauthorized' }, 401);
+    return httpError(c, 401, 'Invalid token');
   }
 
   const userId = validationResult.userId;
@@ -60,12 +65,15 @@ export const authMiddleware = async (c: any, next: Next) => {
   // 检查用户是否存在于数据库中（数据库被删后旧 token 不能继续使用）
   try {
     const user = await (c.env.DB as D1Database).prepare('SELECT id, is_enabled FROM users WHERE id = ?').bind(userId).first<{ id: string; is_enabled: number }>();
-    if (!user || !user.is_enabled) {
+    if (!user) {
       console.log(`[AUTH-MW] User ${userId} not found in database, rejecting token`);
-      return c.json({ error: 'Unauthorized' }, 401);
+      return httpError(c, 401, 'User not found');
+    }
+    if (!user.is_enabled) {
+      return httpError(c, 403, 'User disabled');
     }
   } catch {
-    return c.json({ error: 'Unauthorized' }, 401);
+    return httpError(c, 401, 'Invalid token');
   }
 
   const deviceId = c.req.header('X-Device-ID') || c.req.header('x-device-id');

@@ -20,7 +20,7 @@
     },
     {
       "name": "list_transactions",
-      "description": "Query transactions with rich filters.\n\n    Args:\n        ledger_id: Optional. If omitted, uses the active ledger.\n        date_from, date_to: ISO dates (YYYY-MM-DD) or full ISO datetimes.\n        category: Exact category name match.\n        account: Exact account name match (matches account/from_account/to_account).\n        min_amount, max_amount: Filter by absolute amount.\n        q: Substring match against note.\n        limit: Max items returned (1..200, default 50).\n    ",
+      "description": "Query transactions with rich filters.\n\n    Args:\n        ledger_id: Optional. If omitted, uses the active ledger.\n        date_from, date_to: ISO dates (YYYY-MM-DD) or full ISO datetimes.\n        category: Exact category name match. Expands L2 subcategories by default when targeting an L1 parent.\n        category_id: Exact category sync_id match. Expands L2 subcategories by default when targeting an L1 parent.\n        category_ids: Match any of these category sync_ids. A nonempty list takes precedence over category_id.\n        include_children: Include L2 subcategories when filtering by an L1 parent category (default true).\n        direct_only: Match only transactions directly on the specified category without subcategories (default false).\n        include_excluded: Include transactions excluded from statistics (default true for general transaction searches).\n        account: Exact account name match (matches account/from_account/to_account).\n        min_amount, max_amount: Filter by absolute amount.\n        q: Substring match against note.\n        limit: Max items returned (1..200, default 50).\n    ",
       "inputSchema": {
         "properties": {
           "ledger_id": {
@@ -159,6 +159,37 @@
             ],
             "default": null,
             "title": "Category Id"
+          },
+          "category_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category Ids"
+          },
+          "include_children": {
+            "default": true,
+            "title": "Include Children",
+            "type": "boolean"
+          },
+          "direct_only": {
+            "default": false,
+            "title": "Direct Only",
+            "type": "boolean"
+          },
+          "include_excluded": {
+            "default": true,
+            "title": "Include Excluded",
+            "type": "boolean"
           },
           "account_id": {
             "anyOf": [
@@ -806,6 +837,22 @@
                 ],
                 "default": null,
                 "title": "Tags"
+              },
+              "tag_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Tag IDs in the ledger owner's dictionary",
+                "title": "Tag Ids"
               },
               "currency": {
                 "anyOf": [
@@ -2388,7 +2435,7 @@
     },
     {
       "name": "analyze_transactions",
-      "description": "Aggregate matching transactions by local calendar/category/account/tag/member with optional comparison filters and exact drill-down context. Income/expense use ledger settlement currency; transfers are separate and never counted as consumption. Multi-tag groups overlap.",
+      "description": "Aggregate matching transactions by local calendar/category/account/tag/member with optional comparison filters and exact drill-down context. Income/expense use ledger settlement currency; transfers are separate and never counted as consumption. Multi-tag groups overlap. Set category_level='top' with group_by='category' to roll up L2 subcategories into L1 parent categories with direct_total and sub_categories.",
       "inputSchema": {
         "$defs": {
           "TransactionFilter": {
@@ -2442,6 +2489,16 @@
                 "maxItems": 100,
                 "title": "Category Ids",
                 "type": "array"
+              },
+              "include_children": {
+                "default": true,
+                "title": "Include Children",
+                "type": "boolean"
+              },
+              "direct_only": {
+                "default": false,
+                "title": "Direct Only",
+                "type": "boolean"
               },
               "account_ids": {
                 "items": {
@@ -2545,6 +2602,15 @@
               "type"
             ],
             "title": "Group By",
+            "type": "string"
+          },
+          "category_level": {
+            "default": "leaf",
+            "enum": [
+              "top",
+              "leaf"
+            ],
+            "title": "Category Level",
             "type": "string"
           },
           "time_zone": {
@@ -2707,6 +2773,16 @@
             ],
             "default": null,
             "title": "Category Id"
+          },
+          "include_children": {
+            "default": true,
+            "title": "Include Children",
+            "type": "boolean"
+          },
+          "direct_only": {
+            "default": false,
+            "title": "Direct Only",
+            "type": "boolean"
           },
           "tag_id": {
             "anyOf": [
@@ -3426,6 +3502,22 @@
                 "default": null,
                 "title": "Tags"
               },
+              "tag_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Tag IDs in the ledger owner's dictionary",
+                "title": "Tag Ids"
+              },
               "currency": {
                 "anyOf": [
                   {
@@ -4099,6 +4191,22 @@
                 ],
                 "default": null,
                 "title": "Tags"
+              },
+              "tag_ids": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Tag IDs in the ledger owner's dictionary",
+                "title": "Tag Ids"
               },
               "currency": {
                 "anyOf": [

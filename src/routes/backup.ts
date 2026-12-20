@@ -7,6 +7,7 @@ import { serverLogger } from '../lib/logger';
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import { httpError, httpErrorPayload } from '../lib/http-error';
 
 type Bindings = {
   DB: D1Database;
@@ -134,7 +135,7 @@ backupRouter.get('/export', async (c) => {
     });
   } catch (error) {
     serverLogger.error('src.routers.admin', '[BACKUP] Export error:', error);
-    return c.json({ error: 'Export failed' }, 500);
+    return httpError(c, 500, 'Export failed');
   }
 });
 
@@ -208,9 +209,10 @@ backupRouter.delete('/clear-data', async (c) => {
     });
   } catch (error) {
     serverLogger.error('src.routers.admin', '[BACKUP] Clear data error:', error);
-    return c.json({ 
-      error: 'Clear data failed',
-      message: error instanceof Error ? error.message : String(error)
+    // fork 扩展端点：envelope + message 额外字段保留原始错误摘要
+    return c.json({
+      ...httpErrorPayload(500, 'Clear data failed', c.req.header('cf-ray') || ''),
+      message: error instanceof Error ? error.message : String(error),
     }, 500);
   }
 });
@@ -349,11 +351,11 @@ backupRouter.get('/restore-from-r2/list', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
   const r2 = c.env.R2;
-  if (!r2) return c.json({ error: 'R2 not configured' }, 400);
+  if (!r2) return httpError(c, 400, 'R2 not configured');
 
   const user = await db.prepare('SELECT is_admin FROM users WHERE id = ?').bind(userId).first<{ is_admin: number }>();
   if (!user || !user.is_admin) {
-    return c.json({ error: 'Forbidden' }, 403);
+    return httpError(c, 403, 'Forbidden');
   }
 
   const allObjects: R2Object[] = [];
@@ -443,11 +445,11 @@ backupRouter.post('/restore-from-r2', async (c) => {
   // 仅限管理员（与原版一致：恢复是管理员操作）
   const user = await db.prepare('SELECT is_admin FROM users WHERE id = ?').bind(userId).first<{ is_admin: number }>();
   if (!user || !user.is_admin) {
-    return c.json({ error: 'Forbidden' }, 403);
+    return httpError(c, 403, 'Forbidden');
   }
 
   if (!r2) {
-    return c.json({ error: 'R2 not configured' }, 400);
+    return httpError(c, 400, 'R2 not configured');
   }
 
   let body: { backupPath?: string; password?: string } = {};
@@ -463,7 +465,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
       listing = await r2.list({ prefix: 'beecount/backups/' });
     }
     if (!listing.objects || listing.objects.length === 0) {
-      return c.json({ error: 'No backups found' }, 404);
+      return httpError(c, 404, 'No backups found');
     }
     selectedPath = listing.objects.sort(function(a, b) { return b.uploaded.getTime() - a.uploaded.getTime(); })[0].key;
   }
@@ -483,7 +485,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
       attachmentsUploaded: result.attachmentsUploaded,
     }, 200);
   } catch (err) {
-    return c.json({ error: (err as Error).message }, 500);
+    return httpError(c, 500, (err as Error).message);
   }
 });
 

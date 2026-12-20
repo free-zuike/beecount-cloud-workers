@@ -11,6 +11,13 @@ import { requireLedger } from './capability-tools';
 import { revision, parseDateBoundary } from './query-context';
 import { listLiveLedgers } from './transaction-service';
 import { enumValue, maxItems, optionalNumber } from './validation';
+import {
+  buildCategoryFilterSql,
+  expandCategorySyncIds,
+  loadOwnerHierarchies,
+  resolveTxCategory,
+  type OwnerCategoryHierarchy,
+} from '../lib/category-hierarchy';
 import type { McpContext } from './types';
 
 export interface TransactionFilter {
@@ -18,6 +25,8 @@ export interface TransactionFilter {
   date_to?: string | null;
   tx_type?: 'income' | 'expense' | 'transfer' | null;
   category_ids?: string[];
+  include_children?: boolean;
+  direct_only?: boolean;
   account_ids?: string[];
   tag_ids?: string[];
   member_user_ids?: string[];
@@ -31,6 +40,7 @@ interface AnalyzeArgs {
   ledger_id: string;
   filters?: TransactionFilter | null;
   group_by?: 'none' | 'day' | 'week' | 'month' | 'category' | 'account' | 'tag' | 'member' | 'type';
+  category_level?: 'top' | 'leaf';
   time_zone?: string | null;
   comparison?: TransactionFilter | null;
   top_n?: number;
@@ -40,8 +50,9 @@ interface AnalyzeArgs {
  * filters 校验（对齐上游 TransactionFilter：ids ≤100、金额 ≥0、tx_type 枚举、未知键拒绝）
  */
 const FILTER_KEYS = [
-  'date_from', 'date_to', 'tx_type', 'category_ids', 'account_ids', 'tag_ids',
-  'member_user_ids', 'note_contains', 'min_amount', 'max_amount', 'include_excluded',
+  'date_from', 'date_to', 'tx_type', 'category_ids', 'include_children', 'direct_only',
+  'account_ids', 'tag_ids', 'member_user_ids', 'note_contains', 'min_amount', 'max_amount',
+  'include_excluded',
 ] as const;
 
 export function validateTransactionFilter(filters: TransactionFilter | null | undefined, label = 'filters'): void {
@@ -67,6 +78,8 @@ function normalizedFilters(filters: TransactionFilter): Record<string, unknown> 
     date_to: filters.date_to ?? null,
     tx_type: filters.tx_type ?? null,
     category_ids: filters.category_ids ?? [],
+    include_children: filters.include_children ?? true,
+    direct_only: filters.direct_only ?? false,
     account_ids: filters.account_ids ?? [],
     tag_ids: filters.tag_ids ?? [],
     member_user_ids: filters.member_user_ids ?? [],
@@ -77,7 +90,12 @@ function normalizedFilters(filters: TransactionFilter): Record<string, unknown> 
   };
 }
 
-function conditionsSql(filters: TransactionFilter, ledgerId: string, tz: string): { sql: string; params: unknown[] } {
+function conditionsSql(
+  filters: TransactionFilter,
+  ledgerId: string,
+  tz: string,
+  hierarchies?: Map<string, OwnerCategoryHierarchy> | null,
+): { sql: string; params: unknown[] } {
   let sql = ' WHERE ledger_id = ?';
   const params: unknown[] = [ledgerId];
   if (filters.date_from) {
@@ -90,9 +108,27 @@ function conditionsSql(filters: TransactionFilter, ledgerId: string, tz: string)
   }
   if (filters.tx_type) { sql += ' AND tx_type = ?'; params.push(filters.tx_type); }
   if (filters.category_ids && filters.category_ids.length > 0) {
-    const ph = filters.category_ids.map(() => '?').join(',');
-    sql += ` AND category_sync_id IN (${ph})`;
-    params.push(...filters.category_ids);
+    // #157：分类过滤按 owner 分类树展开二级子分类（include_children 默认 true）
+    if (hierarchies) {
+      const { matchedSyncIds, legacyPairs } = expandCategorySyncIds(
+        hierarchies.values(),
+        filters.category_ids,
+        { includeChildren: filters.include_children ?? true, directOnly: filters.direct_only ?? false },
+      );
+      const filter = buildCategoryFilterSql({
+        syncIdCol: 'category_sync_id',
+        nameCol: 'category_name',
+        kindCol: 'category_kind',
+        matchedSyncIds,
+        legacyPairs,
+      });
+      sql += ' AND ' + filter.sql;
+      params.push(...filter.params);
+    } else {
+      const ph = filters.category_ids.map(() => '?').join(',');
+      sql += ` AND category_sync_id IN (${ph})`;
+      params.push(...filters.category_ids);
+    }
   }
   if (filters.account_ids && filters.account_ids.length > 0) {
     const ph = filters.account_ids.map(() => '?').join(',');
@@ -125,6 +161,7 @@ interface TxRowLike {
   note: string | null;
   category_sync_id: string | null;
   category_name: string | null;
+  category_kind: string | null;
   account_sync_id: string | null;
   from_account_sync_id: string | null;
   created_by_user_id: string | null;
@@ -169,6 +206,10 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
   validateTransactionFilter(filters, 'filters');
   validateTransactionFilter(args.comparison ?? null, 'comparison');
   const groupBy = args.group_by ?? 'month';
+  const categoryLevel = args.category_level ?? 'leaf';
+  if (!['top', 'leaf'].includes(categoryLevel)) {
+    throw new Error('category_level must be top or leaf');
+  }
   // 对齐上游 analysis_tools：未给 time_zone 时用部署/Cloud 配置时区，而不是硬编码 UTC
   const tz = args.time_zone || c.configuredTimeZone || 'UTC';
   const topN = Math.max(1, Math.min(args.top_n ?? 100, 500));
@@ -177,12 +218,15 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
   }
   const ledger = await requireLedger(c, args.ledger_id);
   const baseline = await revision(db, [ledger.id], ledger.user_id);
+  // #157：分类过滤与 top 汇总共用账本 owner 分类树
+  const hierarchies = await loadOwnerHierarchies(db, [ledger.user_id]);
+  const ownerHierarchy = hierarchies.get(ledger.user_id);
   const accRows = await db.prepare('SELECT sync_id, currency FROM user_account_projection WHERE user_id = ?')
     .bind(ledger.user_id).all<{ sync_id: string; currency: string | null }>();
   const accountCurrencies = new Map(accRows.results.map(r => [r.sync_id, r.currency]));
 
   const collect = async (criteria: TransactionFilter): Promise<Record<string, unknown>> => {
-    const cond = conditionsSql(criteria, ledger.id, tz);
+    const cond = conditionsSql(criteria, ledger.id, tz, hierarchies);
     let sql = `SELECT * FROM read_tx_projection${cond.sql} ORDER BY happened_at, sync_id`;
     let rows = (await db.prepare(sql).bind(...cond.params).all<TxRowLike>()).results;
     if (criteria.tag_ids && criteria.tag_ids.length > 0) {
@@ -194,6 +238,8 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
     }
     const totals: Record<string, unknown> = { income: 0, expense: 0, transfer: 0, transaction_count: rows.length, transfer_by_currency: {} as Record<string, number> };
     const groups = new Map<string, Record<string, unknown>>();
+    // #157：category_level=top 时 L2 子分类并入 L1，并保留子分类明细
+    const topSubMaps = new Map<string, Map<string, Record<string, unknown>>>();
     let first: string | null = null;
     let last: string | null = null;
     for (const row of rows) {
@@ -216,11 +262,34 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
       const localIsoStr = localIso(row.happened_at, tz);
       first = first || localIsoStr;
       last = localIsoStr;
+      let resolvedDisplayName: string | null = row.category_name;
+      let resolvedChild: [string | null, string] | null = null;
       let keys: string[];
       if (groupBy === 'day') keys = [`${String(local.y).padStart(4, '0')}-${String(local.m).padStart(2, '0')}-${String(local.d).padStart(2, '0')}`];
       else if (groupBy === 'week') keys = [isoWeekKey(localDate)];
       else if (groupBy === 'month') keys = [`${String(local.y).padStart(4, '0')}-${String(local.m).padStart(2, '0')}`];
-      else if (groupBy === 'category') keys = [row.category_sync_id || '(uncategorized)'];
+      else if (groupBy === 'category') {
+        if (categoryLevel === 'top' && ownerHierarchy) {
+          // 对齐上游：历史行（无 category_sync_id）按 (name, `category_kind or tx_type`) 兜底解析
+          const { category: resolvedCat, parent: resolvedParent } = resolveTxCategory(ownerHierarchy, {
+            categorySyncId: row.category_sync_id,
+            categoryName: row.category_name,
+            categoryKind: row.category_kind || row.tx_type,
+          });
+          if (resolvedParent && resolvedCat) {
+            keys = [resolvedParent.sync_id ?? '(uncategorized)'];
+            resolvedDisplayName = resolvedParent.name;
+            resolvedChild = [resolvedCat.sync_id, resolvedCat.name ?? ''];
+          } else if (resolvedCat) {
+            keys = [resolvedCat.sync_id ?? '(uncategorized)'];
+            resolvedDisplayName = resolvedCat.name;
+          } else {
+            keys = [row.category_sync_id || '(uncategorized)'];
+          }
+        } else {
+          keys = [row.category_sync_id || '(uncategorized)'];
+        }
+      }
       else if (groupBy === 'account') keys = [row.account_sync_id || row.from_account_sync_id || '(unassigned)'];
       else if (groupBy === 'tag') {
         let tagIds: string[] = [];
@@ -236,7 +305,10 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
             key,
             income: 0, expense: 0, transfer: 0, transfer_by_currency: {} as Record<string, number>,
             transaction_count: 0, sample_sync_ids: [] as string[],
-            category_name: groupBy === 'category' ? row.category_name : null,
+            category_name: groupBy === 'category' ? resolvedDisplayName : null,
+            ...(groupBy === 'category' && categoryLevel === 'top'
+              ? { direct_income: 0, direct_expense: 0, direct_tx_count: 0 }
+              : {}),
           };
           groups.set(key, slot);
         }
@@ -248,8 +320,43 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
         if (row.tx_type === 'income' || row.tx_type === 'expense' || row.tx_type === 'transfer') {
           slot[row.tx_type] = Number(slot[row.tx_type]) + amount;
         }
+        if (groupBy === 'category' && categoryLevel === 'top') {
+          if (resolvedChild) {
+            const [childId, childName] = resolvedChild;
+            const subKey = childId || `name:${childName}`;
+            let subs = topSubMaps.get(key);
+            if (!subs) {
+              subs = new Map();
+              topSubMaps.set(key, subs);
+            }
+            let sub = subs.get(subKey);
+            if (!sub) {
+              sub = { category_id: childId, category_name: childName, income: 0, expense: 0, transaction_count: 0 };
+              subs.set(subKey, sub);
+            }
+            sub.transaction_count = Number(sub.transaction_count) + 1;
+            if (row.tx_type === 'income' || row.tx_type === 'expense') {
+              sub[row.tx_type] = Number(sub[row.tx_type]) + amount;
+            }
+          } else {
+            slot.direct_tx_count = Number(slot.direct_tx_count) + 1;
+            if (row.tx_type === 'income') slot.direct_income = Number(slot.direct_income) + amount;
+            else if (row.tx_type === 'expense') slot.direct_expense = Number(slot.direct_expense) + amount;
+          }
+        }
         const samples = slot.sample_sync_ids as string[];
         if (samples.length < 10) samples.push(row.sync_id);
+      }
+    }
+    // 子分类排序：expense DESC, income DESC, name（对齐上游 Python tuple sort）
+    if (groupBy === 'category' && categoryLevel === 'top') {
+      const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+      for (const [key, slot] of groups) {
+        const subs = [...(topSubMaps.get(key)?.values() ?? [])];
+        subs.sort((a, b) => (Number(b.expense) - Number(a.expense))
+          || (Number(b.income) - Number(a.income))
+          || cmp(String(a.category_name ?? ''), String(b.category_name ?? '')));
+        slot.sub_categories = subs;
       }
     }
     totals.balance = Number(totals.income) - Number(totals.expense);
@@ -293,6 +400,7 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
     filters: normalizedFilters(filters),
     time_zone: tz,
     group_by: groupBy,
+    category_level: categoryLevel,
     calculation: {
       amount: 'native_amount or amount in ledger base currency',
       transfer: 'excluded from income/expense; transfer numeric subtotal includes known base-currency amounts only, transfer_by_currency preserves every original amount',
@@ -305,6 +413,11 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
       ledger_id: args.ledger_id,
       date_from: filters.date_from ?? null,
       date_to: filters.date_to ?? null,
+      tx_type: filters.tx_type ?? null,
+      category_ids: filters.category_ids ?? [],
+      include_children: filters.include_children ?? true,
+      direct_only: filters.direct_only ?? false,
+      include_excluded: filters.include_excluded ?? false,
       time_zone: tz,
       revision: baseline,
     },

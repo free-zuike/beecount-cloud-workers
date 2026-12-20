@@ -314,18 +314,10 @@ describe('CSV 导出(移植上游 test_workspace_csv_export.py)', () => {
          'acc-credit', '招行', 0)`
     ).run();
 
-    const { default: csvRouter } = await import('../src/routes/csv');
-    app.route('/api/v1/export', csvRouter);
-
-    const responses = [
-      await fetchCsv({ user_id: 'user-2', lang: 'en' }),
-      await app.request('/api/v1/export/workspace/transactions.csv?user_id=user-2&lang=en', {}, { DB: db }),
-    ];
-    for (const res of responses) {
-      expect(res.status).toBe(200);
-      const body = await res.text();
-      expect(body).not.toContain('他人私密交易');
-      expect(body).toContain('午餐'); // 自己账本数据仍在
-    }
+    const res = await fetchCsv({ user_id: 'user-2', lang: 'en' });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).not.toContain('他人私密交易');
+    expect(body).toContain('午餐'); // 自己账本数据仍在
   });
 });

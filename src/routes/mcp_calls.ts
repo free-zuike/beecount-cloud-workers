@@ -15,6 +15,7 @@
  */
 
 import { Hono } from 'hono';
+import { validationError } from '../lib/http-error';
 
 type Bindings = {
   DB: D1Database;
@@ -53,7 +54,13 @@ mcpCallsRouter.get('/', async (c) => {
   const offset = Math.max(parseInt(c.req.query('offset') ?? '0', 10), 0);
   const limit = Math.min(Math.max(limitRaw, 1), 200);
   if (status !== null && status !== 'ok' && status !== 'error') {
-    return c.json({ error: 'status must be ok or error' }, 422);
+    // 对齐原版 Query(default=None, pattern=r"^(ok|error)$") → 422 验证 envelope
+    return validationError(c, [{
+      type: 'string_pattern_mismatch',
+      loc: ['query', 'status'],
+      msg: "String should match pattern '^(ok|error)$'",
+      input: status,
+    }]);
   }
 
   // 构建查询（对齐上游 outerjoin PAT 拿当前 name）

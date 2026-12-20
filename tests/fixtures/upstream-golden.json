@@ -455,6 +455,7 @@
           "account_type": "bank",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -468,6 +469,7 @@
           "account_type": "cash",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -583,12 +585,22 @@
         ],
         "top_categories": [
           {
+            "category_id": "c1",
+            "direct_total": 100.5,
+            "direct_tx_count": 4,
             "name": "餐饮",
-            "total": 100.5
+            "sub_categories": [],
+            "total": 100.5,
+            "tx_count": 4
           },
           {
+            "category_id": null,
+            "direct_total": 1.03,
+            "direct_tx_count": 1,
             "name": "Uncategorized",
-            "total": 1.03
+            "sub_categories": [],
+            "total": 1.03,
+            "tx_count": 1
           }
         ],
         "transaction_count": 6
@@ -635,12 +647,22 @@
         ],
         "top_categories": [
           {
+            "category_id": "c1",
+            "direct_total": 100.5,
+            "direct_tx_count": 4,
             "name": "餐饮",
-            "total": 100.5
+            "sub_categories": [],
+            "total": 100.5,
+            "tx_count": 4
           },
           {
+            "category_id": null,
+            "direct_total": 1.03,
+            "direct_tx_count": 1,
             "name": "Uncategorized",
-            "total": 1.03
+            "sub_categories": [],
+            "total": 1.03,
+            "tx_count": 1
           }
         ],
         "transaction_count": 6
@@ -686,12 +708,22 @@
         ],
         "top_categories": [
           {
+            "category_id": "c1",
+            "direct_total": 100.5,
+            "direct_tx_count": 4,
             "name": "餐饮",
-            "total": 100.5
+            "sub_categories": [],
+            "total": 100.5,
+            "tx_count": 4
           },
           {
+            "category_id": null,
+            "direct_total": 1.03,
+            "direct_tx_count": 1,
             "name": "Uncategorized",
-            "total": 1.03
+            "sub_categories": [],
+            "total": 1.03,
+            "tx_count": 1
           }
         ],
         "transaction_count": 6
@@ -793,7 +825,7 @@
         ],
         "ledger": "主账本",
         "ledger_id": "L1",
-        "next_cursor": "7oLqJ_hsAYBuGAKi7nnUmIChdeh7Lm2Dok1znZvvvYR7ImZpbHRlciI6IjY1MDdmZmMyYjJhNjc4M2FjMzI5YTE3OTc2NGUxZjk0YTUzYzdhOGExYzRjZTJjZWVkMWNkZDY0OGJiNDg4OWIiLCJpZCI6InQ2IiwicmV2aXNpb24iOjAsInRpbWUiOiIyMDI2LTA1LTEzVDAyOjMwOjAwIn0",
+        "next_cursor": "YTKXfv4fqR05sv_ayF9ufNKr291KOUrP0zUXRq_UiI17ImZpbHRlciI6IjQzNDA1NGYwNzIxYzFmMzBlY2MyZWYzYTEyZTRhYTZlMDM0NmU5Mzk0MWI5OGJiNmJmYTQ1ZWRhNzNiOGJlNzAiLCJpZCI6InQ2IiwicmV2aXNpb24iOjAsInRpbWUiOiIyMDI2LTA1LTEzVDAyOjMwOjAwIn0",
         "revision": 0,
         "total": 7
       }
@@ -827,6 +859,7 @@
           "account_type": "bank",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -1966,6 +1999,7 @@
           "account_type": "bank",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -1979,6 +2013,7 @@
           "account_type": "cash",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -2351,6 +2386,7 @@
           "account_type": "bank",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -2364,6 +2400,7 @@
           "account_type": "cash",
           "bank_name": null,
           "billing_day": null,
+          "billing_day_rule": null,
           "card_last_four": null,
           "credit_limit": null,
           "currency": "CNY",
@@ -2587,7 +2624,7 @@
         ],
         "ledger": "主账本",
         "ledger_id": "L1",
-        "next_cursor": "3uUB5GkTO-R8MCc7lm2SNe5xAJxkeMBsg0pH-q3hTuV7ImZpbHRlciI6IjY1MDdmZmMyYjJhNjc4M2FjMzI5YTE3OTc2NGUxZjk0YTUzYzdhOGExYzRjZTJjZWVkMWNkZDY0OGJiNDg4OWIiLCJpZCI6InQ3IiwicmV2aXNpb24iOjAsInRpbWUiOiIyMDI2LTA1LTE0VDAyOjMwOjAwIn0",
+        "next_cursor": "6eurm_YPv4BAz5eEZ_8lx7Vp23lhwtVlzw1ESqqeCOB7ImZpbHRlciI6IjQzNDA1NGYwNzIxYzFmMzBlY2MyZWYzYTEyZTRhYTZlMDM0NmU5Mzk0MWI5OGJiNmJmYTQ1ZWRhNzNiOGJlNzAiLCJpZCI6InQ3IiwicmV2aXNpb24iOjAsInRpbWUiOiIyMDI2LTA1LTE0VDAyOjMwOjAwIn0",
         "revision": 0,
         "total": 7
       }
@@ -2871,6 +2908,7 @@
               "account_type": "cash",
               "bank_name": null,
               "billing_day": null,
+              "billing_day_rule": null,
               "card_last_four": null,
               "credit_limit": null,
               "currency": "CNY",
@@ -2884,6 +2922,7 @@
               "account_type": "bank",
               "bank_name": null,
               "billing_day": null,
+              "billing_day_rule": null,
               "card_last_four": null,
               "credit_limit": null,
               "currency": "CNY",
@@ -3054,7 +3093,12 @@
           "ledger_id": "L1",
           "revision": 0,
           "time_zone": "Asia/Shanghai",
-          "tool": "list_transactions"
+          "tool": "list_transactions",
+          "category_ids": [],
+          "direct_only": false,
+          "include_children": true,
+          "include_excluded": false,
+          "tx_type": null
         },
         "filters": {
           "account_ids": [],
@@ -3067,7 +3111,9 @@
           "min_amount": null,
           "note_contains": null,
           "tag_ids": [],
-          "tx_type": null
+          "tx_type": null,
+          "direct_only": false,
+          "include_children": true
         },
         "group_by": "month",
         "groups": [
@@ -3106,7 +3152,8 @@
           "transaction_count": 6,
           "transfer": 0.0,
           "transfer_by_currency": {}
-        }
+        },
+        "category_level": "leaf"
       }
     },
     {
@@ -3131,7 +3178,12 @@
           "ledger_id": "L1",
           "revision": 0,
           "time_zone": "Asia/Shanghai",
-          "tool": "list_transactions"
+          "tool": "list_transactions",
+          "category_ids": [],
+          "direct_only": false,
+          "include_children": true,
+          "include_excluded": false,
+          "tx_type": null
         },
         "filters": {
           "account_ids": [],
@@ -3144,7 +3196,9 @@
           "min_amount": null,
           "note_contains": null,
           "tag_ids": [],
-          "tx_type": null
+          "tx_type": null,
+          "direct_only": false,
+          "include_children": true
         },
         "group_by": "category",
         "groups": [
@@ -3205,7 +3259,8 @@
           "transaction_count": 6,
           "transfer": 0.0,
           "transfer_by_currency": {}
-        }
+        },
+        "category_level": "leaf"
       }
     },
     {
@@ -3230,7 +3285,12 @@
           "ledger_id": "L1",
           "revision": 0,
           "time_zone": "Asia/Shanghai",
-          "tool": "list_transactions"
+          "tool": "list_transactions",
+          "category_ids": [],
+          "direct_only": false,
+          "include_children": true,
+          "include_excluded": false,
+          "tx_type": null
         },
         "filters": {
           "account_ids": [],
@@ -3243,7 +3303,9 @@
           "min_amount": null,
           "note_contains": null,
           "tag_ids": [],
-          "tx_type": null
+          "tx_type": null,
+          "direct_only": false,
+          "include_children": true
         },
         "group_by": "type",
         "groups": [
@@ -3293,7 +3355,8 @@
           "transaction_count": 6,
           "transfer": 0.0,
           "transfer_by_currency": {}
-        }
+        },
+        "category_level": "leaf"
       }
     },
     {
@@ -3670,7 +3733,8 @@
                     "tags": [],
                     "to_account": null,
                     "to_account_id": null,
-                    "tx_type": "expense"
+                    "tx_type": "expense",
+                    "tag_ids": null
                   }
                 },
                 {
@@ -3725,7 +3789,8 @@
                     "tags": [],
                     "to_account": null,
                     "to_account_id": null,
-                    "tx_type": "income"
+                    "tx_type": "income",
+                    "tag_ids": null
                   }
                 }
               ],
@@ -4052,7 +4117,8 @@
                       "tags": [],
                       "to_account": null,
                       "to_account_id": null,
-                      "tx_type": "expense"
+                      "tx_type": "expense",
+                      "tag_ids": null
                     }
                   },
                   {
@@ -4107,7 +4173,8 @@
                       "tags": [],
                       "to_account": null,
                       "to_account_id": null,
-                      "tx_type": "income"
+                      "tx_type": "income",
+                      "tag_ids": null
                     }
                   }
                 ],
@@ -4188,7 +4255,8 @@
                   "tags": [],
                   "to_account": null,
                   "to_account_id": null,
-                  "tx_type": "expense"
+                  "tx_type": "expense",
+                  "tag_ids": null
                 }
               },
               {
@@ -4243,7 +4311,8 @@
                   "tags": [],
                   "to_account": null,
                   "to_account_id": null,
-                  "tx_type": "income"
+                  "tx_type": "income",
+                  "tag_ids": null
                 }
               }
             ],
@@ -4413,7 +4482,8 @@
                   "tags": [],
                   "to_account": null,
                   "to_account_id": null,
-                  "tx_type": "expense"
+                  "tx_type": "expense",
+                  "tag_ids": null
                 }
               },
               {
@@ -4468,7 +4538,8 @@
                   "tags": [],
                   "to_account": null,
                   "to_account_id": null,
-                  "tx_type": "income"
+                  "tx_type": "income",
+                  "tag_ids": null
                 }
               }
             ],

@@ -3,7 +3,7 @@
  * 每次变更下方 DDL（新建表/加列/索引/迁移）时必须递增，
  * 否则已初始化的库不会重放 DDL。
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 // 迁移失败后的重试退避：避免每次冷启动重跑全量 DDL + 数据复制，
 // 把 D1 免费版每日 10 万行写入配额瞬间烧光（曾经 1 小时烧穿）。
 const MIGRATION_RETRY_BACKOFF_MS = 30 * 60 * 1000;
@@ -245,6 +245,8 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
 
     // read_tx_projection: add exclude columns
     await safeAddColumn('read_tx_projection', 'exclude_from_stats', 'BOOLEAN DEFAULT 0');
+    // v9（#155 / 上游 alembic 0028）：user_account_projection 账单日归属偏好
+    await safeAddColumn('user_account_projection', 'billing_day_rule', 'TEXT');
     await safeAddColumn('read_tx_projection', 'exclude_from_budget', 'BOOLEAN DEFAULT 0');
 
     await db.prepare('CREATE INDEX IF NOT EXISTS idx_audit_logs_user_time ON audit_logs(user_id, created_at DESC)').run();
@@ -688,6 +690,9 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
         bank_name TEXT,
         card_last_four TEXT,
         hidden INTEGER NOT NULL DEFAULT 0,
+        -- v9（#155 / 上游 alembic 0028）：信用卡账单日当天消费归属偏好
+        -- 'next_cycle' | 'current_cycle' | NULL（未设置时 Web 端回退 next_cycle）
+        billing_day_rule TEXT,
         source_change_id INTEGER DEFAULT 0 NOT NULL,
         PRIMARY KEY (user_id, sync_id)
       )

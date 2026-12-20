@@ -26,7 +26,7 @@ import { boundedInt } from '../lib/query-params';
  * @module routes/admin_backup
  */
 
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
@@ -36,6 +36,7 @@ import { signS3Request } from '../lib/s3';
 import { performBackupFanOut, calculateNextRun, validateCronExpression, resolveAliasRemote, downloadBackupFile } from '../services/backup-executor';
 import { refreshAccessToken, listOAuth2Files } from '../lib/oauth2-storage';
 import { insertAuditLog } from '../lib/audit';
+import { httpError } from '../lib/http-error';
 
 /**
  * �?FastAPI 兼容错误格式�?zValidator 包装
@@ -406,7 +407,7 @@ backupRouter.get('/test', (c) => {
 // 管理员权限检�?
 // ---------------------------------------------------------------------------
 
-backupRouter.use('/*', async (c, next) => {
+const requireAdmin: MiddlewareHandler<{ Bindings: Bindings; Variables: Variables }> = async (c, next) => {
   const userId = c.get('userId');
   const db = c.env.DB;
 
@@ -416,11 +417,13 @@ backupRouter.use('/*', async (c, next) => {
     .first<{ is_admin: number }>();
 
   if (!user || !user.is_admin) {
-    return c.json({ error: 'Forbidden' }, 403);
+    return httpError(c, 403, 'Forbidden');
   }
 
   await next();
-});
+};
+
+backupRouter.use('/*', requireAdmin);
 
 // ---------------------------------------------------------------------------
 // 诊断端点
@@ -681,7 +684,7 @@ backupRouter.get('/remotes', async (c) => {
       return c.json(remotes);
     } catch (fallbackError) {
       serverLogger.error('app', 'Error fetching backup_remotes (fallback also failed):', fallbackError);
-      return c.json({ error: String(fallbackError) }, 500);
+      return httpError(c, 500, String(fallbackError));
     }
   }
 });
@@ -746,7 +749,7 @@ backupRouter.patch('/remotes/:id', apiValidator('json', RemoteUpdateSchema), asy
     .first();
 
   const remote = await db.prepare(`SELECT id, name, backend_type, config_summary, encrypted FROM backup_remotes WHERE id = ? AND user_id = ?`).bind(remoteId, userId).first<{ id: number; name: string; backend_type: string; config_summary: string; encrypted: number }>();
-  if (!remote) return c.json({ error: 'Remote not found' }, 404);
+  if (!remote) return httpError(c, 404, 'remote not found');
 
   // 清理旧记录中可能的错误字段（�?R2 类型的多�?bucket�?
   let configToSave: Record<string, string> = {};
@@ -831,7 +834,7 @@ backupRouter.delete('/remotes/:id', async (c) => {
     .first();
 
   if (!existing) {
-    return c.json({ error: 'Remote not found' }, 404);
+    return httpError(c, 404, 'remote not found');
   }
 
   // 检查是否绑定定时任务（与原版对齐：绑定中的远端不可删除�?
@@ -840,7 +843,7 @@ backupRouter.delete('/remotes/:id', async (c) => {
     .bind(remoteId)
     .first();
   if (boundSchedules) {
-    return c.json({ error: 'Remote is bound to one or more schedules. Remove from schedules first.' }, 409);
+    return httpError(c, 409, 'remote is referenced by schedule(s); detach them first');
   }
 
   await db.prepare('DELETE FROM backup_remotes WHERE id = ? AND user_id = ?').bind(remoteId, userId).run();
@@ -873,7 +876,7 @@ backupRouter.get('/remotes/:id/reveal', async (c) => {
     }>();
 
   if (!remote) {
-    return c.json({ error: 'Remote not found' }, 404);
+    return httpError(c, 404, 'remote not found');
   }
 
   await insertAuditLog({
@@ -913,7 +916,7 @@ backupRouter.post('/remotes/:id/test', async (c) => {
     }>();
 
   if (!remote) {
-    return c.json({ error: 'Remote not found' }, 404);
+    return httpError(c, 404, 'remote not found');
   }
 
   const config = safeParseConfig(remote.config_summary);
@@ -1359,10 +1362,11 @@ backupRouter.post('/schedules', apiValidator('json', ScheduleCreateSchema), asyn
     }
   }
   
-  // 验证 cron 表达式（与原�?CronTrigger 对齐�?
+  // 验证 cron 表达式（与原版 CronTrigger 对齐）
   const cronCheck = validateCronExpression(req.cron_expr);
   if (!cronCheck.valid) {
-    return c.json({ error: cronCheck.error }, 400);
+    // 对齐原版：detail=f"invalid cron: {exc}" → envelope message 带 invalid cron 前缀
+    return httpError(c, 400, `invalid cron: ${cronCheck.error}`);
   }
 
   // 计算首次运行时间（使用系统时区）
@@ -1434,7 +1438,7 @@ backupRouter.patch('/schedules/:id', apiValidator('json', ScheduleUpdateSchema),
     .first<{ id: number; enabled: number | boolean; cron_expr: string; user_id: string }>();
 
   if (!existing) {
-    return c.json({ error: 'Schedule not found' }, 404);
+    return httpError(c, 404, 'schedule not found');
   }
 
   // 解析时区偏移（调度不存时区，统一从 system_settings 读取）
@@ -1473,7 +1477,8 @@ backupRouter.patch('/schedules/:id', apiValidator('json', ScheduleUpdateSchema),
   if (req.cron_expr !== undefined) {
     const cronCheck = validateCronExpression(req.cron_expr);
     if (!cronCheck.valid) {
-      return c.json({ error: cronCheck.error }, 400);
+      // 对齐原版：detail=f"invalid cron: {exc}" → envelope message 带 invalid cron 前缀
+      return httpError(c, 400, `invalid cron: ${cronCheck.error}`);
     }
     updates.push('cron_expr = ?');
     params.push(req.cron_expr);
@@ -1559,7 +1564,7 @@ backupRouter.delete('/schedules/:id', async (c) => {
     .first();
 
   if (!existing) {
-    return c.json({ error: 'Schedule not found' }, 404);
+    return httpError(c, 404, 'schedule not found');
   }
 
   // 清理 M2M 关联（对齐原版：显式删除 schedule_remotes 行）
@@ -1583,7 +1588,7 @@ backupRouter.post('/schedules/:id/run-now', async (c) => {
     .first<{ id: number; name: string; user_id: string; retention_days: number | null }>();
 
   if (!schedule) {
-    return c.json({ error: 'Schedule not found' }, 404);
+    return httpError(c, 404, 'schedule not found');
   }
 
   const ledger = await db
@@ -1833,7 +1838,7 @@ backupRouter.get('/runs/:id', async (c) => {
     }>();
 
   if (!row) {
-    return c.json({ error: 'Run not found' }, 404);
+    return httpError(c, 404, 'run not found');
   }
 
   return c.json({
@@ -1864,7 +1869,7 @@ backupRouter.delete('/runs/:id', async (c) => {
     .first();
 
   if (!existing) {
-    return c.json({ error: 'Run not found' }, 404);
+    return httpError(c, 404, 'run not found');
   }
 
   await db.prepare('DELETE FROM backup_runs WHERE id = ?').bind(runId).run();
@@ -1881,7 +1886,7 @@ backupRouter.post('/runs/cleanup', async (c) => {
   const status = body.status as string;
 
   if (!status) {
-    return c.json({ error: 'Status is required' }, 400);
+    return httpError(c, 400, 'Status is required');
   }
 
   const result = await db
@@ -1928,12 +1933,12 @@ backupRouter.post('/runs/:runId/prepare-restore', async (c) => {
   }
 
   if (!run) {
-    return c.json({ error: 'Backup run not found' }, 404);
+    return httpError(c, 404, 'run not found');
   }
 
   // 检查状�?
   if (run.status !== 'succeeded' && run.status !== 'partial') {
-    return c.json({ error: `Backup run status is ${run.status}, not eligible for restore` }, 400);
+    return httpError(c, 400, `run status is ${run.status}, not eligible for restore`);
   }
 
   // 查找�?remote 信息
@@ -2047,7 +2052,7 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
     .first<{ id: number }>();
 
   if (!restore) {
-    return c.json({ error: 'Restore not found' }, 404);
+    return httpError(c, 404, 'restore not found');
   }
 
   const run = await db
@@ -2056,7 +2061,7 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
     .first<{ id: number; schedule_id: number | null; user_id: string | null; status: string; bytes_total: number | null; backup_filename: string | null }>();
 
   if (!run) {
-    return c.json({ error: 'Backup run not found' }, 404);
+    return httpError(c, 404, 'run not found');
   }
 
   const schedule = run.schedule_id
@@ -2165,7 +2170,7 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
       type: 'restore_progress', runId: strRunId, phase: 'failed',
       bytesTransferred: 0, bytesTotal: 0,
     });
-    return c.json({ error: (err as Error).message }, 500);
+    return httpError(c, 500, (err as Error).message);
   }
 });
 
@@ -2209,7 +2214,7 @@ backupRouter.get('/restores/:id', async (c) => {
   }
 
   if (!restore) {
-    return c.json({ error: 'Restore not found' }, 404);
+    return httpError(c, 404, 'restore not found');
   }
 
   // 如果 restore 还在 preparing 状态（超过 1 分钟），标记�?done
@@ -2276,7 +2281,7 @@ backupRouter.delete('/restores/:id', async (c) => {
  */
 backupRouter.get('/restore-from-r2/list', async (c) => {
   const r2 = c.env.R2;
-  if (!r2) return c.json({ error: 'R2 not configured' }, 400);
+  if (!r2) return httpError(c, 400, 'R2 not configured');
 
   // 尝试多种前缀
   const allObjects: R2Object[] = [];
@@ -2372,7 +2377,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
   const r2 = c.env.R2;
 
   if (!r2) {
-    return c.json({ error: 'R2 not configured' }, 400);
+    return httpError(c, 400, 'R2 not configured');
   }
 
   // 支持指定备份路径
@@ -2393,7 +2398,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
       listing = await r2.list({ prefix: `beecount/backups/` });
     }
     if (!listing.objects || listing.objects.length === 0) {
-      return c.json({ error: 'No backups found in R2' }, 404);
+      return httpError(c, 404, 'No backups found in R2');
     }
     selectedPath = listing.objects.sort((a, b) => b.uploaded.getTime() - a.uploaded.getTime())[0].key;
   }
@@ -2425,7 +2430,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
     }, 200);
   } catch (err) {
     serverLogger.error('src.routers.admin', `[Restore] Failed: ${(err as Error).message}`);
-    return c.json({ error: (err as Error).message }, 500);
+    return httpError(c, 500, (err as Error).message);
   }
 });
 
@@ -2438,11 +2443,15 @@ backupRouter.delete('/phantom-devices', async (c) => {
   return c.json({ deleted: result.meta?.changes || 0 });
 });
 
+// 两个上传端点：上游挂在 /admin/backups/*（复数，admin.py 里的历史命名；其余备份端点在
+// /admin/backup/*）。按上游 URL 注册，不提供其它别名。
+export const adminBackupsRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+adminBackupsRouter.use('/backups/*', requireAdmin);
 // ---------------------------------------------------------------------------
 // POST /admin/backups/upload-db - 上传数据库备份文�?
 // ---------------------------------------------------------------------------
 
-backupRouter.post('/upload-db', async (c) => {
+adminBackupsRouter.post('/backups/upload-db', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const r2 = c.env.R2;
@@ -2452,10 +2461,10 @@ backupRouter.post('/upload-db', async (c) => {
   const file = formData.get('file') as File | null;
   const note = formData.get('note') as string | null;
 
-  if (!file) return c.json({ error: 'No file provided' }, 400);
+  if (!file) return httpError(c, 400, 'Attachment file is empty');
   const MAX_BACKUP_UPLOAD_BYTES = 100 * 1024 * 1024;
   if (file.size > MAX_BACKUP_UPLOAD_BYTES) {
-    return c.json({ error: 'Backup file too large (max 100MB)' }, 413);
+    return httpError(c, 413, 'Backup upload too large');
   }
 
   const buffer = await file.arrayBuffer();
@@ -2496,7 +2505,7 @@ const UploadSnapshotSchema = z.object({
   metadata: z.record(z.any()).optional(),
 });
 
-backupRouter.post('/upload-snapshot', apiValidator('json', UploadSnapshotSchema), async (c) => {
+adminBackupsRouter.post('/backups/upload-snapshot', apiValidator('json', UploadSnapshotSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const r2 = c.env.R2;
@@ -2548,11 +2557,11 @@ backupRouter.post('/restore/:runId', async (c) => {
   ).bind(runId, userId).first<{ id: number; status: string; user_id: string; backup_filename: string | null; bytes_total: number | null; started_at: string }>();
   
   if (!run) {
-    return c.json({ error: 'Backup run not found' }, 404);
+    return httpError(c, 404, 'run not found');
   }
   
   if (run.status !== 'succeeded') {
-    return c.json({ error: 'Backup run is not completed' }, 400);
+    return httpError(c, 400, 'Backup run is not completed');
   }
   
   // 完整 R2 key 在 backup_artifacts.storage_path（backup_path 列已废弃）
@@ -2561,7 +2570,7 @@ backupRouter.post('/restore/:runId', async (c) => {
   ).bind(userId, run.backup_filename || '').first<{ storage_path: string }>();
   const backupPath = artifact?.storage_path;
   if (!backupPath) {
-    return c.json({ error: 'No backup file found' }, 400);
+    return httpError(c, 400, 'No backup file found');
   }
   
   // 下载备份文件
@@ -2594,7 +2603,7 @@ backupRouter.post('/restore/:runId', async (c) => {
     }
     
     if (!backupFile) {
-      return c.json({ error: 'Backup file not found' }, 404);
+      return httpError(c, 404, 'Backup file not found');
     }
     
     return c.json({
@@ -2605,7 +2614,7 @@ backupRouter.post('/restore/:runId', async (c) => {
       message: 'Backup file downloaded successfully.'
     });
   } catch (error) {
-    return c.json({ error: `Failed to download backup: ${(error as Error).message}` }, 500);
+    return httpError(c, 500, `Failed to download backup: ${(error as Error).message}`);
   }
 });
 
@@ -2622,7 +2631,7 @@ backupRouter.get('/restore/:runId/info', async (c) => {
   ).bind(runId, userId).first<{ id: number; status: string; user_id: string; backup_filename: string | null; bytes_total: number | null; started_at: string }>();
   
   if (!run) {
-    return c.json({ error: 'Backup run not found' }, 404);
+    return httpError(c, 404, 'run not found');
   }
   
   const artifact = await db.prepare(
@@ -2638,5 +2647,6 @@ backupRouter.get('/restore/:runId/info', async (c) => {
     created_at: run.started_at,
   });
 });
+
 
 export default backupRouter;

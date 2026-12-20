@@ -185,6 +185,10 @@
         "required": false,
         "type": "number"
       },
+      "billing_day_rule": {
+        "required": false,
+        "type": "enum"
+      },
       "bank_name": {
         "required": false,
         "type": "str"

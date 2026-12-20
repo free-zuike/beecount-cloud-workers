@@ -114,7 +114,7 @@ describe('Restore - cross-side attachment path alignment', () => {
 const ENTITY_TABLES_DDL = `
   CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT);
   CREATE TABLE ledgers (id TEXT PRIMARY KEY, user_id TEXT, external_id TEXT, name TEXT, currency TEXT);
-  CREATE TABLE user_account_projection (sync_id TEXT, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL, hidden INTEGER);
+  CREATE TABLE user_account_projection (sync_id TEXT, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL, hidden INTEGER, billing_day_rule TEXT);
   CREATE TABLE user_category_projection (sync_id TEXT, user_id TEXT, name TEXT, kind TEXT, level INTEGER, sort_order INTEGER, icon TEXT, icon_type TEXT);
   CREATE TABLE user_tag_projection (sync_id TEXT, user_id TEXT, name TEXT, color TEXT);
   CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER, source_change_id INTEGER DEFAULT 0);

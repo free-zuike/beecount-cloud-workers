@@ -8,6 +8,12 @@
 import { decodeCursor, encodeCursor, fingerprint, revision as calcRevision, parseDateBoundary } from '../query-context';
 import { listLiveLedgers } from '../transaction-service';
 import { analyticsRange, bucketKey, computeAnomalyMonths } from '../../routes/workspace';
+import {
+  buildCategoryFilterSql,
+  expandCategorySyncIds,
+  loadOwnerHierarchies,
+  resolveTxCategory,
+} from '../../lib/category-hierarchy';
 import type { McpContext, LedgerInfo, TxRow } from '../types';
 
 /** 日期边界（对齐上游 date_boundary：裸日期含当天、无时区按 UTC；end 包尾） */
@@ -150,6 +156,10 @@ export async function listTransactions(
     cursor?: string | null;
     tx_type?: string | null;
     category_id?: string | null;
+    category_ids?: string[] | null;
+    include_children?: boolean | null;
+    direct_only?: boolean | null;
+    include_excluded?: boolean | null;
     account_id?: string | null;
     tag_id?: string | null;
     time_zone?: string | null;
@@ -160,6 +170,9 @@ export async function listTransactions(
   const led = await resolveLedger(c, opts.ledger_id ?? null);
   if (!led) return { items: [], total: 0 };
   const timeZone = opts.time_zone ?? null;
+  const includeChildren = opts.include_children ?? true;
+  const directOnly = opts.direct_only ?? false;
+  const includeExcluded = opts.include_excluded ?? true;
 
   const filters: Record<string, unknown> = {
     ledger: led.id,
@@ -173,6 +186,10 @@ export async function listTransactions(
     q: opts.q ?? null,
     tx_type: opts.tx_type ?? null,
     category_id: opts.category_id ?? null,
+    category_ids: opts.category_ids ?? null,
+    include_children: includeChildren,
+    direct_only: directOnly,
+    include_excluded: includeExcluded,
     account_id: opts.account_id ?? null,
     tag_id: opts.tag_id ?? null,
     time_zone: timeZone,
@@ -186,6 +203,7 @@ export async function listTransactions(
 
   let q = 'SELECT * FROM read_tx_projection WHERE ledger_id = ?';
   const p: unknown[] = [led.id];
+  if (!includeExcluded) { q += ' AND (exclude_from_stats IS NULL OR exclude_from_stats = 0)'; }
   // 日期边界按查询时区折算（对齐上游 date_boundary：裸日期含当天、包尾）
   if (opts.date_from) { q += ' AND happened_at >= ?'; p.push(parseDateBoundaryLocal(opts.date_from, timeZone, false, c.configuredTimeZone).toISOString()); }
   if (opts.date_to) { q += ' AND happened_at < ?'; p.push(parseDateBoundaryLocal(opts.date_to, timeZone, true, c.configuredTimeZone).toISOString()); }
@@ -193,13 +211,59 @@ export async function listTransactions(
     if (!['income', 'expense', 'transfer'].includes(opts.tx_type)) throw new Error('Invalid tx_type');
     q += ' AND tx_type = ?'; p.push(opts.tx_type);
   }
-  if (opts.category_id) { q += ' AND category_sync_id = ?'; p.push(opts.category_id); }
+  // #157：category_ids 优先；按 owner 分类树展开二级子分类（include_children 默认 true）
+  const requestedCategoryIds = (opts.category_ids && opts.category_ids.length > 0)
+    ? opts.category_ids
+    : (opts.category_id ? [opts.category_id] : []);
+  const needHierarchy = requestedCategoryIds.length > 0 || !!opts.category;
+  const hierarchies = needHierarchy ? await loadOwnerHierarchies(db, [led.user_id]) : null;
+  const ownerHierarchy = hierarchies?.get(led.user_id);
+  if (requestedCategoryIds.length > 0) {
+    const { matchedSyncIds, legacyPairs } = expandCategorySyncIds(
+      ownerHierarchy ? [ownerHierarchy] : [],
+      requestedCategoryIds,
+      { includeChildren, directOnly },
+    );
+    const filter = buildCategoryFilterSql({
+      syncIdCol: 'category_sync_id',
+      nameCol: 'category_name',
+      kindCol: 'category_kind',
+      matchedSyncIds,
+      legacyPairs,
+    });
+    q += ' AND ' + filter.sql;
+    p.push(...filter.params);
+  }
   if (opts.account_id) { q += ' AND (account_sync_id = ? OR from_account_sync_id = ? OR to_account_sync_id = ?)'; p.push(opts.account_id, opts.account_id, opts.account_id); }
   if (opts.tag_id) {
     q += ` AND tag_sync_ids_json LIKE ? ESCAPE '\\'`;
     p.push(`%"${opts.tag_id.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}"%`);
   }
-  if (opts.category) { q += ' AND category_name = ?'; p.push(opts.category); }
+  if (opts.category) {
+    // 名称过滤同样展开层级；字典里无匹配时保留旧的精确名称匹配
+    const matchedCats = ownerHierarchy
+      ? (ownerHierarchy.byName.get(opts.category.trim()) ?? [])
+        .filter((cat) => !opts.tx_type || cat.kind === opts.tx_type)
+      : [];
+    if (matchedCats.length > 0) {
+      const { matchedSyncIds, legacyPairs } = expandCategorySyncIds(
+        [ownerHierarchy!],
+        matchedCats.map((cat) => cat.sync_id),
+        { includeChildren, directOnly },
+      );
+      const filter = buildCategoryFilterSql({
+        syncIdCol: 'category_sync_id',
+        nameCol: 'category_name',
+        kindCol: 'category_kind',
+        matchedSyncIds,
+        legacyPairs,
+      });
+      q += ' AND ' + filter.sql;
+      p.push(...filter.params);
+    } else {
+      q += ' AND category_name = ?'; p.push(opts.category);
+    }
+  }
   if (opts.account) { q += ' AND (account_name = ? OR from_account_name = ? OR to_account_name = ?)'; p.push(opts.account, opts.account, opts.account); }
   if (opts.min_amount !== undefined && opts.min_amount !== null) { q += ' AND ABS(amount) >= ?'; p.push(opts.min_amount); }
   if (opts.max_amount !== undefined && opts.max_amount !== null) { q += ' AND ABS(amount) <= ?'; p.push(opts.max_amount); }
@@ -355,6 +419,7 @@ export async function listAccounts(
       card_last_four: r.card_last_four ?? null,
       credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : Number(r.credit_limit),
       billing_day: r.billing_day ?? null, payment_due_day: r.payment_due_day ?? null,
+      billing_day_rule: (r.billing_day_rule as string | null) ?? null,
     }));
 }
 
@@ -534,18 +599,30 @@ export async function getAnalyticsSummary(
   const monthStartDay = Math.min(Math.max(led.month_start_day ?? 1, 1), 28);
   const { startAt, endAt, normalizedPeriod } = analyticsRange(scope, opts.period ?? null, tzOffset, monthStartDay);
 
-  let q = `SELECT tx_type, COALESCE(native_amount, amount) AS amount, happened_at, category_name
+  let q = `SELECT tx_type, COALESCE(native_amount, amount) AS amount, happened_at,
+                  ledger_id, category_sync_id, category_name, category_kind
            FROM read_tx_projection WHERE ledger_id = ? AND exclude_from_stats = 0`;
   const p: unknown[] = [led.id];
   if (startAt) { q += ' AND happened_at >= ?'; p.push(startAt); }
   if (endAt) { q += ' AND happened_at < ?'; p.push(endAt); }
-  const rows = await db.prepare(q).bind(...p).all<{ tx_type: string; amount: number; happened_at: string; category_name: string | null }>();
+  const rows = await db.prepare(q).bind(...p).all<{
+    tx_type: string; amount: number; happened_at: string; ledger_id: string;
+    category_sync_id: string | null; category_name: string | null; category_kind: string | null;
+  }>();
+  // #157：按账本 owner 分类树把 L2 子分类汇总到 L1（对齐上游 workspace_analytics）
+  const hierarchies = await loadOwnerHierarchies(db, [led.user_id]);
+  const hierarchy = hierarchies.get(led.user_id);
+  interface SummarySubRank { category_id: string | null; category_name: string; total: number; tx_count: number }
+  interface SummaryCategoryBucket {
+    category_id: string | null; category_name: string; total: number; tx_count: number;
+    direct_total: number; direct_tx_count: number; subs: Map<string, SummarySubRank>; kind: string;
+  }
+  const categoryBuckets = new Map<string, SummaryCategoryBucket>();
 
   let transactionCount = 0;
   let income = 0;
   let expense = 0;
   const seriesMap = new Map<string, { expense: number; income: number }>();
-  const categoryMap = new Map<string, { income: number; expense: number; count: number }>();
   const categoryByBucket: Record<string, Record<string, number>> = {};
   for (const r of rows.results) {
     if (!r.happened_at) continue;
@@ -553,33 +630,89 @@ export async function getAnalyticsSummary(
     transactionCount += 1;
     const bucket = bucketKey(scope, r.happened_at, tzOffset, monthStartDay);
     const slot = seriesMap.get(bucket) ?? { expense: 0, income: 0 };
-    const category = (r.category_name ?? '').trim() || 'Uncategorized';
-    const catSlot = categoryMap.get(category) ?? { income: 0, expense: 0, count: 0 };
     if (r.tx_type === 'income') {
-      income += amt; slot.income += amt; catSlot.income += amt;
+      income += amt; slot.income += amt;
     } else if (r.tx_type === 'expense') {
-      expense += amt; slot.expense += amt; catSlot.expense += amt;
-      const bucketCat = categoryByBucket[bucket] ?? {};
-      bucketCat[category] = (bucketCat[category] ?? 0) + amt;
-      categoryByBucket[bucket] = bucketCat;
+      expense += amt; slot.expense += amt;
     } else {
       seriesMap.set(bucket, slot);
-      categoryMap.set(category, catSlot);
       continue;
     }
-    catSlot.count += 1;
     seriesMap.set(bucket, slot);
-    categoryMap.set(category, catSlot);
+
+    const { category: resolvedCat, parent: resolvedParent } = resolveTxCategory(hierarchy, {
+      categorySyncId: r.category_sync_id,
+      categoryName: r.category_name,
+      categoryKind: r.category_kind || r.tx_type,
+    });
+    let topId: string | null;
+    let topName: string;
+    let isChild = false;
+    let childId: string | null = null;
+    let childName = '';
+    if (resolvedParent && resolvedCat) {
+      topId = resolvedParent.sync_id;
+      topName = (resolvedParent.name ?? '').trim() || 'Uncategorized';
+      isChild = true;
+      childId = resolvedCat.sync_id;
+      childName = (resolvedCat.name ?? '').trim() || 'Uncategorized';
+    } else if (resolvedCat) {
+      topId = resolvedCat.sync_id;
+      topName = (resolvedCat.name ?? '').trim() || 'Uncategorized';
+    } else {
+      topId = (r.category_sync_id ?? '').trim() || null;
+      topName = (r.category_name ?? '').trim() || 'Uncategorized';
+    }
+    const groupKey = `${r.tx_type}\u0000${topId ?? `name:${topName}`}`;
+    let bucketSlot = categoryBuckets.get(groupKey);
+    if (!bucketSlot) {
+      bucketSlot = {
+        category_id: topId, category_name: topName, total: 0, tx_count: 0,
+        direct_total: 0, direct_tx_count: 0, subs: new Map(), kind: r.tx_type,
+      };
+      categoryBuckets.set(groupKey, bucketSlot);
+    }
+    bucketSlot.total += amt;
+    bucketSlot.tx_count += 1;
+    if (isChild) {
+      const subKey = childId ?? `name:${childName}`;
+      let sub = bucketSlot.subs.get(subKey);
+      if (!sub) {
+        sub = { category_id: childId, category_name: childName, total: 0, tx_count: 0 };
+        bucketSlot.subs.set(subKey, sub);
+      }
+      sub.total += amt;
+      sub.tx_count += 1;
+    } else {
+      bucketSlot.direct_total += amt;
+      bucketSlot.direct_tx_count += 1;
+    }
+    if (r.tx_type === 'expense') {
+      const bucketCat = categoryByBucket[bucket] ?? {};
+      bucketCat[topName] = (bucketCat[topName] ?? 0) + amt;
+      categoryByBucket[bucket] = bucketCat;
+    }
   }
 
   const series = [...seriesMap.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([bucket, slot]) => ({ bucket, expense: slot.expense, income: slot.income, balance: slot.income - slot.expense }));
-  const topCategories = [...categoryMap.entries()]
-    .filter(([, v]) => v.expense > 0)
-    .sort(([an, av], [bn, bv]) => bv.expense - av.expense || an.localeCompare(bn))
+  const codePointCompare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const topCategories = [...categoryBuckets.values()]
+    .filter((b) => b.kind === 'expense' && b.total > 0)
+    .sort((a, b) => b.total - a.total || codePointCompare(a.category_name, b.category_name))
     .slice(0, 10)
-    .map(([name, v]) => ({ name, total: v.expense }));
+    .map((b) => ({
+      category_id: b.category_id,
+      name: b.category_name,
+      total: b.total,
+      tx_count: b.tx_count,
+      direct_total: b.direct_total,
+      direct_tx_count: b.direct_tx_count,
+      sub_categories: [...b.subs.values()]
+        .filter((sub) => sub.total > 0)
+        .sort((x, y) => y.total - x.total || codePointCompare(x.category_name, y.category_name)),
+    }));
   // 异常月份归因仅 scope=year（对齐上游：month 只有 1 个 bucket，all 跨年抖动大）
   const anomalyMonths = scope === 'year' ? computeAnomalyMonths(series, categoryByBucket) : [];
 

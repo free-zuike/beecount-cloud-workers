@@ -31,7 +31,15 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { insertAuditLog } from '../lib/audit';
-import { CSV_HEADERS, TX_TYPE_LABELS, normalizeLang, tagsList, attachmentNames, csvField, sanitizeFilename } from './csv';
+import { CSV_HEADERS, TX_TYPE_LABELS, normalizeLang, tagsList, attachmentNames, csvField, sanitizeFilename } from '../lib/csv-export';
+import { resolveApiPrefix } from '../lib/api-prefix';
+import {
+  loadOwnerHierarchies,
+  resolveTxCategory,
+  workspaceCategoryFilterSql,
+} from '../lib/category-hierarchy';
+import { httpError } from '../lib/http-error';
+import { roundCurrencyAmount } from '../lib/money';
 
 // ===========================
 // 辅助函数
@@ -229,6 +237,7 @@ type Bindings = {
   JWT_SECRET: string;
   BEECOUNT_DO: DurableObjectNamespace;
   INVITE_SHARE_ORIGIN?: string;
+  API_PREFIX?: string;
 };
 
 type Variables = {
@@ -236,6 +245,9 @@ type Variables = {
 };
 
 const workspaceRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+// 共享账本管理端点（/api/v1/ledgers/:id/...、/api/v1/invites/:code/...，对齐上游路径）。
+// 与上面的跨账本聚合端点分开挂载，避免聚合端点被暴露到 /api/v1 根路径下。
+const workspaceLedgerRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 // ===========================
 // 辅助：查找账本（支持 owner + member）
@@ -310,7 +322,7 @@ workspaceRouter.get('/transactions.csv', async (c) => {
       AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                           WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
   )`;
-  let ledgerQuery = `SELECT l.id, l.external_id, l.name, l.currency FROM ledgers l
+  let ledgerQuery = `SELECT l.id, l.external_id, l.name, l.currency, l.user_id FROM ledgers l
     LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
     WHERE (l.user_id = ? OR lm.user_id = ?) AND ${softDeleteCond}`;
   const ledgerParams: string[] = [userId, userId, userId];
@@ -319,7 +331,7 @@ workspaceRouter.get('/transactions.csv', async (c) => {
     ledgerParams.push(ledgerId);
   }
   const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams)
-    .all<{ id: string; external_id: string; name: string | null; currency: string | null }>();
+    .all<{ id: string; external_id: string; name: string | null; currency: string | null; user_id: string }>();
 
   // 上游:无可访问账本(含 ledger_id 指向无权 / 不存在的账本)走 false_literal(),
   // 返回 200 + BOM + 表头、无数据行,并非 404。与 src/routes/csv.ts 口径一致。
@@ -342,12 +354,23 @@ workspaceRouter.get('/transactions.csv', async (c) => {
   const tzOffset = parseInt(c.req.query('tz_offset_minutes') ?? '0', 10) || 0;
   const dateFrom = c.req.query('date_from');
   const dateTo = c.req.query('date_to');
+  // #157：分类过滤默认展开二级子分类；direct_only 只看直属交易
+  const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
+  const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
 
-  // 查询(可见账本集合;子分类 JOIN 提供二级分类,对齐上游 CSV 12 列)
+  // #157：分类过滤/父子列都按账本 owner 的分类树解析（共享账本看 owner 字典）
+  const ownerByLedger = new Map(ledgers.results.map((l) => [l.id, l.user_id]));
+  const ledgerIdsByOwner = new Map<string, string[]>();
+  for (const l of ledgers.results) {
+    const list = ledgerIdsByOwner.get(l.user_id) ?? [];
+    list.push(l.id);
+    ledgerIdsByOwner.set(l.user_id, list);
+  }
+  const hierarchies = await loadOwnerHierarchies(db, ledgerIdsByOwner.keys());
+
+  // 查询(可见账本集合;分类层级由 owner 分类树提供,对齐上游 CSV 12 列)
   const ledgerPlaceholders = ledgerInternalIds.map(() => '?').join(',');
-  let txQuery = `SELECT tx.*, cp.level AS cat_level, cp.parent_name AS cat_parent_name
-    FROM read_tx_projection tx
-    LEFT JOIN user_category_projection cp ON cp.user_id = tx.user_id AND cp.sync_id = tx.category_sync_id
+  let txQuery = `SELECT tx.* FROM read_tx_projection tx
     WHERE tx.ledger_id IN (${ledgerPlaceholders})`;
   const params: (string | number)[] = [...ledgerInternalIds];
 
@@ -373,7 +396,21 @@ workspaceRouter.get('/transactions.csv', async (c) => {
     const tagSyncId = c.req.query('tag_sync_id');
     if (tagSyncId) { txQuery += ' AND tx.tag_sync_ids_json LIKE ?'; params.push(`%"${tagSyncId}"%`); }
     const categorySyncId = c.req.query('category_sync_id');
-    if (categorySyncId) { txQuery += ' AND tx.category_sync_id = ?'; params.push(categorySyncId); }
+    if (categorySyncId) {
+      const catFilter = workspaceCategoryFilterSql({
+        categorySyncId,
+        ledgerIdsByOwner,
+        hierarchies,
+        includeChildren,
+        directOnly,
+        ledgerIdCol: 'tx.ledger_id',
+        syncIdCol: 'tx.category_sync_id',
+        nameCol: 'tx.category_name',
+        kindCol: 'COALESCE(tx.category_kind, tx.tx_type)',
+      });
+      txQuery += ` AND ${catFilter.sql}`;
+      params.push(...(catFilter.params as (string | number)[]));
+    }
     const accountSyncId = c.req.query('account_sync_id');
     if (accountSyncId) {
       txQuery += ' AND (tx.account_sync_id = ? OR tx.from_account_sync_id = ? OR tx.to_account_sync_id = ?)';
@@ -402,16 +439,25 @@ workspaceRouter.get('/transactions.csv', async (c) => {
   const rows: string[] = [];
   for (const tx of txRows.results) {
     const isTransfer = tx.tx_type === 'transfer';
-    const catLevel = tx.cat_level as number | null;
-    const catParentName = tx.cat_parent_name as string | null;
+    // #157：父/子分类列由 owner 分类树解析（L2 时父类名进 Category、自身进 SubCategory；
+    // L1 直属或无父时只写 Category）；历史行 category_name 缺省时从字典补全。
     let categoryCol = '';
     let subCategoryCol = '';
     if (!isTransfer) {
-      if (catLevel === 2 && catParentName) {
-        categoryCol = catParentName;
-        subCategoryCol = String(tx.category_name ?? '');
+      const hierarchy = hierarchies.get(ownerByLedger.get(String(tx.ledger_id)) ?? '');
+      const { category, parent } = resolveTxCategory(hierarchy, {
+        categorySyncId: tx.category_sync_id as string | null,
+        categoryName: tx.category_name as string | null,
+        categoryKind: (tx.category_kind || tx.tx_type) as string | null,
+      });
+      const name = String(tx.category_name ?? category?.name ?? '');
+      let parentName: string | null = parent?.name ?? null;
+      if (!parentName && category && category.level === 2) parentName = category.parent_name;
+      if (parentName) {
+        categoryCol = parentName;
+        subCategoryCol = name;
       } else {
-        categoryCol = String(tx.category_name ?? '');
+        categoryCol = name;
       }
     }
     const typeLabel = typeLabels[String(tx.tx_type ?? '')] ?? String(tx.tx_type ?? '');
@@ -599,9 +645,13 @@ workspaceRouter.get('/accounts', async (c) => {
     const initialBalance = (row.initial_balance as number) ?? 0;
     const bucket = stats[accountSyncId];
     // income_total/expense_total 仅统计 income/expense 类型交易(对齐原版);转账收支影响进 balance
-    const incomeTotal = bucket?.income ?? 0;
-    const expenseTotal = bucket?.expense ?? 0;
-    const balance = initialBalance + (bucket?.movement ?? 0);
+    // 尾差修整(issue #165):SQLite REAL SUM + number 合并会产生分以下尾差
+    // (如 -7.275957614183426e-12 / 368.03000000000003)，输出前按账户币种精度
+    // 舍入并归一负零。
+    const acctCurrency = (row.currency as string | null) ?? null;
+    const incomeTotal = roundCurrencyAmount(bucket?.income ?? 0, acctCurrency);
+    const expenseTotal = roundCurrencyAmount(bucket?.expense ?? 0, acctCurrency);
+    const balance = roundCurrencyAmount(initialBalance + (bucket?.movement ?? 0), acctCurrency);
 
     items.push({
       id: accountSyncId,
@@ -618,6 +668,7 @@ workspaceRouter.get('/accounts', async (c) => {
       credit_limit: row.credit_limit,
       billing_day: row.billing_day,
       payment_due_day: row.payment_due_day,
+      billing_day_rule: (row.billing_day_rule as string | null) ?? null,
       bank_name: row.bank_name,
       card_last_four: row.card_last_four,
       hidden: Boolean(row.hidden),
@@ -880,153 +931,6 @@ workspaceRouter.get('/tags', async (c) => {
 // GET /read/workspace/budgets - 跨账本预算聚合
 // ===========================================================================
 
-workspaceRouter.get('/budgets', async (c) => {
-  const userId = c.get('userId');
-  const db = c.env.DB;
-  const ledgerId = c.req.query('ledger_id') ?? null;
-  const q = c.req.query('q') ?? null;
-  const limit = Math.min(parseInt(c.req.query('limit') ?? '500', 10), 5000);
-  const offset = parseInt(c.req.query('offset') ?? '0', 10);
-
-  // 含共享账本
-  let ledgerQuery = `SELECT DISTINCT l.id, l.external_id, l.name FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?)
-      AND NOT EXISTS (
-        SELECT 1 FROM sync_changes sc
-        WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
-          AND sc.action = 'delete'
-          AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
-                              WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
-      )`;
-  const ledgerParams: string[] = [userId, userId, userId];
-
-  if (ledgerId) {
-    ledgerQuery += ' AND l.external_id = ?';
-    ledgerParams.push(ledgerId);
-  }
-
-  const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams).all<{ id: string; external_id: string; name: string | null }>();
-
-  if (ledgers.results.length === 0) {
-    return c.json([]);
-  }
-
-  const ledgerInternalIds = ledgers.results.map((l) => l.id);
-  const ledgerMeta: Record<string, { external_id: string; name: string | null }> = {};
-  ledgers.results.forEach((l) => {
-    ledgerMeta[l.id] = { external_id: l.external_id, name: l.name };
-  });
-
-  let budgetQuery = `SELECT * FROM read_budget_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')})`;
-  const budgetParams: string[] = [...ledgerInternalIds];
-
-  budgetQuery += ' ORDER BY source_change_id DESC LIMIT ? OFFSET ?';
-  budgetParams.push(String(limit), String(offset));
-
-  const budgetRows = await db.prepare(budgetQuery).bind(...budgetParams).all<Record<string, unknown>>();
-
-  const currentUser = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(userId).first<{ id: string; email: string }>();
-
-  // 与 per-ledger list_budgets 同款去重:(budget_type, category_sync_id) 维度,sync_id 字典序最大胜出;
-  // category 预算缺 category_sync_id 视为脏数据跳过
-  const dedup = new Map<string, Record<string, unknown>>();
-  for (const b of budgetRows.results) {
-    const btype = (b.budget_type as string) || 'total';
-    if (btype === 'category' && !b.category_sync_id) continue;
-    const key = `${btype}:${(b.category_sync_id as string) || ''}`;
-    const cur = dedup.get(key);
-    if (!cur || (cur.sync_id as string) < (b.sync_id as string)) dedup.set(key, b);
-  }
-  const deduped = [...dedup.values()];
-
-  // 一次收集分类名 + 子分类映射(避免每预算各查一次)
-  const catIds = [...new Set(deduped.map((b) => b.category_sync_id as string).filter(Boolean))];
-  const catNameMap: Record<string, string> = {};
-  const childMap: Record<string, string[]> = {};
-  if (catIds.length > 0) {
-    const ph = catIds.map(() => '?').join(',');
-    const catRows = await db
-      .prepare(`SELECT sync_id, name, parent_sync_id FROM user_category_projection WHERE user_id = ? AND sync_id IN (${ph})`)
-      .bind(userId, ...catIds)
-      .all<{ sync_id: string; name: string | null; parent_sync_id: string | null }>();
-    for (const r of catRows.results) {
-      if (r.name) catNameMap[r.sync_id] = r.name.trim();
-      if (r.parent_sync_id) (childMap[r.parent_sync_id] ??= []).push(r.sync_id);
-    }
-  }
-
-  const items = await Promise.all(deduped.map(async (row) => {
-    const ledExtId = ledgerMeta[row.ledger_id as string]?.external_id ?? '';
-    const budgetPeriod = row.period as string;
-    const budgetStartDay = (row.start_day as number) || 1;
-    const ledgerId = row.ledger_id as string;
-    const budgetType = (row.budget_type as string) || 'total';
-    const categorySyncId = (row.category_sync_id as string) || null;
-
-    // 计算预算已用金额(对齐原版:按周期汇总支出;多币种折本位币 native_amount 回退 amount)
-    let spent = 0;
-    try {
-      const now = new Date();
-      let periodStart: string;
-      let periodEnd: string;
-
-      if (budgetPeriod === 'monthly') {
-        const startMonth = now.getUTCMonth();
-        const startYear = now.getUTCFullYear();
-        const startDate = new Date(Date.UTC(startYear, startMonth, budgetStartDay));
-        const endDate = new Date(Date.UTC(startYear, startMonth + 1, budgetStartDay));
-        periodStart = startDate.toISOString();
-        periodEnd = endDate.toISOString();
-      } else if (budgetPeriod === 'yearly') {
-        const startYear = now.getUTCFullYear();
-        periodStart = new Date(Date.UTC(startYear, 0, budgetStartDay)).toISOString();
-        periodEnd = new Date(Date.UTC(startYear + 1, 0, budgetStartDay)).toISOString();
-      } else {
-        periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7)).toISOString();
-        periodEnd = now.toISOString();
-      }
-
-      let spentQuery = `SELECT COALESCE(SUM(COALESCE(native_amount, amount)), 0) as total FROM read_tx_projection
-         WHERE ledger_id = ? AND tx_type = 'expense'
-         AND (exclude_from_budget IS NULL OR exclude_from_budget = 0)
-         AND happened_at >= ? AND happened_at < ?`;
-      const spentParams: (string | number)[] = [ledgerId, periodStart, periodEnd];
-
-      if (budgetType === 'category' && categorySyncId) {
-        // 父分类预算自动覆盖子分类支出(与 per-ledger budgets/usage 同口径)
-        const ids = [categorySyncId, ...(childMap[categorySyncId] ?? [])];
-        const ph = ids.map(() => '?').join(',');
-        spentQuery += ` AND category_sync_id IN (${ph})`;
-        spentParams.push(...ids);
-      }
-
-      const spentRow = await db.prepare(spentQuery).bind(...spentParams).first<{ total: number }>();
-      spent = Math.abs(spentRow?.total ?? 0);
-    } catch {
-      // 计算失败不影响预算列表
-    }
-
-    return {
-      id: row.sync_id,
-      type: budgetType,
-      category_id: categorySyncId,
-      category_name: categorySyncId ? (catNameMap[categorySyncId] ?? null) : null,
-      amount: row.amount,
-      period: row.period,
-      start_day: row.start_day,
-      enabled: !!row.enabled,
-      spent: spent,
-      last_change_id: row.source_change_id,
-      ledger_id: ledExtId,
-      ledger_name: null,
-      created_by_user_id: currentUser?.id ?? null,
-      created_by_email: currentUser?.email ?? null,
-    };
-  }));
-
-  return c.json(items);
-});
 
 // ===========================================================================
 // GET /read/workspace/ledger-counts - 账本总览统计
@@ -1113,7 +1017,7 @@ workspaceRouter.get('/analytics', async (c) => {
   const naturalMonth = c.req.query('natural_month') === 'true';
 
   // 含共享账本
-  let ledgerQuery = `SELECT DISTINCT l.id FROM ledgers l
+  let ledgerQuery = `SELECT DISTINCT l.id, l.user_id FROM ledgers l
     LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
     WHERE (l.user_id = ? OR lm.user_id = ?)
       AND NOT EXISTS (
@@ -1130,7 +1034,7 @@ workspaceRouter.get('/analytics', async (c) => {
     ledgerParams.push(ledgerId, ledgerId);
   }
 
-  const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams).all<{ id: string }>();
+  const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams).all<{ id: string; user_id: string }>();
 
   if (ledgers.results.length === 0) {
     return c.json({
@@ -1152,8 +1056,14 @@ workspaceRouter.get('/analytics', async (c) => {
   }
 
   // exclude_from_stats=true 的交易不计入收支统计（与原版对齐）
-  let txQuery = `SELECT tx_type, COALESCE(native_amount, amount) as effective_amount, happened_at, category_name FROM read_tx_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')}) AND (exclude_from_stats IS NULL OR exclude_from_stats = 0 OR exclude_from_stats = false)`;
+  let txQuery = `SELECT tx_type, COALESCE(native_amount, amount) as effective_amount, happened_at,
+       ledger_id, category_sync_id, category_name, category_kind
+    FROM read_tx_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')}) AND (exclude_from_stats IS NULL OR exclude_from_stats = 0 OR exclude_from_stats = false)`;
   const txParams: (string | number)[] = [...ledgerInternalIds];
+
+  // #157：按 owner 分类树解析 L1 汇总（共享账本用 owner 字典）
+  const ledgerOwnerById = new Map(ledgers.results.map((l) => [l.id, l.user_id]));
+  const hierarchies = await loadOwnerHierarchies(db, ledgerOwnerById.values());
 
   // 计算日期范围（移植原版 _analytics_range + month_start_day 契约）
   const { startAt, endAt, normalizedPeriod } = analyticsRange(scope, period, tzOffsetMinutes, monthStartDay);
@@ -1165,12 +1075,33 @@ workspaceRouter.get('/analytics', async (c) => {
   const txRows = await db
     .prepare(txQuery)
     .bind(...txParams)
-    .all<{ tx_type: string; effective_amount: number; amount: number; happened_at: string; category_name: string | null }>();
+    .all<{
+      tx_type: string;
+      effective_amount: number;
+      amount: number;
+      happened_at: string;
+      ledger_id: string;
+      category_sync_id: string | null;
+      category_name: string | null;
+      category_kind: string | null;
+    }>();
 
   let incomeTotal = 0;
   let expenseTotal = 0;
   const seriesMap: Record<string, { expense: number; income: number }> = {};
-  const categoryMap: Record<string, { expense: number; income: number; count: number }> = {};
+  interface SubRank { category_id: string | null; category_name: string; total: number; tx_count: number }
+  interface CategoryBucket {
+    category_id: string | null;
+    category_name: string;
+    total: number;
+    tx_count: number;
+    direct_total: number;
+    direct_tx_count: number;
+    subs: Map<string, SubRank>;
+    kind: string;
+  }
+  // #157：按 (owner, tx_type, L1 分类) 汇总；L2 子分类并入父分类并单独保留明细
+  const categoryBuckets = new Map<string, CategoryBucket>();
   const categoryByBucket: Record<string, Record<string, number>> = {};
   const distinctDays = new Set<string>();
   let firstTxAt: string | null = null;
@@ -1178,11 +1109,6 @@ workspaceRouter.get('/analytics', async (c) => {
 
   for (const tx of txRows.results) {
     const amt = Number(tx.effective_amount ?? tx.amount ?? 0);
-    if (tx.tx_type === 'income') {
-      incomeTotal += amt;
-    } else if (tx.tx_type === 'expense') {
-      expenseTotal += amt;
-    }
 
     const localDate = new Date(new Date(tx.happened_at).getTime() + tzOffsetMinutes * 60000);
     // 分桶（移植原版 _bucket_key：month 日粒度/year+all 月粒度按 msd 切桶）
@@ -1201,19 +1127,80 @@ workspaceRouter.get('/analytics', async (c) => {
     if (!categoryByBucket[bucket]) {
       categoryByBucket[bucket] = {};
     }
-    if (!categoryMap[tx.category_name ?? 'Uncategorized']) {
-      categoryMap[tx.category_name ?? 'Uncategorized'] = { expense: 0, income: 0, count: 0 };
-    }
 
     if (tx.tx_type === 'income') {
+      incomeTotal += amt;
       seriesMap[bucket].income += amt;
-      categoryMap[tx.category_name ?? 'Uncategorized'].income += amt;
     } else if (tx.tx_type === 'expense') {
+      expenseTotal += amt;
       seriesMap[bucket].expense += amt;
-      categoryMap[tx.category_name ?? 'Uncategorized'].expense += amt;
-      categoryByBucket[bucket][tx.category_name ?? 'Uncategorized'] = (categoryByBucket[bucket][tx.category_name ?? 'Uncategorized'] ?? 0) + amt;
+    } else {
+      continue;
     }
-    categoryMap[tx.category_name ?? 'Uncategorized'].count += 1;
+
+    const ownerId = ledgerOwnerById.get(tx.ledger_id) ?? null;
+    const { category: resolvedCat, parent: resolvedParent } = resolveTxCategory(
+      ownerId ? hierarchies.get(ownerId) : undefined,
+      {
+        categorySyncId: tx.category_sync_id,
+        categoryName: tx.category_name,
+        categoryKind: tx.category_kind || tx.tx_type,
+      },
+    );
+    let topId: string | null;
+    let topName: string;
+    let isChild = false;
+    let childId: string | null = null;
+    let childName = '';
+    if (resolvedParent && resolvedCat) {
+      topId = resolvedParent.sync_id;
+      topName = (resolvedParent.name ?? '').trim() || 'Uncategorized';
+      isChild = true;
+      childId = resolvedCat.sync_id;
+      childName = (resolvedCat.name ?? '').trim() || 'Uncategorized';
+    } else if (resolvedCat) {
+      topId = resolvedCat.sync_id;
+      topName = (resolvedCat.name ?? '').trim() || 'Uncategorized';
+    } else {
+      topId = (tx.category_sync_id ?? '').trim() || null;
+      topName = (tx.category_name ?? '').trim() || 'Uncategorized';
+    }
+
+    const groupKey = `${ownerId ?? ''}\u0000${tx.tx_type}\u0000${topId ?? `name:${topName}`}`;
+    let catBucket = categoryBuckets.get(groupKey);
+    if (!catBucket) {
+      catBucket = {
+        category_id: topId,
+        category_name: topName,
+        total: 0,
+        tx_count: 0,
+        direct_total: 0,
+        direct_tx_count: 0,
+        subs: new Map(),
+        kind: tx.tx_type,
+      };
+      categoryBuckets.set(groupKey, catBucket);
+    }
+    catBucket.total += amt;
+    catBucket.tx_count += 1;
+    if (isChild) {
+      const subKey = childId ?? `name:${childName}`;
+      let sub = catBucket.subs.get(subKey);
+      if (!sub) {
+        sub = { category_id: childId, category_name: childName, total: 0, tx_count: 0 };
+        catBucket.subs.set(subKey, sub);
+      }
+      sub.total += amt;
+      sub.tx_count += 1;
+    } else {
+      catBucket.direct_total += amt;
+      catBucket.direct_tx_count += 1;
+    }
+
+    if (tx.tx_type === 'expense') {
+      // 同步累加 per-bucket 一级分类 → anomaly 归因输入
+      categoryByBucket[bucket][topName] = (categoryByBucket[bucket][topName] ?? 0) + amt;
+    }
   }
 
   const series = Object.entries(seriesMap)
@@ -1229,14 +1216,21 @@ workspaceRouter.get('/analytics', async (c) => {
   const anomalyMonths = computeAnomalyMonths(series, categoryByBucket);
 
   const metricKey = metric === 'income' ? 'income' : 'expense';
-  const categoryRanks = Object.entries(categoryMap)
-    .filter(([, data]) => data[metricKey] > 0)
-    .map(([category_name, data]) => ({
-      category_name,
-      total: data[metricKey],
-      tx_count: data.count,
+  const codePointCompare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const categoryRanks = [...categoryBuckets.values()]
+    .filter((b) => b.kind === metricKey && b.total > 0)
+    .map((b) => ({
+      category_id: b.category_id,
+      category_name: b.category_name,
+      total: b.total,
+      tx_count: b.tx_count,
+      direct_total: b.direct_total,
+      direct_tx_count: b.direct_tx_count,
+      sub_categories: [...b.subs.values()]
+        .filter((sub) => sub.total > 0)
+        .sort((x, y) => y.total - x.total || codePointCompare(x.category_name, y.category_name)),
     }))
-    .sort((a, b) => b.total - a.total);
+    .sort((a, b) => b.total - a.total || codePointCompare(a.category_name, b.category_name));
 
   return c.json({
     summary: {
@@ -1292,7 +1286,7 @@ const MemberStatsQuerySchema = z.object({
 // POST /workspace/ledgers/:id/invite - 生成邀请码（仅 Owner）
 // ===========================================================================
 
-workspaceRouter.post('/ledgers/:id/invites', zValidator('json', InviteSchema), async (c) => {
+workspaceLedgerRouter.post('/ledgers/:id/invites', zValidator('json', InviteSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -1304,11 +1298,11 @@ workspaceRouter.post('/ledgers/:id/invites', zValidator('json', InviteSchema), a
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (ledger.user_id !== userId) {
-    return c.json({ error: 'Only the owner can generate invite codes' }, 403);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const memberCount = await db
@@ -1317,7 +1311,7 @@ workspaceRouter.post('/ledgers/:id/invites', zValidator('json', InviteSchema), a
     .first<{ cnt: number }>();
 
   if ((memberCount?.cnt ?? 0) >= 5) {
-    return c.json({ error: 'Ledger has reached the maximum of 5 members (owner + 4 editors)' }, 400);
+    return httpError(c, 409, 'Ledger has reached the 5-member limit');
   }
 
   const activeInviteCount = await db
@@ -1329,7 +1323,7 @@ workspaceRouter.post('/ledgers/:id/invites', zValidator('json', InviteSchema), a
     .first<{ cnt: number }>();
 
   if ((activeInviteCount?.cnt ?? 0) >= 10) {
-    return c.json({ error: 'Ledger has reached the maximum of 10 active invites' }, 400);
+    return httpError(c, 409, 'Too many active invites for this ledger');
   }
 
   let inviteCode = generateInviteCode();
@@ -1376,7 +1370,7 @@ workspaceRouter.post('/ledgers/:id/invites', zValidator('json', InviteSchema), a
 // GET /workspace/ledgers/:id/invites - 列出未过期未使用的邀请
 // ===========================================================================
 
-workspaceRouter.get('/ledgers/:id/invites', async (c) => {
+workspaceLedgerRouter.get('/ledgers/:id/invites', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -1387,11 +1381,11 @@ workspaceRouter.get('/ledgers/:id/invites', async (c) => {
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (ledger.user_id !== userId) {
-    return c.json({ error: 'Only the owner can list invites' }, 403);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const invites = await db
@@ -1431,7 +1425,7 @@ workspaceRouter.get('/ledgers/:id/invites', async (c) => {
 // DELETE /workspace/ledgers/:id/invites/:code - 撤销邀请
 // ===========================================================================
 
-workspaceRouter.delete('/ledgers/:id/invites/:code', async (c) => {
+workspaceLedgerRouter.delete('/ledgers/:id/invites/:code', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -1443,24 +1437,33 @@ workspaceRouter.delete('/ledgers/:id/invites/:code', async (c) => {
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (ledger.user_id !== userId) {
-    return c.json({ error: 'Only the owner can revoke invites' }, 403);
+    return httpError(c, 404, 'Ledger not found');
   }
 
-  const result = await db
+  // 对齐原版 revoke_invite：先查后改，区分 404 Invite not found / 409 Invite already used
+  // （ledger_invites 以 code 为主键，没有 id 列）
+  const inviteRow = await db
+    .prepare('SELECT used_at FROM ledger_invites WHERE ledger_id = ? AND code = ?')
+    .bind(ledger.id, inviteCode)
+    .first<{ used_at: string | null }>();
+  if (!inviteRow) {
+    return httpError(c, 404, 'Invite not found');
+  }
+  if (inviteRow.used_at !== null) {
+    return httpError(c, 409, 'Invite already used');
+  }
+
+  await db
     .prepare(
       `UPDATE ledger_invites SET expires_at = '1970-01-01T00:00:00.000Z'
        WHERE ledger_id = ? AND code = ? AND used_at IS NULL`
     )
     .bind(ledger.id, inviteCode)
     .run();
-
-  if (result.meta.changes === 0) {
-    return c.json({ error: 'Invite not found or already used/expired' }, 404);
-  }
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'revoke_invite', entityType: 'ledger_invites', entityId: inviteCode,
@@ -1473,7 +1476,7 @@ workspaceRouter.delete('/ledgers/:id/invites/:code', async (c) => {
 // POST /workspace/invites/:code/preview - 预览邀请详情（公开端点）
 // ===========================================================================
 
-workspaceRouter.post('/invites/:code/preview', async (c) => {
+workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const inviteCode = c.req.param('code');
@@ -1506,19 +1509,19 @@ workspaceRouter.post('/invites/:code/preview', async (c) => {
     }>();
 
   if (!invite) {
-    return c.json({ error: 'Invalid invite code' }, 404);
+    return httpError(c, 404, 'Invalid or expired invite');
   }
 
   if (invite.used_at) {
-    return c.json({ error: 'Invite has already been used' }, 410);
+    return httpError(c, 404, 'Invalid or expired invite');
   }
 
   if (new Date(invite.expires_at) < new Date()) {
-    return c.json({ error: 'Invite has expired' }, 410);
+    return httpError(c, 404, 'Invalid or expired invite');
   }
 
   if (invite.invited_by === userId) {
-    return c.json({ error: 'Cannot accept your own invite' }, 400);
+    return httpError(c, 409, 'Cannot accept your own invite');
   }
 
   await insertAuditLog({
@@ -1542,135 +1545,12 @@ workspaceRouter.post('/invites/:code/preview', async (c) => {
 // POST /workspace/ledgers/join - 通过邀请码加入账本
 // ===========================================================================
 
-workspaceRouter.post('/ledgers/join', zValidator('json', JoinSchema), async (c) => {
-  const userId = c.get('userId');
-  const db = c.env.DB;
-  const req = c.req.valid('json');
-
-  const invite = await db
-    .prepare(
-      `SELECT li.ledger_id, li.code, li.target_role, li.expires_at, li.used_at, li.invited_by,
-              l.external_id, l.name as ledger_name, l.user_id as owner_user_id
-       FROM ledger_invites li
-       JOIN ledgers l ON li.ledger_id = l.id
-       WHERE li.code = ?`
-    )
-    .bind(req.invite_code)
-    .first<{
-      id: string;
-      ledger_id: string;
-      code: string;
-      target_role: string;
-      expires_at: string;
-      used_at: string | null;
-      invited_by: string;
-      external_id: string;
-      ledger_name: string | null;
-      owner_user_id: string;
-    }>();
-
-  if (!invite) {
-    return c.json({ error: 'Invalid invite code' }, 404);
-  }
-
-  if (invite.used_at) {
-    return c.json({ error: 'Invite has already been used' }, 410);
-  }
-
-  if (new Date(invite.expires_at) < new Date()) {
-    return c.json({ error: 'Invite code has expired' }, 410);
-  }
-
-  if (invite.owner_user_id === userId) {
-    return c.json({ error: 'Cannot join your own ledger' }, 400);
-  }
-
-  const existingMember = await db
-    .prepare('SELECT user_id FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
-    .bind(invite.ledger_id, userId)
-    .first();
-
-  if (existingMember) {
-    return c.json({ message: 'Already a member', ledger_external_id: invite.external_id, ledger_name: invite.ledger_name });
-  }
-
-  const memberCount = await db
-    .prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?')
-    .bind(invite.ledger_id)
-    .first<{ cnt: number }>();
-
-  if ((memberCount?.cnt ?? 0) >= 5) {
-    return c.json({ error: 'Ledger has reached the maximum member limit' }, 400);
-  }
-
-  // 并发保护：用 try-catch 捕获 UNIQUE 约束冲突（与原版 SELECT FOR UPDATE 对齐）
-  try {
-    await db
-      .prepare('INSERT INTO ledger_members (ledger_id, user_id, role, invited_by, joined_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(invite.ledger_id, userId, invite.target_role, invite.invited_by, new Date().toISOString())
-      .run();
-  } catch (err) {
-    if ((err as Error).message?.includes('UNIQUE')) {
-      // 已是成员（并发请求竞争），返回成功
-      const cnt = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
-      const li = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
-      return c.json({ ledger_external_id: invite.external_id, ledger_name: invite.ledger_name, ledger_currency: li?.currency ?? 'CNY', role: invite.target_role, member_count: (cnt?.cnt ?? 0) });
-    }
-    throw err;
-  }
-
-  await db
-    .prepare('UPDATE ledger_invites SET used_at = ?, used_by = ? WHERE code = ?')
-    .bind(nowUtc(), userId, invite.code)
-    .run();
-
-  // 查询 member_count 和 currency（与原版对齐）
-  const updatedCount = await db
-    .prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?')
-    .bind(invite.ledger_id)
-    .first<{ cnt: number }>();
-  const ledgerInfo = await db
-    .prepare('SELECT currency FROM ledgers WHERE id = ?')
-    .bind(invite.ledger_id)
-    .first<{ currency: string }>();
-
-  // WS 广播 member_change（与原版 broadcast_to_ledger 对齐）
-  try {
-    const members = await db.prepare('SELECT user_id FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).all<{ user_id: string }>();
-    const { getWsManager } = await import('../lib/ws-manager');
-    for (const m of members.results) {
-      await getWsManager().broadcastToUser(m.user_id, { type: 'member_change', ledgerId: invite.external_id, changeType: 'added', userId });
-    }
-  } catch {}
-  try {
-    const doId = c.env.BEECOUNT_DO.idFromName(`ws-${userId}`);
-    const doStub = c.env.BEECOUNT_DO.get(doId);
-    await doStub.fetch(new Request('https://dummy/broadcast', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: JSON.stringify({ type: 'member_change', ledgerId: invite.external_id, changeType: 'added', userId }) }),
-    }));
-  } catch {}
-
-  await insertAuditLog({
-    db, userId, ledgerId: invite.ledger_id, action: 'join', entityType: 'ledger', entityId: invite.external_id,
-    details: { invite_code: invite.code, target_role: invite.target_role },
-  });
-
-  return c.json({
-    ledger_external_id: invite.external_id,
-    ledger_name: invite.ledger_name,
-    ledger_currency: ledgerInfo?.currency ?? 'CNY',
-    role: invite.target_role,
-    member_count: (updatedCount?.cnt ?? 0),
-  });
-});
 
 // ===========================================================================
 // POST /workspace/invites/:code/accept - 前端加入共享账本（别名）
 // ===========================================================================
 
-workspaceRouter.post('/invites/:code/accept', async (c) => {
+workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const inviteCode = c.req.param('code');
@@ -1698,16 +1578,16 @@ workspaceRouter.post('/invites/:code/accept', async (c) => {
     }>();
 
   if (!invite) {
-    return c.json({ error: 'Invalid invite code' }, 404);
+    return httpError(c, 404, 'Invalid or expired invite');
   }
   if (invite.used_at) {
-    return c.json({ error: 'Invite has already been used' }, 410);
+    return httpError(c, 404, 'Invalid or expired invite');
   }
   if (new Date(invite.expires_at) < new Date()) {
-    return c.json({ error: 'Invite code has expired' }, 410);
+    return httpError(c, 404, 'Invalid or expired invite');
   }
   if (invite.owner_user_id === userId) {
-    return c.json({ error: 'Cannot join your own ledger' }, 400);
+    return httpError(c, 409, 'Cannot accept your own invite');
   }
 
   const existingMember = await db
@@ -1719,6 +1599,15 @@ workspaceRouter.post('/invites/:code/accept', async (c) => {
     const cnt = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
     const li = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
     return c.json({ ledger_external_id: invite.external_id, ledger_name: invite.ledger_name, ledger_currency: li?.currency ?? 'CNY', role: invite.target_role, member_count: (cnt?.cnt ?? 0) });
+  }
+
+  // 对齐原版 accept_invite：成员上限（_MEMBER_LIMIT=5）在 accept 时强制执行
+  const memberCount = await db
+    .prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?')
+    .bind(invite.ledger_id)
+    .first<{ cnt: number }>();
+  if ((memberCount?.cnt ?? 0) >= 5) {
+    return httpError(c, 409, 'Ledger has reached the 5-member limit');
   }
 
   // 并发保护：try-catch 捕获 UNIQUE 约束冲突
@@ -1765,7 +1654,7 @@ workspaceRouter.post('/invites/:code/accept', async (c) => {
 // GET /workspace/ledgers/:id/members - 列出成员
 // ===========================================================================
 
-workspaceRouter.get('/ledgers/:id/members', async (c) => {
+workspaceLedgerRouter.get('/ledgers/:id/members', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -1781,7 +1670,7 @@ workspaceRouter.get('/ledgers/:id/members', async (c) => {
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or access denied' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const members = await db
@@ -1806,14 +1695,14 @@ workspaceRouter.get('/ledgers/:id/members', async (c) => {
     joined_at: m.joined_at,
     invited_by_user_id: m.invited_by,
     is_self: m.user_id === userId,
-    avatar_url: m.avatar_file_id ? `/api/v1/profile/avatar/${m.user_id}?v=${m.avatar_version ?? 0}` : null,
+    avatar_url: m.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${m.user_id}?v=${m.avatar_version ?? 0}` : null,
     avatar_version: m.avatar_version ?? 0,
   })));
 });
 
 /** 取单个成员并水合成上游 MemberOut（9 字段），用于 change-role / transfer 响应对齐。 */
 async function hydrateMember(
-  db: D1Database, ledgerId: string, userId: string, callerUserId: string,
+  db: D1Database, ledgerId: string, userId: string, callerUserId: string, apiPrefix: string,
 ): Promise<Record<string, unknown> | null> {
   const row = await db.prepare(
     `SELECT lm.user_id, lm.role, lm.joined_at, lm.invited_by, u.email,
@@ -1835,7 +1724,7 @@ async function hydrateMember(
     joined_at: row.joined_at ? `${new Date(String(row.joined_at)).toISOString().slice(0, 19)}+00:00` : null,
     invited_by_user_id: row.invited_by ?? null,
     is_self: row.user_id === callerUserId,
-    avatar_url: row.avatar_file_id ? `/api/v1/profile/avatar/${row.user_id}?v=${row.avatar_version ?? 0}` : null,
+    avatar_url: row.avatar_file_id ? `${apiPrefix}/profile/avatar/${row.user_id}?v=${row.avatar_version ?? 0}` : null,
     avatar_version: row.avatar_version ?? 0,
   };
 }
@@ -1850,7 +1739,7 @@ const MemberRoleUpdateSchema = z.object({
   role: z.literal('editor'),
 });
 
-workspaceRouter.patch('/ledgers/:id/members/:memberUserId', zValidator('json', MemberRoleUpdateSchema), async (c) => {
+workspaceLedgerRouter.patch('/ledgers/:id/members/:memberUserId', zValidator('json', MemberRoleUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -1863,11 +1752,11 @@ workspaceRouter.patch('/ledgers/:id/members/:memberUserId', zValidator('json', M
     .first<{ id: string; user_id: string }>();
 
   if (!ledger || ledger.user_id !== userId) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (memberUserId === userId) {
-    return c.json({ error: 'Owner cannot change own role; use transfer endpoint' }, 409);
+    return httpError(c, 409, 'Owner cannot change own role; use transfer endpoint');
   }
 
   const target = await db
@@ -1875,12 +1764,12 @@ workspaceRouter.patch('/ledgers/:id/members/:memberUserId', zValidator('json', M
     .bind(ledger.id, memberUserId)
     .first<{ user_id: string; role: string }>();
   if (!target) {
-    return c.json({ error: 'Member not found' }, 404);
+    return httpError(c, 404, 'Member not found');
   }
 
   // Phase 1 仅允许 editor → editor（no-op 写回），未来扩展角色体系
   if (req.role !== 'editor') {
-    return c.json({ error: `Unsupported role: ${req.role}` }, 400);
+    return httpError(c, 400, `Unsupported role: ${req.role}`);
   }
   await db.prepare('UPDATE ledger_members SET role = ? WHERE ledger_id = ? AND user_id = ?')
     .bind('editor', ledger.id, memberUserId).run();
@@ -1908,14 +1797,14 @@ workspaceRouter.patch('/ledgers/:id/members/:memberUserId', zValidator('json', M
     }
   } catch {}
 
-  return c.json(await hydrateMember(db, ledger.id, memberUserId, userId));
+  return c.json(await hydrateMember(db, ledger.id, memberUserId, userId, resolveApiPrefix(c.env.API_PREFIX)));
 });
 
 // ===========================================================================
 // DELETE /workspace/ledgers/:id/members/:memberUserId - 移除成员（仅 Owner）
 // ===========================================================================
 
-workspaceRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => {
+workspaceLedgerRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -1927,15 +1816,15 @@ workspaceRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => {
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (ledger.user_id !== userId) {
-    return c.json({ error: 'Only the owner can remove members' }, 403);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (memberUserId === userId) {
-    return c.json({ error: 'Cannot remove the owner' }, 400);
+    return httpError(c, 409, 'Cannot remove owner; transfer ownership first');
   }
 
   const result = await db
@@ -1944,7 +1833,7 @@ workspaceRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => {
     .run();
 
   if (result.meta.changes === 0) {
-    return c.json({ error: 'Member not found' }, 404);
+    return httpError(c, 404, 'Member not found');
   }
 
   await insertAuditLog({
@@ -1978,46 +1867,12 @@ workspaceRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => {
 // PATCH /workspace/ledgers/:id - 修改账本元数据（仅 Owner）
 // ===========================================================================
 
-workspaceRouter.patch('/ledgers/:id', zValidator('json', UpdateLedgerSchema), async (c) => {
-  const userId = c.get('userId');
-  const db = c.env.DB;
-  const ledgerExternalId = c.req.param('id');
-  const req = c.req.valid('json');
-
-  const ledger = await db
-    .prepare('SELECT id, user_id, name, currency FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
-    .first<{ id: string; user_id: string; name: string | null; currency: string }>();
-
-  if (!ledger) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
-  }
-
-  if (ledger.user_id !== userId) {
-    return c.json({ error: 'Only the owner can update ledger settings' }, 403);
-  }
-
-  const newName = req.name ?? ledger.name;
-  const newCurrency = req.currency ?? ledger.currency;
-
-  await db
-    .prepare('UPDATE ledgers SET name = ?, currency = ? WHERE id = ?')
-    .bind(newName, newCurrency, ledger.id)
-    .run();
-
-  await insertAuditLog({
-    db, userId, ledgerId: ledger.id, action: 'update_meta', entityType: 'ledger', entityId: ledgerExternalId,
-    details: { name: newName, currency: newCurrency },
-  });
-
-  return c.json({ ledger_id: ledgerExternalId, name: newName, currency: newCurrency });
-});
 
 // ===========================================================================
 // GET /workspace/ledgers/:id/member-stats - 成员统计
 // ===========================================================================
 
-workspaceRouter.get('/ledgers/:id/member-stats', zValidator('query', MemberStatsQuerySchema), async (c) => {
+workspaceLedgerRouter.get('/ledgers/:id/member-stats', zValidator('query', MemberStatsQuerySchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -2025,7 +1880,7 @@ workspaceRouter.get('/ledgers/:id/member-stats', zValidator('query', MemberStats
 
   const ledger = await findLedgerForUser(db, ledgerExternalId, userId);
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or access denied' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 计算日期范围（与原版 _analytics_range 对齐）
@@ -2171,7 +2026,7 @@ workspaceRouter.get('/ledgers/:id/member-stats', zValidator('query', MemberStats
       user_id: uid,
       email: info.email,
       display_name: info.display_name,
-      avatar_url: info.avatar_file_id ? `/api/v1/profile/avatar/${uid}?v=${info.avatar_version}` : null,
+      avatar_url: info.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${uid}?v=${info.avatar_version}` : null,
       avatar_version: info.avatar_version,
       role: roleByUid[uid] || 'removed',
       income_total: stats[uid].income,
@@ -2198,7 +2053,7 @@ workspaceRouter.get('/ledgers/:id/member-stats', zValidator('query', MemberStats
 // GET /workspace/ledgers/:id/shared-resources - 共享资源
 // ===========================================================================
 
-workspaceRouter.get('/ledgers/:id/shared-resources', async (c) => {
+workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -2209,13 +2064,13 @@ workspaceRouter.get('/ledgers/:id/shared-resources', async (c) => {
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const role = await getUserRoleInLedger(db, ledger.id, userId);
   if (!role) {
     // 对齐上游:非成员 404(不泄露账本存在性)
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const ownerId = ledger.user_id;
@@ -2234,7 +2089,7 @@ workspaceRouter.get('/ledgers/:id/shared-resources', async (c) => {
   const ownerAccounts = await db
     .prepare(
       `SELECT DISTINCT sync_id, name, account_type, currency, initial_balance, note,
-              credit_limit, billing_day, payment_due_day, bank_name, card_last_four
+              credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four
        FROM user_account_projection
        WHERE user_id = ? AND sync_id IS NOT NULL AND sync_id != ''
        ORDER BY LOWER(name) ASC`
@@ -2277,6 +2132,7 @@ workspaceRouter.get('/ledgers/:id/shared-resources', async (c) => {
       credit_limit: acct.credit_limit,
       billing_day: acct.billing_day,
       payment_due_day: acct.payment_due_day,
+      billing_day_rule: (acct as Record<string, unknown>).billing_day_rule ?? null,
       bank_name: acct.bank_name,
       card_last_four: acct.card_last_four,
     })),
@@ -2292,7 +2148,7 @@ workspaceRouter.get('/ledgers/:id/shared-resources', async (c) => {
 // POST /workspace/ledgers/:id/transfer - 转让 Owner
 // ===========================================================================
 
-workspaceRouter.post('/ledgers/:id/transfer', zValidator('json', TransferSchema), async (c) => {
+workspaceLedgerRouter.post('/ledgers/:id/transfer', zValidator('json', TransferSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('id');
@@ -2304,15 +2160,15 @@ workspaceRouter.post('/ledgers/:id/transfer', zValidator('json', TransferSchema)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found or not owned by you' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (ledger.user_id !== userId) {
-    return c.json({ error: 'Only the owner can transfer ownership' }, 403);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   if (req.target_user_id === userId) {
-    return c.json({ error: 'Cannot transfer ownership to yourself' }, 400);
+    return httpError(c, 409, 'Target is already the owner');
   }
 
   const targetMember = await db
@@ -2321,7 +2177,7 @@ workspaceRouter.post('/ledgers/:id/transfer', zValidator('json', TransferSchema)
     .first<{ user_id: string; role: string }>();
 
   if (!targetMember) {
-    return c.json({ error: 'Target user is not a member of this ledger' }, 400);
+    return httpError(c, 404, 'Target user is not a member of this ledger');
   }
 
   // 单事务双更新（对齐上游 transfer_ownership）：原 owner(u1) → editor，目标(u2) → owner。
@@ -2375,7 +2231,7 @@ workspaceRouter.post('/ledgers/:id/transfer', zValidator('json', TransferSchema)
     .all<{ user_id: string }>();
   const members = [];
   for (const m of memberRows.results) {
-    const h = await hydrateMember(db, ledger.id, m.user_id, userId);
+    const h = await hydrateMember(db, ledger.id, m.user_id, userId, resolveApiPrefix(c.env.API_PREFIX));
     if (h) members.push(h);
   }
   return c.json(members);
@@ -2553,4 +2409,5 @@ workspaceRouter.get('/net-worth-history', async (c) => {
   return c.json({ series, multi_currency: multiCurrency });
 });
 
+export { workspaceLedgerRouter };
 export default workspaceRouter;

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { Hono } from 'hono';
 import readRouter from '../../src/routes/read';
-import workspaceRouter from '../../src/routes/workspace';
+import workspaceRouter, { workspaceLedgerRouter } from '../../src/routes/workspace';
 
 // Exercise the actual route SQL: the in-memory mock does not evaluate SUM/CASE.
 // Seed existing projections directly so these tests also cover historical data.
@@ -18,6 +18,7 @@ beforeEach(() => {
     CREATE TABLE ledger_members (ledger_id TEXT, user_id TEXT, role TEXT);
     CREATE TABLE sync_changes (change_id INTEGER PRIMARY KEY, user_id TEXT, ledger_id TEXT, entity_type TEXT, action TEXT, scope TEXT);
     CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
       sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL,
       note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER, bank_name TEXT, card_last_four TEXT,
       hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0
@@ -49,7 +50,8 @@ beforeEach(() => {
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => { c.set('userId', 'user-1'); await next(); });
   app.route('/api/v1/read', readRouter);
-  app.route('/api/v1', workspaceRouter);
+  app.route('/api/v1/read/workspace', workspaceRouter);
+  app.route('/api/v1', workspaceLedgerRouter);
 });
 
 afterEach(() => sqlite.close());
@@ -82,7 +84,7 @@ type Account = { id: string; currency: string; balance: number; income_total: nu
 type Ledger = { currency: string; income_total: number; expense_total: number; balance: number };
 
 async function expectBalances(expected: Record<string, number>, ledger = 'cny-ledger', scoped = false) {
-  const workspace = await get<Account[]>(`/api/v1/accounts${scoped ? `?ledger_id=${ledger}` : ''}`);
+  const workspace = await get<Account[]>(`/api/v1/read/workspace/accounts${scoped ? `?ledger_id=${ledger}` : ''}`);
   const read = await get<Account[]>(`/api/v1/read/ledgers/${ledger}/accounts`);
   expect(workspace).toHaveLength(Object.keys(expected).length);
   expect(read).toHaveLength(Object.keys(expected).length);
@@ -147,7 +149,7 @@ describe('Account balances use account-currency amounts', () => {
     sqlite.prepare(`INSERT INTO ledgers (id, user_id, external_id, name, currency)
       VALUES ('ledger-2', 'user-1', 'eur-ledger', 'EUR ledger', 'EUR')`).run();
     addTransaction({ sync_id: 'tx-2', ledger_id: 'ledger-2', amount: 40, native_amount: 36 });
-    const accounts = await get<Account[]>('/api/v1/accounts');
+    const accounts = await get<Account[]>('/api/v1/read/workspace/accounts');
     expect(accounts[0]).toMatchObject({ balance: 860, expense_total: 140, tx_count: 2 });
     await expectBalances({ 'usd-account': 900 }, 'cny-ledger', true);
     await expectBalances({ 'usd-account': 960 }, 'eur-ledger', true);
@@ -181,7 +183,7 @@ describe('Ledger and net-worth currency semantics remain unchanged', () => {
     });
     sqlite.exec(`INSERT INTO user_profiles VALUES ('user-1', 'CNY');
       INSERT INTO user_exchange_rate_projection VALUES ('user-1', 'CNY', 'USD', '7.2');`);
-    const history = await get<{ series: { bucket: string; net_worth: number }[] }>('/api/v1/net-worth-history');
+    const history = await get<{ series: { bucket: string; net_worth: number }[] }>('/api/v1/read/workspace/net-worth-history');
     expect(history.series).toHaveLength(2);
     expect(history.series[0].bucket).toBe('2026-01');
     expect(history.series[0].net_worth).toBeCloseTo(6480); // (1000 - 100) USD * 7.2

@@ -20,6 +20,7 @@ const TABLES = `
     ledger_id TEXT, user_id TEXT, role TEXT, PRIMARY KEY (ledger_id, user_id)
   );
   CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
     sync_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, account_type TEXT,
     initial_balance REAL DEFAULT 0, currency TEXT, hidden INTEGER DEFAULT 0,
     PRIMARY KEY (sync_id, user_id)

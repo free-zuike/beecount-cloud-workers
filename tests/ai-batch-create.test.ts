@@ -69,6 +69,7 @@ const DDL = `
     PRIMARY KEY (ledger_id, sync_id)
   );
   CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
     sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT,
     initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
     bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0

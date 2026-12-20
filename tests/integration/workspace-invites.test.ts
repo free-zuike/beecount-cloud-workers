@@ -58,9 +58,8 @@ describe('共享账本 v3 防回归（invites/members/join/transfer）', () => {
 
     // 第二个用户 join
     const otherToken = await getAuthToken(env.app, 'member@example.com');
-    const join = await env.app.request('/api/v1/ledgers/join', {
+    const join = await env.app.request(`/api/v1/invites/${code}/accept`, {
       method: 'POST', headers: authHeaders(otherToken),
-      body: JSON.stringify({ invite_code: code }),
     });
     expect(join.status).toBe(200);
 
@@ -77,9 +76,8 @@ describe('共享账本 v3 防回归（invites/members/join/transfer）', () => {
     });
     const { code } = await create.json() as any;
     const otherToken = await getAuthToken(env.app, 'member2@example.com');
-    await env.app.request('/api/v1/ledgers/join', {
+    await env.app.request(`/api/v1/invites/${code}/accept`, {
       method: 'POST', headers: authHeaders(otherToken),
-      body: JSON.stringify({ invite_code: code }),
     });
 
     // 获取 member 的 user_id（从 owner 的 members 列表）

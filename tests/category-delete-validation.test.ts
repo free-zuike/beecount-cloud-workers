@@ -5,8 +5,8 @@ import { createRealDb } from './helpers/realsql-db';
 import writeRouter from '../src/routes/write';
 
 // 移植上游 tests/test_category_delete_validation.py:
-// 1) 父分类下有子分类 → 本地 409(上游 ≥400 + child 文案,语义对齐);
-// 2) 分类被交易引用:409 拒删(对齐上游,防止 orphan category 污染)
+// 1) 父分类下有子分类 → 400 + child 文案（对齐上游 ValueError → HTTPException(400)）;
+// 2) 分类被交易引用:400 拒删(对齐上游,防止 orphan category 污染)
 // 3) 空闲叶子分类 → 删除成功且投影行消失。
 let sqlite: DatabaseSync;
 let db: D1Database;
@@ -69,21 +69,22 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 describe('分类删除校验(移植上游 test_category_delete_validation.py)', () => {
-  it('父分类下有子分类 → 409,错误信息含 child', async () => {
+  it('父分类下有子分类 → 400,错误信息含 child', async () => {
     insertCategory('cat-parent', '餐饮');
     insertCategory('cat-child', '早餐', 'expense', 'cat-parent');
 
     const res = await deleteCategory('cat-parent');
-    expect(res.status).toBe(409);
+    // 对齐上游 snapshot_mutator.delete_category：ValueError → HTTPException(400)
+    expect(res.status).toBe(400);
     const body = await res.json() as any;
-    expect(String(body.error).toLowerCase()).toContain('child');
+    expect(String(body.error?.message ?? body.detail).toLowerCase()).toContain('child');
 
     // 分类还在
     const row = sqlite.prepare("SELECT sync_id FROM user_category_projection WHERE sync_id = 'cat-parent'").get();
     expect(row).toBeDefined();
   });
 
-  it('分类被交易引用 → 409 拒删(对齐上游:防止 orphan)', async () => {
+  it('分类被交易引用 → 400 拒删(对齐上游:防止 orphan)', async () => {
     insertCategory('cat-tx', '交通');
     sqlite.prepare(
       `INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, category_sync_id, category_name, category_kind)
@@ -91,9 +92,10 @@ describe('分类删除校验(移植上游 test_category_delete_validation.py)', 
     ).run(USER);
 
     const res = await deleteCategory('cat-tx');
-    expect(res.status).toBe(409);
+    // 对齐上游：受引用分类删除同样走 ValueError → 400
+    expect(res.status).toBe(400);
     const body = await res.json() as any;
-    expect(String(body.error).toLowerCase()).toContain('transaction');
+    expect(String(body.error?.message ?? body.detail).toLowerCase()).toContain('transaction');
 
     // 分类还在
     const row = sqlite.prepare("SELECT sync_id FROM user_category_projection WHERE sync_id = 'cat-tx'").get();

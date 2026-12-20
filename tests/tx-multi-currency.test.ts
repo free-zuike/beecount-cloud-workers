@@ -15,7 +15,6 @@ import syncRouter from '../src/routes/sync';
 import readRouter from '../src/routes/read';
 import workspaceRouter from '../src/routes/workspace';
 import writeRouter from '../src/routes/write';
-import csvRouter from '../src/routes/csv';
 
 let sqlite: DatabaseSync;
 let db: D1Database;
@@ -52,6 +51,7 @@ beforeEach(() => {
     );
     CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0, PRIMARY KEY (ledger_id, sync_id));
     CREATE TABLE user_account_projection (
+        billing_day_rule TEXT,
       sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT,
       initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
       bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0
@@ -118,7 +118,6 @@ beforeEach(() => {
   app.route('/api/v1/read', readRouter);
   app.route('/api/v1/read/workspace', workspaceRouter);
   app.route('/api/v1/write', writeRouter);
-  app.route('/api/v1/export', csvRouter);
 });
 
 afterEach(() => sqlite.close());
@@ -335,7 +334,7 @@ describe('Web 写路径 + 读端点(移植上游 test_tx_multi_currency.py)', ()
   it('CSV 导出含币种列:外币导出 USD,legacy NULL 按本位币兜底', async () => {
     await seedMixedCurrency();
     await pushTx('tx-legacy', { syncId: 'tx-legacy', type: 'expense', amount: 5.0, happenedAt: iso() });
-    const res = await app.request('/api/v1/export/workspace/transactions.csv?lang=zh-CN', {}, { DB: db } as any);
+    const res = await app.request('/api/v1/read/workspace/transactions.csv?lang=zh-CN', {}, { DB: db } as any);
     expect(res.status).toBe(200);
     const text = await res.text();
     const lines = text.replace(/^\uFEFF/, '').split('\n');

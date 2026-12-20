@@ -22,9 +22,19 @@
 import { Hono } from 'hono';
 
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
+import { resolveApiPrefix } from '../lib/api-prefix';
 import { getRateSnapshot } from '../mcp/exchange-rate';
 import { serverLogger } from '../lib/logger';
+import {
+  buildCategoryFilterSql,
+  expandCategorySyncIds,
+  loadOwnerHierarchies,
+  workspaceCategoryFilterSql,
+  type OwnerCategoryHierarchy,
+} from '../lib/category-hierarchy';
 import { z } from 'zod';
+import { httpError, validationError } from '../lib/http-error';
+import { roundCurrencyAmount } from '../lib/money';
 
 // ===========================
 // 辅助函数
@@ -147,6 +157,8 @@ interface ReadAccountOut {
   credit_limit: number | null;
   billing_day: number | null;
   payment_due_day: number | null;
+  // #155：信用卡账单日当天消费归属偏好（'next_cycle' | 'current_cycle' | null）
+  billing_day_rule: string | null;
   bank_name: string | null;
   card_last_four: string | null;
   hidden: boolean;
@@ -224,6 +236,7 @@ type Bindings = {
   DB: D1Database;
   JWT_SECRET: string;
   NODE_ENV?: string;
+  API_PREFIX?: string;
 };
 
 type Variables = {
@@ -331,16 +344,18 @@ readRouter.get('/ledgers', async (c) => {
 
       const totals = totalsMap.get(ledger.id);
       const memberCount = memberMap.get(ledger.id) ?? 0;
+      // 尾差修整(issue #165):SQLite REAL SUM 直出会有分以下尾差，按账本币种精度舍入
+      const currency = ledger.currency || 'CNY';
 
       result.push({
         ledger_id: ledger.external_id,
         ledger_name: ledger.name ?? ledger.external_id,
-        currency: ledger.currency || 'CNY',
+        currency,
         month_start_day: ledger.month_start_day ?? 1,
         transaction_count: totals?.tx_count ?? 0,
-        income_total: totals?.income_total ?? 0,
-        expense_total: totals?.expense_total ?? 0,
-        balance: totals?.balance_all ?? 0,
+        income_total: roundCurrencyAmount(totals?.income_total ?? 0, currency),
+        expense_total: roundCurrencyAmount(totals?.expense_total ?? 0, currency),
+        balance: roundCurrencyAmount(totals?.balance_all ?? 0, currency),
         exported_at: now,
         updated_at: now,
         role: (ledger.role || 'owner') as 'owner' | 'editor' | 'viewer',
@@ -449,8 +464,9 @@ async function ensureTxProjectionSynced(db: D1Database, userId: string): Promise
             change.change_id,
             change.updated_by_user_id ?? null,
             change.updated_by_user_id ?? null,
-            payload.excludeFromStats != null ? (payload.excludeFromStats ? 1 : 0) : null,
-            payload.excludeFromBudget != null ? (payload.excludeFromBudget ? 1 : 0) : null,
+            // 对齐上游 projection.upsert_tx（_as_bool 缺省 False）；列是 NOT NULL，缺键不能绑 NULL
+            payload.excludeFromStats ? 1 : 0,
+            payload.excludeFromBudget ? 1 : 0,
             payload.currency_code ?? payload.currencyCode ?? null,
             payload.native_amount ?? payload.nativeAmount ?? null,
           )
@@ -477,6 +493,10 @@ readRouter.get('/workspace/transactions', async (c) => {
   const txSyncId = c.req.query('tx_sync_id') ?? null;
   const tagSyncId = c.req.query('tag_sync_id') ?? null;
   const categorySyncId = c.req.query('category_sync_id') ?? null;
+  // #157（对齐上游 list_workspace_transactions）：按一级分类过滤默认展开二级子分类；
+  // direct_only=true 时只看直接记在该分类上的交易（覆盖 include_children）。
+  const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
+  const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
   const accountSyncId = c.req.query('account_sync_id') ?? null;
   const amountMin = c.req.query('amount_min') ? Number(c.req.query('amount_min')) : null;
   const amountMax = c.req.query('amount_max') ? Number(c.req.query('amount_max')) : null;
@@ -491,11 +511,14 @@ readRouter.get('/workspace/transactions', async (c) => {
 
   let query = 'SELECT rt.*, l.external_id AS ledger_external_id FROM read_tx_projection rt LEFT JOIN ledgers l ON rt.ledger_id = l.id';
   const bindings: (string | number)[] = [];
+  // #157：分类过滤/名称补全需要按账本 owner 解析分类树（共享账本看 owner 字典）
+  const ledgerOwnerMap = new Map<string, string>();
+  const ledgerIdsByOwner = new Map<string, string[]>();
 
   if (ledgerId) {
     // 支持共享账本 — 与原版 _visible_workspace_ledgers 对齐(排除软删账本)
     let ledger = await db
-      .prepare(`SELECT id FROM ledgers WHERE user_id = ? AND external_id = ?
+      .prepare(`SELECT id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?
         AND NOT EXISTS (
           SELECT 1 FROM sync_changes sc
           WHERE sc.ledger_id = ledgers.id AND sc.entity_type = 'ledger_snapshot'
@@ -504,10 +527,10 @@ readRouter.get('/workspace/transactions', async (c) => {
                                 WHERE sc2.ledger_id = ledgers.id AND sc2.entity_type = 'ledger_snapshot')
         )`)
       .bind(userId, ledgerId)
-      .first<{ id: string }>();
+      .first<{ id: string; user_id: string }>();
     if (!ledger) {
       ledger = await db
-        .prepare(`SELECT l.id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?
+        .prepare(`SELECT l.id, l.user_id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?
           AND NOT EXISTS (
             SELECT 1 FROM sync_changes sc
             WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -516,21 +539,24 @@ readRouter.get('/workspace/transactions', async (c) => {
                                   WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
           )`)
         .bind(userId, ledgerId)
-        .first<{ id: string }>();
+        .first<{ id: string; user_id: string }>();
     }
     if (ledger) {
       query += ' WHERE rt.ledger_id = ?';
       bindings.push(ledger.id);
+      ledgerOwnerMap.set(ledger.id, ledger.user_id);
+      ledgerIdsByOwner.set(ledger.user_id, [ledger.id]);
     } else {
       return c.json({ items: [], total: 0, limit, offset });
     }
   } else {
-    query += ' WHERE rt.user_id = ?';
-    bindings.push(userId);
-
-    // 无 ledgerId 过滤时，查询用户可访问的所有账本(排除软删)
+    // 无 ledgerId 过滤时，查询用户可访问的所有账本(排除软删)。
+    // 对齐上游 list_workspace_transactions：只按账本可见性过滤（`ledger_id IN (...)`），
+    // 不叠加 `rt.user_id = 调用者` —— rt.user_id 是账本 owner，叠加后共享账本成员
+    // 在「全部账本」视图里看不到 owner 记的流水。
+    query += ' WHERE 1 = 1';
     const accessibleIds = await db.prepare(
-      `SELECT l.id FROM ledgers l WHERE l.user_id = ?
+      `SELECT l.id, l.user_id FROM ledgers l WHERE l.user_id = ?
          AND NOT EXISTS (
            SELECT 1 FROM sync_changes sc
            WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -539,7 +565,7 @@ readRouter.get('/workspace/transactions', async (c) => {
                                  WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
          )
        UNION
-       SELECT lm.ledger_id FROM ledger_members lm WHERE lm.user_id = ?
+       SELECT lm.ledger_id, l.user_id FROM ledger_members lm JOIN ledgers l ON l.id = lm.ledger_id WHERE lm.user_id = ?
          AND NOT EXISTS (
            SELECT 1 FROM sync_changes sc
            WHERE sc.ledger_id = lm.ledger_id AND sc.entity_type = 'ledger_snapshot'
@@ -547,23 +573,38 @@ readRouter.get('/workspace/transactions', async (c) => {
              AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                                  WHERE sc2.ledger_id = lm.ledger_id AND sc2.entity_type = 'ledger_snapshot')
          )`
-    ).bind(userId, userId).all<{ id: string }>();
+    ).bind(userId, userId).all<{ id: string; user_id: string }>();
     if (accessibleIds.results.length === 0) {
       return c.json({ items: [], total: 0, limit, offset });
     }
     const ids = accessibleIds.results.map(r => r.id);
     query += ` AND rt.ledger_id IN (${ids.map(() => '?').join(',')})`;
     bindings.push(...ids);
+    for (const row of accessibleIds.results) {
+      ledgerOwnerMap.set(row.id, row.user_id);
+      const list = ledgerIdsByOwner.get(row.user_id) ?? [];
+      list.push(row.id);
+      ledgerIdsByOwner.set(row.user_id, list);
+    }
   }
 
+  // #155（对齐上游 read/_shared.py `_to_utc`）：happened_at 以 UTC 存储，
+  // 带时区偏移的 date_from/date_to 必须先归一化为 UTC；无时区的 naive 值按
+  // UTC 解释（与上游 dt.replace(tzinfo=utc) 一致，而非 JS 的本地时区语义）。
+  const toUtcIso = (value: string): string => {
+    const s = value.trim();
+    const hasTz = /(?:z|[+-]\d{2}:?\d{2})$/i.test(s);
+    const d = new Date(hasTz ? s : `${s}Z`);
+    return Number.isNaN(d.getTime()) ? value : d.toISOString();
+  };
   if (dateFrom) {
     query += ' AND rt.happened_at >= ?';
-    bindings.push(dateFrom);
+    bindings.push(toUtcIso(dateFrom));
   }
 
   if (dateTo) {
     query += ' AND rt.happened_at < ?';
-    bindings.push(dateTo);
+    bindings.push(toUtcIso(dateTo));
   }
 
   if (filterUserId) {
@@ -575,8 +616,22 @@ readRouter.get('/workspace/transactions', async (c) => {
     bindings.push(txType);
   }
   if (categorySyncId) {
-    query += ' AND rt.category_sync_id = ?';
-    bindings.push(categorySyncId);
+    // #157：按 owner 分类树展开二级子分类（include_children 默认 true）；
+    // 兼容历史行 category_sync_id IS NULL 时按 (name, kind) 兜底匹配。
+    const hierarchies = await loadOwnerHierarchies(db, ledgerIdsByOwner.keys());
+    const catFilter = workspaceCategoryFilterSql({
+      categorySyncId,
+      ledgerIdsByOwner,
+      hierarchies,
+      includeChildren,
+      directOnly,
+      ledgerIdCol: 'rt.ledger_id',
+      syncIdCol: 'rt.category_sync_id',
+      nameCol: 'rt.category_name',
+      kindCol: 'COALESCE(rt.category_kind, rt.tx_type)',
+    });
+    query += ` AND ${catFilter.sql}`;
+    bindings.push(...(catFilter.params as (string | number)[]));
   }
   if (accountSyncId) {
     // Account detail must include both ordinary transactions and transfers.
@@ -666,7 +721,19 @@ readRouter.get('/workspace/transactions', async (c) => {
   }
 
   const avatarUrl = (uid: string | null | undefined, u: { avatar_file_id: string | null; avatar_version: number | null } | undefined): string | null =>
-    uid && u?.avatar_file_id ? `/api/v1/profile/avatar/${uid}?v=${u.avatar_version ?? 0}` : null;
+    uid && u?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${uid}?v=${u.avatar_version ?? 0}` : null;
+
+  // #157：历史行的 category_name/kind 可能缺省，从 owner 分类树补齐（对齐上游）
+  const missingCategoryOwners = new Set<string>();
+  for (const row of rows.results) {
+    if (row.category_sync_id && (!row.category_name || !row.category_kind)) {
+      const owner = ledgerOwnerMap.get(row.ledger_id as string);
+      if (owner) missingCategoryOwners.add(owner);
+    }
+  }
+  const categoryHierarchies = missingCategoryOwners.size > 0
+    ? await loadOwnerHierarchies(db, missingCategoryOwners)
+    : new Map<string, OwnerCategoryHierarchy>();
 
   const items = rows.results.map((row) => {
     const tagIds = safeJsonParse<string[]>(row.tag_sync_ids_json as string | null) ?? [];
@@ -679,6 +746,10 @@ readRouter.get('/workspace/transactions', async (c) => {
     const editorUid = (row.last_edited_by_user_id as string) || creatorUid;
     const creator = creatorUid ? userInfoMap.get(creatorUid) : undefined;
     const editor = editorUid ? userInfoMap.get(editorUid) : undefined;
+    // 对齐上游 list_workspace_transactions：category_sync_id 在字典里查不到时保留原值，
+    // 缺省/空白的名称与类型从账本 owner 的分类树补全（`row.category_name or category.name`）
+    const resolvedCategory = categoryHierarchies
+      .get(ledgerOwnerMap.get(ledgerId) ?? '')?.bySyncId.get((row.category_sync_id as string | null) ?? '') ?? null;
 
     return {
       id: row.sync_id as string,
@@ -700,8 +771,8 @@ readRouter.get('/workspace/transactions', async (c) => {
       to_account_id: (row.to_account_sync_id as string) ?? null,
       to_account_name: row.to_account_name as string | null,
       category_id: (row.category_sync_id as string) ?? null,
-      category_name: row.category_name as string | null,
-      category_kind: row.category_kind as string | null,
+      category_name: (row.category_name as string | null) || resolvedCategory?.name || null,
+      category_kind: (row.category_kind as string | null) || resolvedCategory?.kind || null,
       exclude_from_stats: !!(row.exclude_from_stats),
       exclude_from_budget: !!(row.exclude_from_budget),
       last_change_id: changeIdMap.get(ledgerId) ?? 0,
@@ -805,7 +876,7 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 确定用户在该账本中的角色（与原版对齐）
@@ -826,7 +897,7 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     .first<{ action: string }>();
 
   if (tombstone?.action === 'delete') {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 获取最新 change_id
@@ -868,9 +939,10 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     currency: ledger.currency || 'CNY',
     month_start_day: ledger.month_start_day ?? 1,
     transaction_count: totals?.tx_count ?? 0,
-    income_total: totals?.income_total ?? 0,
-    expense_total: totals?.expense_total ?? 0,
-    balance: totals?.balance_all ?? 0,
+    // 尾差修整(issue #165):按账本币种精度舍入，归一负零
+    income_total: roundCurrencyAmount(totals?.income_total ?? 0, ledger.currency),
+    expense_total: roundCurrencyAmount(totals?.expense_total ?? 0, ledger.currency),
+    balance: roundCurrencyAmount(totals?.balance_all ?? 0, ledger.currency),
     exported_at: now,
     updated_at: now,
     role: userRole as 'owner' | 'editor' | 'viewer',
@@ -924,7 +996,7 @@ readRouter.get('/ledgers/:ledgerExternalId/stats', async (c) => {
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 查询各类型数量
@@ -1093,7 +1165,7 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
 
   if (!ledger) {
     serverLogger.info('src.routers.read', '[READ] Ledger not found:', ledgerExternalId);
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   serverLogger.info('src.routers.read', '[READ] Found ledger:', ledger.id, ledger.name, 'external_id:', ledger.external_id);
@@ -1216,7 +1288,7 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
       created_by_email: ownerInfo.email,
       created_by_display_name: ownerInfo.display_name,
       created_by_avatar_url: ownerInfo.avatar_file_id
-        ? `/api/v1/attachments/${ownerInfo.avatar_file_id}`
+        ? `${resolveApiPrefix(c.env.API_PREFIX)}/attachments/${ownerInfo.avatar_file_id}`
         : null,
       created_by_avatar_version: ownerInfo.avatar_version ?? 0,
       last_edited_by_user_id: null,
@@ -1269,7 +1341,7 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 获取最新 change_id
@@ -1282,7 +1354,8 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
   const rows = await db
     .prepare(
       `SELECT DISTINCT r.sync_id, r.name, r.account_type, r.currency, r.initial_balance,
-              r.note, r.credit_limit, r.billing_day, r.payment_due_day, r.bank_name, r.card_last_four, r.hidden
+              r.note, r.credit_limit, r.billing_day, r.payment_due_day, r.billing_day_rule,
+              r.bank_name, r.card_last_four, r.hidden
        FROM user_account_projection r
        WHERE r.user_id = ?
        ORDER BY LOWER(r.name) ASC`
@@ -1313,6 +1386,7 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
       credit_limit: row.credit_limit as number | null,
       billing_day: row.billing_day as number | null,
       payment_due_day: row.payment_due_day as number | null,
+      billing_day_rule: (row.billing_day_rule as string | null) ?? null,
       bank_name: row.bank_name as string | null,
       card_last_four: row.card_last_four as string | null,
       hidden: !!row.hidden,
@@ -1358,7 +1432,7 @@ readRouter.get('/ledgers/:ledgerExternalId/categories', async (c) => {
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const latestChangeId = await db
@@ -1437,7 +1511,7 @@ readRouter.get('/ledgers/:ledgerExternalId/tags', async (c) => {
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const latestChangeId = await db
@@ -1507,7 +1581,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets', async (c) => {
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   const latestChangeId = await db
@@ -1581,16 +1655,16 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
 
   // 支持共享账本
   let ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
+    .prepare('SELECT id, external_id, currency FROM ledgers WHERE user_id = ? AND external_id = ?')
     .bind(userId, ledgerExtId)
-    .first<{ id: string; external_id: string }>();
+    .first<{ id: string; external_id: string; currency: string | null }>();
   if (!ledger) {
     ledger = await db
-      .prepare('SELECT l.id, l.external_id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ? WHERE l.external_id = ?')
+      .prepare('SELECT l.id, l.external_id, l.currency FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ? WHERE l.external_id = ?')
       .bind(userId, ledgerExtId)
-      .first<{ id: string; external_id: string }>();
+      .first<{ id: string; external_id: string; currency: string | null }>();
   }
-  if (!ledger) return c.json({ error: 'Ledger not found' }, 404);
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
   // 获取 month_start_day（与原版 _current_period_range 对齐）
   const ledgerDetail = await db.prepare('SELECT month_start_day FROM ledgers WHERE id = ?').bind(ledger.id).first<{ month_start_day: number }>();
@@ -1676,7 +1750,9 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       budget_id: b.sync_id,
       category_id: b.category_sync_id,
       budget_amount: b.amount,
-      spent_amount: Math.abs(spent), // 对齐原版 ledgers.py: used=abs(used)
+      // 尾差修整(issue #165)：SQLite REAL SUM 直出会有分以下尾差，
+      // 按账本币种精度舍入后再 abs（对齐原版 ledgers.py: used=abs(used)）
+      spent_amount: Math.abs(roundCurrencyAmount(spent, ledger.currency)),
       period: b.period,
     });
   }
@@ -1691,66 +1767,8 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
 // ---------------------------------------------------------------------------
 
 /** 调试端点 - 查看所有账本（仅开发环境可用） */
-readRouter.get('/debug/ledgers', async (c) => {
-  if (c.env.NODE_ENV !== 'development') {
-    return c.json({ error: 'Not found' }, 404);
-  }
-  const userId = c.get('userId');
-  const db = injectedDb ?? c.env.DB;
-
-  const ledgers = await db
-    .prepare('SELECT * FROM ledgers WHERE user_id = ?')
-    .bind(userId)
-    .all();
-
-  // 为每个账本检查软删除状态
-  const results = [];
-  for (const ledger of ledgers.results) {
-    const tombstone = await db
-      .prepare(
-        `SELECT action FROM sync_changes
-         WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'delete'
-         ORDER BY change_id DESC LIMIT 1`
-      )
-      .bind(ledger.id)
-      .first<{ action: string }>();
-
-    results.push({
-      ...ledger,
-      is_soft_deleted: !!tombstone?.action
-    });
-  }
-
-  return c.json({ ledgers: results });
-});
 
 /** 调试端点 - 查看所有交易（仅开发环境可用） */
-readRouter.get('/debug/transactions', async (c) => {
-  if (c.env.NODE_ENV !== 'development') {
-    return c.json({ error: 'Not found' }, 404);
-  }
-  const userId = c.get('userId');
-  const db = injectedDb ?? c.env.DB;
-
-  const ledgers = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?')
-    .bind(userId)
-    .all();
-
-  const ledgerIds = ledgers.results.map((l: any) => l.id);
-
-  if (ledgerIds.length === 0) {
-    return c.json({ transactions: [] });
-  }
-
-  const placeholders = ledgerIds.map(() => '?').join(',');
-  const transactions = await db
-    .prepare(`SELECT * FROM read_tx_projection WHERE ledger_id IN (${placeholders})`)
-    .bind(...ledgerIds)
-    .all();
-
-  return c.json({ transactions: transactions.results });
-});
 
 // ---------------------------------------------------------------------------
 // GET /read/exchange-rate-overrides - 列出用户的汇率覆盖
@@ -1785,15 +1803,21 @@ readRouter.get('/exchange-rate-overrides', async (c) => {
 
 readRouter.get('/exchange-rates', async (c) => {
   const base = c.req.query('base');
+  // 对齐原版 Query(pattern=r"^[A-Za-z]{3,8}$")：缺失/非法 base 都是 422 验证 envelope
   if (!base || !/^[A-Za-z]{3,8}$/.test(base)) {
-    return c.json({ error: 'Invalid base currency' }, 400);
+    return validationError(c, [{
+      type: 'string_pattern_mismatch',
+      loc: ['query', 'base'],
+      msg: "String should match pattern '^[A-Za-z]{3,8}$'",
+      input: base ?? null,
+    }]);
   }
 
   const db = injectedDb ?? c.env.DB;
   const env = c.env as unknown as Record<string, string | undefined>;
   // 对齐上游 config:exchange_rate_proxy_enabled 默认 true;EXCHANGE_RATE_CACHE_TTL_HOURS 默认 12
   if (env.EXCHANGE_RATE_PROXY_ENABLED === 'false') {
-    return c.json({ error: 'Exchange rate proxy disabled' }, 404);
+    return httpError(c, 404, 'exchange rate proxy disabled');
   }
   const ttlMs = (parseInt(env.EXCHANGE_RATE_CACHE_TTL_HOURS ?? '12', 10) || 12) * 3600 * 1000;
   const b = base.toUpperCase();
@@ -1856,25 +1880,11 @@ readRouter.get('/exchange-rates', async (c) => {
         rates: Object.fromEntries(Object.entries(parsePayload(cached.payload_json)).map(([k, v]) => [k, String(v)])),
         });
     }
-    return c.json({ error: 'Exchange rate fetch failed' }, 503);
+    return httpError(c, 503, 'exchange rate upstreams all failed');
   }
 });
 
 /** 调试端点 - 查看所有同步变更（仅开发环境可用） */
-readRouter.get('/debug/sync-changes', async (c) => {
-  if (c.env.NODE_ENV !== 'development') {
-    return c.json({ error: 'Not found' }, 404);
-  }
-  const userId = c.get('userId');
-  const db = injectedDb ?? c.env.DB;
-
-  const changes = await db
-    .prepare('SELECT * FROM sync_changes WHERE user_id = ? ORDER BY change_id DESC LIMIT 50')
-    .bind(userId)
-    .all();
-
-  return c.json({ changes: changes.results });
-});
 
 // ---------------------------------------------------------------------------
 // GET /read/workspace/attachments - 票据墙：当前账本附件按文件去重分页
@@ -1906,6 +1916,9 @@ readRouter.get('/workspace/attachments', async (c) => {
   const ledgerExternalId = c.req.query('ledger_id') ?? null;
   const q = c.req.query('q') ?? null;
   const categorySyncId = c.req.query('category_sync_id') ?? null;
+  // #157：分类过滤默认展开二级子分类；direct_only 只看直属交易
+  const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
+  const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
   const dateFrom = c.req.query('date_from') ?? null;
   const dateTo = c.req.query('date_to') ?? null;
   const limit = Math.min(parseInt(c.req.query('limit') ?? '40', 10), 100);
@@ -1917,14 +1930,14 @@ readRouter.get('/workspace/attachments', async (c) => {
 
   // 账本访问校验（支持共享账本，与 /workspace/transactions 同口径）
   let ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
+    .prepare('SELECT id, external_id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
     .bind(userId, ledgerExternalId)
-    .first<{ id: string; external_id: string }>();
+    .first<{ id: string; external_id: string; user_id: string }>();
   if (!ledger) {
     ledger = await db
-      .prepare('SELECT l.id, l.external_id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?')
+      .prepare('SELECT l.id, l.external_id, l.user_id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?')
       .bind(userId, ledgerExternalId)
-      .first<{ id: string; external_id: string }>();
+      .first<{ id: string; external_id: string; user_id: string }>();
   }
   if (!ledger) {
     return c.json({ items: [], total: 0, transaction_total: 0, limit, offset });
@@ -1938,7 +1951,23 @@ readRouter.get('/workspace/attachments', async (c) => {
   const bindings: (string | number)[] = [ledger.id];
   if (dateFrom) { query += ' AND happened_at >= ?'; bindings.push(dateFrom); }
   if (dateTo) { query += ' AND happened_at < ?'; bindings.push(dateTo); }
-  if (categorySyncId) { query += ' AND category_sync_id = ?'; bindings.push(categorySyncId); }
+  if (categorySyncId) {
+    const hierarchies = await loadOwnerHierarchies(db, [ledger.user_id]);
+    const { matchedSyncIds, legacyPairs } = expandCategorySyncIds(
+      hierarchies.values(),
+      [categorySyncId],
+      { includeChildren, directOnly },
+    );
+    const filter = buildCategoryFilterSql({
+      syncIdCol: 'category_sync_id',
+      nameCol: 'category_name',
+      kindCol: 'tx_type',
+      matchedSyncIds,
+      legacyPairs,
+    });
+    query += ' AND ' + filter.sql;
+    bindings.push(...(filter.params as (string | number)[]));
+  }
   query += ' ORDER BY happened_at DESC';
   const txs = await db.prepare(query).bind(...bindings).all<{
     sync_id: string; happened_at: string; note: string | null; category_name: string | null;

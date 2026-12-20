@@ -6,6 +6,7 @@ import { initializeDatabase } from '../src/db/schema';
 import { app as fullApp } from '../src/index';
 import syncRouter from '../src/routes/sync';
 import recurringRouter from '../src/routes/recurring';
+import writeRouter from '../src/routes/write';
 import { executeDueRules } from '../src/mcp/rule-tools';
 import type { McpContext } from '../src/mcp/types';
 import { randomUUID } from 'node:crypto';
@@ -73,6 +74,7 @@ beforeEach(async () => {
     await next();
   });
   app.route('/api/v1', recurringRouter);
+  app.route('/api/v1/write', writeRouter);
   app.route('/api/v1/sync', syncRouter);
 
   // 安装 MCP 自调用默认实现（executeDueRules → 写路由）
@@ -205,5 +207,66 @@ describe('周期规则交接（移植上游 test_recurring_app_cloud.py）', () 
     }, { DB: db, JWT_SECRET: JWT });
     expect(res.status).toBe(409);
     expect(JSON.stringify(await res.json())).toContain('HISTORY_CONFLICT');
+  });
+
+  // 上游 tests/test_recurring_app_cloud.py::test_app_recurring_tag_ids_survive_renames_and_allow_clearing（#159）
+  it('App 周期规则 tag_ids：字典校验 / 改名后按 ID 保留 / 继承 / 显式清空', async () => {
+    const jsonHeaders = { 'Content-Type': 'application/json' };
+    const env = { DB: db, JWT_SECRET: JWT };
+    const createTag = async (name: string): Promise<string> => {
+      const res = await app.request('/api/v1/write/ledgers/lg1/tags', {
+        method: 'POST', headers: jsonHeaders, body: JSON.stringify({ base_change_id: 0, name }),
+      }, env);
+      expect(res.status).toBe(200);
+      return (await res.json() as { entity_id: string }).entity_id;
+    };
+    const family = await createTag('Family');
+    const rent = await createTag('Rent');
+    const draft = sample();
+    const tx = (draft.data as { transaction: Record<string, unknown> }).transaction;
+    tx.tag_ids = ['unavailable'];
+    await submit(draft, 422);
+    tx.tag_ids = [family, rent, rent];
+    const row = await submit(draft);
+    expect((await submit(draft)).id).toBe(row.id);
+    const snapshot = await (await app.request('/api/v1/ledgers/lg1/recurring-rules', {}, env)).json() as {
+      tag_ids_supported: boolean;
+      items: Array<{ data: { rule: { transaction: { tag_ids?: string[] } } } }>;
+    };
+    expect(snapshot.tag_ids_supported).toBe(true);
+    expect(snapshot.items[0].data.rule.transaction.tag_ids).toEqual([family, rent, rent]);
+
+    // 标签改名后，已入账交易按 ID 关联、名称随之更新
+    const renamed = await app.request(`/api/v1/write/ledgers/lg1/tags/${family}`, {
+      method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ base_change_id: 0, name: 'Household' }),
+    }, env);
+    expect(renamed.status).toBe(200);
+    const posted = await executeDueRules(dueCtx(), { now: '2030-01-06T00:00:00Z' }) as Array<{ operation: { sync_ids: string[] } }>;
+    expect(posted).toHaveLength(1);
+    const firstId = posted[0].operation.sync_ids[0];
+    const tagState = (syncId: string) => {
+      const r = sqlite.prepare('SELECT tags_csv, tag_sync_ids_json FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
+        .get('ledger-1', syncId) as { tags_csv: string | null; tag_sync_ids_json: string | null };
+      return { tags: r.tags_csv, tag_ids: JSON.parse(r.tag_sync_ids_json ?? '[]') as string[] };
+    };
+    expect(tagState(firstId)).toEqual({ tags: 'Household,Rent', tag_ids: [family, rent] });
+
+    // 只改金额（不带 tag_ids/tags）→ 继承既有标签
+    const [current] = await listRules() as Array<Record<string, any>>;
+    const update = {
+      ...draft, action: 'update', record_id: row.id, expected_revision: current.revision,
+      data: { ...draft.data, transaction: { amount: 38 } },
+    };
+    const edited = await submit(update);
+    expect(edited.data.rule.transaction.tag_ids).toEqual([family, rent, rent]);
+    // 显式空数组 → 清空（无标签时投影 tags_csv 落 NULL）；首笔入账不受影响
+    await submit({
+      ...update, expected_revision: edited.revision,
+      data: { ...draft.data, transaction: { amount: 38, tag_ids: [] } },
+    });
+    const posted2 = await executeDueRules(dueCtx(), { now: '2030-02-06T00:00:00Z' }) as Array<{ operation: { sync_ids: string[] } }>;
+    expect(posted2).toHaveLength(1);
+    expect(tagState(posted2[0].operation.sync_ids[0])).toEqual({ tags: null, tag_ids: [] });
+    expect(tagState(firstId)).toEqual({ tags: 'Household,Rent', tag_ids: [family, rent] });
   });
 });

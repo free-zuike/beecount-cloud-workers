@@ -67,12 +67,13 @@ describe('authMiddleware 安全边界（#16 回归）', () => {
     expect(await res.text()).toBe('MCP-OK');
   });
 
-  it('is_enabled=0 的用户即使 token 有效也拒绝（401）', async () => {
+  it('is_enabled=0 的用户即使 token 有效也拒绝（403，对齐上游 User disabled）', async () => {
     const { db } = mockDb({ 'user-1': { is_enabled: 0 } });
     const app = buildApp(db);
     const token = await makeToken();
     const res = await app.request('/api/v1/protected', { headers: { Authorization: `Bearer ${token}` } });
-    expect(res.status).toBe(401);
+    // 对齐上游 deps.get_current_user：disabled → HTTPException(403, "User disabled")
+    expect(res.status).toBe(403);
   });
 
   it('is_enabled=1 的用户正常通过并注入 userId', async () => {

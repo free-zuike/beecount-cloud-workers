@@ -12,6 +12,7 @@
  * 依赖 authMiddleware 已把 scopes 写入 c.get('scopes')。
  */
 import { Context, Next } from 'hono';
+import { httpError } from '../lib/http-error';
 
 export function allowAppRwScopes(c: any): boolean {
   const v = (c.env as any)?.ALLOW_APP_RW_SCOPES;
@@ -23,7 +24,7 @@ export function requireAnyScopes(c: any, required: string[], allowed: string[]):
   const scopes = new Set<string>(c.get('scopes') ?? []);
   if (required.some((s) => scopes.has(s))) return null;
   if (allowed.some((s) => scopes.has(s))) return null;
-  return c.json({ error: 'Insufficient scope' }, 403);
+  return httpError(c, 403, 'Insufficient scope');
 }
 
 export const scopeGuard = async (c: Context, next: Next) => {
@@ -49,5 +50,5 @@ export const scopeGuard = async (c: Context, next: Next) => {
   if (required.some((s) => scopes.has(s)) || allowed.some((s) => scopes.has(s))) {
     return next();
   }
-  return c.json({ error: 'Insufficient scope' }, 403);
+  return httpError(c, 403, 'Insufficient scope');
 };

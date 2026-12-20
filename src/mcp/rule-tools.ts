@@ -406,16 +406,17 @@ function similarSchedule(incoming: Record<string, unknown>, existing: Record<str
   return namedMatch || (incoming.amount === existing.amount && incoming.frequency === existing.frequency);
 }
 
-function checkRecurringAccounts(
+async function checkRecurringAccounts(
   db: D1Database, ledger: { user_id: string }, body: Record<string, unknown>
-): void {
+): Promise<void> {
   const ids = [body.account_id, body.from_account_id, body.to_account_id].filter(Boolean) as string[];
   if (ids.length === 0) return;
   const placeholders = ids.map(() => '?').join(',');
-  db.prepare(
+  const hidden = await db.prepare(
     `SELECT sync_id FROM user_account_projection
      WHERE user_id = ? AND sync_id IN (${placeholders}) AND hidden = 1 LIMIT 1`
   ).bind(ledger.user_id, ...ids).first();
+  if (hidden) throw new Error('A recurring account is hidden');
 }
 
 function mappingHash(values: Record<string, string>): string {
@@ -525,12 +526,24 @@ export async function changeRecurringRule(
   const prevAll = (previous ?? {}) as Record<string, unknown>;
   const prevRule = (prevAll.rule ?? {}) as Record<string, unknown>;
 
+  // #159（对齐上游 config = data.model_dump(exclude={"transaction":{"tag_ids"}})）：
+  // tag_ids 缺省（None）时不进入指纹/存储，兼容旧客户端与在途创建的原始 hash。
+  let config: Record<string, unknown> | null = null;
+  if (args.data) {
+    config = JSON.parse(JSON.stringify(args.data)) as Record<string, unknown>;
+    const cfgTx = config.transaction;
+    if (cfgTx && typeof cfgTx === 'object' && !Array.isArray(cfgTx)) {
+      const t = cfgTx as Record<string, unknown>;
+      if (t.tag_ids === undefined || t.tag_ids === null) delete t.tag_ids;
+    }
+  }
+
   // App 迁移创建：client_id 派生稳定 ID；fingerprint 幂等防重放
   let createId: string | null = null;
   let fingerprint: string | null = null;
-  if (action === 'create' && args.client_id && args.data) {
+  if (action === 'create' && args.client_id && config) {
     createId = uuid5(NAMESPACE_URL_BYTES, `beecount:recurring:${ledger.id}:${userId}:${args.client_id}`);
-    fingerprint = createHash('sha256').update(sortKeysJson([args.data, args.consumed_through ?? null])).digest('hex');
+    fingerprint = createHash('sha256').update(sortKeysJson([config, args.consumed_through ?? null])).digest('hex');
     if (args.confirm) {
       const prior = await db
         .prepare('SELECT * FROM mcp_state_records WHERE id = ?')
@@ -555,7 +568,7 @@ export async function changeRecurringRule(
 
   if (action === 'create' || action === 'update') {
     const data = args.data;
-    if (!data) throw new Error('data is required');
+    if (!data || !config) throw new Error('data is required');
     optionalString(data.name, 'name', { minLength: 1, maxLength: 255 });
     optionalInt(data.interval, 'interval', { ge: 1, le: 365 });
     enumValue(data.dst_policy, ['skip', 'first', 'second'] as const, 'dst_policy');
@@ -565,18 +578,39 @@ export async function changeRecurringRule(
     if (data.ends_at && parseDateBoundary(data.ends_at, { end: true, timeZone: tz }).getTime() <= anchor) {
       throw new Error('End must follow start');
     }
-    await prepareTransaction(c, ledger, { ...data.transaction, happened_at: new Date(anchor).toISOString() });
-    const tx = (data.transaction ?? {}) as Record<string, unknown>;
+    // #159：tag_ids 可随规则保存。新 payload 未带 tag_ids 且未改 tags 时继承既有
+    // 规则（编辑其他字段不丢标签）；仅「新增」标签 ID 需要校验存在性，已删除的
+    // 历史标签在执行时跳过、不阻塞编辑（对齐上游）。
+    const transaction = (config.transaction ?? {}) as Record<string, unknown>;
+    const prevTx = (prevRule.transaction ?? {}) as Record<string, unknown>;
+    const previousIds = Array.isArray(prevTx.tag_ids) ? prevTx.tag_ids as string[] : [];
+    if (!('tag_ids' in transaction) && (transaction.tags === undefined || transaction.tags === null)) {
+      if ('tag_ids' in prevTx) transaction.tag_ids = prevTx.tag_ids;
+    }
+    const body = await prepareTransaction(
+      c, ledger,
+      { ...transaction, happened_at: new Date(anchor).toISOString() },
+      { add_mcp_tag: false },
+    );
+    const newIds = new Set(
+      (Array.isArray(transaction.tag_ids) ? transaction.tag_ids as string[] : [])
+        .filter((id) => !previousIds.includes(id)),
+    );
+    const validatedIds = new Set(Array.isArray(body.tag_ids) ? body.tag_ids as string[] : []);
+    for (const id of newIds) {
+      if (!validatedIds.has(id)) throw new Error('A recurring tag is not available in this ledger');
+    }
+    if (appSchedule) await checkRecurringAccounts(db, ledger, body);
     const txDefaults: Record<string, unknown> = {
       account: null, attachments: null, category: null, currency: null,
       exclude_from_budget: false, exclude_from_stats: false,
       from_account: null, from_account_id: null, native_amount: null,
       tags: null, to_account: null, to_account_id: null,
     };
-    const transaction = { ...txDefaults, ...tx };
+    const ruleTx = { ...txDefaults, ...transaction };
     const rulePayload: Record<string, unknown> = {
       name: data.name,
-      transaction,
+      transaction: ruleTx,
       frequency: data.frequency,
       interval: data.interval ?? 1,
       starts_at: data.starts_at,
@@ -879,7 +913,7 @@ export async function executeDueRules(
           ).bind(userId, key).first();
           if (!started) {
             const body = await prepareTransaction(rowCtx, ledger, { ...txRaw, happened_at: due }, { add_mcp_tag: false });
-            checkRecurringAccounts(db, ledger, body);
+            await checkRecurringAccounts(db, ledger, body);
           }
         }
         const outcome = await createTransactions(rowCtx, {

@@ -9,6 +9,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { httpError } from './http-error';
 
 function nowUtc(): string {
   return new Date().toISOString();
@@ -79,7 +80,7 @@ export async function idempotencyMiddleware(c: any, next: () => Promise<void>) {
 
   if (row) {
     if (row.request_hash !== hash) {
-      return c.json({ error: 'Idempotency key reused with different payload' }, 409);
+      return httpError(c, 409, 'Idempotency key reused with different payload');
     }
     const stored = JSON.parse(row.response_json);
     stored.idempotency_replayed = true;

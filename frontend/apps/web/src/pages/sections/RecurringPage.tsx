@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
+import { ChevronRight, Plus } from 'lucide-react'
 import { ApiError, changeRecurringRule, fetchRecurringRules, fetchSharedResources, type RecurringRuleList,
   type RecurringRuleRow, type RuleConfig, type SharedResourcesBundle } from '@beecount/api-client'
 import { Button, Dialog, DialogContent, DialogDescription,
   DialogFooter, DialogHeader, DialogTitle, Input, useT } from '@beecount/ui'
+import { TagPickerDialog } from '@beecount/web-features'
 import { RecurringScheduleList } from '../../components/RecurringScheduleList'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
@@ -46,6 +47,7 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
   const [resources, setResources] = useState<SharedResourcesBundle>()
   const [draft, setDraft] = useState<Draft>()
   const [preview, setPreview] = useState<string[]>()
+  const [tagDraft, setTagDraft] = useState<string[]>()
   const [deleting, setDeleting] = useState<RecurringRuleRow>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -121,23 +123,81 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
 
   const config = draft?.rule
   const tx = config?.transaction
+  const tags = (resources?.tags ?? []).flatMap(tag => tag.name?.trim() ? [{
+    id: tag.sync_id, name: tag.name.trim(), color: tag.color, last_change_id: 0,
+  }] : [])
+  const selectedTagNames = tx?.tag_ids
+    ? tags.filter(tag => tx.tag_ids?.includes(tag.id)).map(tag => tag.name)
+    : tx?.tags ?? []
+
+  function confirmTags() {
+    if (tagDraft && list?.tag_ids_supported) {
+      const selected = tagDraft.flatMap(name => {
+        const tag = tags.find(option => option.name === name)
+        return tag ? [tag.id] : []
+      })
+      editTx({ tag_ids: selected, tags: null })
+    } else if (tagDraft) {
+      editTx({ tags: tagDraft, tag_ids: undefined })
+    }
+    setTagDraft(undefined)
+  }
   const startsOn = config ? recurringStartDate(config, draft?.row?.data) : ''
   const effectiveCurrency = tx && resources ? recurringFormCurrency(tx, currency, resources.accounts) : ''
   function resource(field: 'category' | 'account' | 'from_account' | 'to_account') {
     if (!tx || !resources) return null
     const id = `${field}_id` as const
-    const rows = field === 'category' ? resources.categories.filter(r => r.kind === tx.tx_type) : resources.accounts
+    const rawRows = field === 'category' ? resources.categories.filter(r => r.kind === tx.tx_type) : resources.accounts
+    const categoryById = field === 'category'
+      ? new Map(resources.categories.map(c => [c.sync_id, c]))
+      : null
+    const optionItems = field === 'category'
+      ? (() => {
+          const cats = rawRows as typeof resources.categories
+          const parents = cats.filter(c => !c.parent_sync_id && Number(c.level || 1) !== 2)
+          const childrenByParent = new Map<string, typeof cats>()
+          const orphans: typeof cats = []
+          for (const c of cats) {
+            if (c.parent_sync_id && categoryById?.has(c.parent_sync_id)) {
+              const list = childrenByParent.get(c.parent_sync_id) ?? []
+              list.push(c)
+              childrenByParent.set(c.parent_sync_id, list)
+            } else if (c.parent_sync_id || Number(c.level || 1) === 2) {
+              orphans.push(c)
+            }
+          }
+          const ordered: { sync_id: string; label: string; name: string | null }[] = []
+          for (const p of parents) {
+            ordered.push({ sync_id: p.sync_id, label: p.name || p.sync_id, name: p.name })
+            for (const ch of childrenByParent.get(p.sync_id) ?? []) {
+              ordered.push({
+                sync_id: ch.sync_id,
+                label: `${p.name || ''} / ${ch.name || ch.sync_id}`,
+                name: ch.name,
+              })
+            }
+          }
+          for (const o of orphans) {
+            ordered.push({
+              sync_id: o.sync_id,
+              label: o.parent_name ? `${o.parent_name} / ${o.name || o.sync_id}` : (o.name || o.sync_id),
+              name: o.name,
+            })
+          }
+          return ordered
+        })()
+      : rawRows.map(r => ({ sync_id: r.sync_id, label: r.name || r.sync_id, name: r.name }))
     const selectedId = tx[id] || (field === 'from_account' ? tx.account_id : null)
     const selectedName = tx[field] || (field === 'from_account' ? tx.account : null)
-    const value = selectedId || (selectedName && rows.find(r => r.name === selectedName)?.sync_id) || ''
+    const value = selectedId || (selectedName && optionItems.find(r => r.name === selectedName)?.sync_id) || ''
     return <Field title={t(`recurring.${field}`)}><select className={selectClass} value={value}
       required={field === 'from_account' || field === 'to_account'}
       onChange={e => editTx({ [id]: e.target.value || null, [field]: null,
         ...(field === 'from_account' ? { account_id: null, account: null } : {}),
       })}>
       <option value="">—</option>
-      {value && !rows.some(r => r.sync_id === value) && <option value={value}>{selectedName || value}</option>}
-      {rows.map(r => <option key={r.sync_id} value={r.sync_id}>{r.name}</option>)}
+      {value && !optionItems.some(r => r.sync_id === value) && <option value={value}>{selectedName || value}</option>}
+      {optionItems.map(r => <option key={r.sync_id} value={r.sync_id}>{r.label}</option>)}
     </select></Field>
   }
   const errorText = error && <p role="alert" className="text-sm text-destructive">{error}</p>
@@ -170,6 +230,17 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
             readOnly={tx.tx_type === 'transfer'} value={tx.tx_type === 'transfer' ? effectiveCurrency : tx.currency ?? effectiveCurrency}
             onChange={e => editTx({currency:e.target.value.toUpperCase(),native_amount:null})}/></Field>
           {tx.tx_type === 'transfer' ? <>{resource('from_account')}{resource('to_account')}</> : <>{resource('category')}{resource('account')}</>}
+          <div className="col-span-2 grid gap-1.5">
+            <span id="recurring-tags-label" className="text-sm font-medium">{t('tags.title')}</span>
+            <button type="button" aria-labelledby="recurring-tags-label recurring-tags-value"
+              aria-haspopup="dialog" className={selectClass + ' flex items-center justify-between gap-2 text-left'}
+              onClick={() => setTagDraft(selectedTagNames)}>
+              <span id="recurring-tags-value" className={selectedTagNames.length ? 'truncate' : 'text-muted-foreground'}>
+                {selectedTagNames.length ? selectedTagNames.join(', ') : t('common.none')}
+              </span>
+              <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden />
+            </button>
+          </div>
           <Field title={t('recurring.frequency')}><select className={selectClass} value={config.frequency} onChange={e => edit({frequency:e.target.value as RuleConfig['frequency'],day_of_month:null,day_of_week:null,month_of_year:null})}>
             {['daily','weekly','monthly','yearly'].map(k => <option key={k} value={k}>{t(`recurring.${k}`)}</option>)}</select></Field>
           <Field title={t('recurring.interval')}><Input type="number" min={1} max={365} required value={config.interval || ''} onChange={e => edit({interval:Number(e.target.value)})}/></Field>
@@ -190,6 +261,9 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
           <Button disabled={busy}>{t(preview ? 'common.save' : 'recurring.preview')}</Button></DialogFooter></form>}
       </DialogContent>
     </Dialog>
+    <TagPickerDialog open={!!draft && tagDraft !== undefined}
+      tags={tags} selectedNames={tagDraft ?? []} onChange={setTagDraft}
+      onClearAll={() => setTagDraft([])} onClose={() => setTagDraft(undefined)} onConfirm={confirmTags} />
     <Dialog open={!!deleting} onOpenChange={v => {if (!v && !busy) setDeleting(undefined)}}>
       <DialogContent><DialogTitle>{t('common.delete')} · {deleting?.data.rule.name}</DialogTitle><DialogDescription>{t('recurring.deleteHint')}</DialogDescription>{errorText}
         <DialogFooter><Button variant="ghost" disabled={busy} onClick={() => setDeleting(undefined)}>{t('common.cancel')}</Button>

@@ -1,20 +1,26 @@
 /**
- * 服务端版本号 — 单点定义，对齐原版 Python src/version.py
+ * 服务端版本号 — 单点定义，对齐原版 Python src/version.py（含 #156 语义）。
  *
- * 发版时改此处 + 3 个 package.json 版本号。
- * CI/CD 通过 wrangler.toml [vars] 注入 APP_VERSION 覆盖此值。
+ * #156：版本上报以**构建期烘焙**为准，运行期 env 不得参与上报 ——
+ * 上游读镜像内 /app/VERSION 文件（env 改不到镜像层），Workers 等价物是
+ * 编译进 bundle 的常量 APP_VERSION。厂商/编排把 APP_VERSION env 钉在旧版本
+ * 时不再污染上报（上游 issue #152：新容器报旧版本导致 App 被拦截）。
  *
- * #151（对齐上游 version.py）：新增 App 版本兼容策略 ——
- * MIN_APP_VERSION 以下的 App 端在同步接口收到 426，/version 公开端点
- * 下发 min_app_version / recommended_app_version 供前端/运维展示。
+ * MIN_APP_VERSION / RECOMMENDED_APP_VERSION 是**代码写死的产品决策常量**，
+ * 不读任何 env：它们决定"多旧的 App 会被拒绝同步"，必须与服务端代码语义
+ * 绑定，任何 env 钉值都必须被忽略（与上游 #156 完全一致）。
+ *
+ * 发版时改此处 APP_VERSION（原版由 CI --build-arg VERSION 注入 tag 版本）。
  */
 const FALLBACK_VERSION = '1.0.0';
-const DEFAULT_MIN_APP_VERSION = '4.0.0';
-const DEFAULT_RECOMMENDED_APP_VERSION = '4.1.0';
 
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.12.0';
 
 export const APP_NAME = 'BeeCount Cloud';
+
+/** App 兼容版本门槛（产品决策，写死；调整门槛时改这里）。 */
+export const MIN_APP_VERSION = '4.0.0';
+export const RECOMMENDED_APP_VERSION = '4.2.0';
 
 /** App 端上报自身版本的请求头（对齐上游 APP_VERSION_HEADER）。 */
 export const APP_VERSION_HEADER = 'X-BeeCount-App-Version';
@@ -26,17 +32,22 @@ export type VersionPolicy = {
 };
 
 type VersionEnv = {
+  /** 保留参数以兼容调用方；#156 起 env 不参与上报（对齐上游"env 不参与"）。 */
   APP_VERSION?: string;
   MIN_APP_VERSION?: string;
   RECOMMENDED_APP_VERSION?: string;
 };
 
-/** 版本策略：env 变量优先（对齐上游 os.environ 读取），缺省回退到模块常量。 */
-export function resolveVersionPolicy(env?: VersionEnv): VersionPolicy {
+/**
+ * 版本策略（对齐上游 resolve_app_version + 写死门槛）：
+ * - version：构建期常量（env 忽略）；
+ * - min/recommended：写死常量（env 忽略）。
+ */
+export function resolveVersionPolicy(_env?: VersionEnv): VersionPolicy {
   return {
-    version: (env?.APP_VERSION || APP_VERSION).trim(),
-    minAppVersion: (env?.MIN_APP_VERSION || DEFAULT_MIN_APP_VERSION).trim(),
-    recommendedAppVersion: (env?.RECOMMENDED_APP_VERSION || DEFAULT_RECOMMENDED_APP_VERSION).trim(),
+    version: APP_VERSION || FALLBACK_VERSION,
+    minAppVersion: MIN_APP_VERSION,
+    recommendedAppVersion: RECOMMENDED_APP_VERSION,
   };
 }
 

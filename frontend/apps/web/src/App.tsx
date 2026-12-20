@@ -144,7 +144,7 @@ function AppRoutes() {
   useEffect(() => {
     const checkSetup = async () => {
       try {
-        const res = await fetch('/api/v1/setup')
+        const res = await fetch(`${API_BASE}/setup`)
         const data = await res.json()
         setSetupCompleted(data.setup_completed === true)
       } catch {

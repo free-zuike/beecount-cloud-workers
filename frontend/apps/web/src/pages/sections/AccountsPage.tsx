@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
@@ -46,17 +46,25 @@ import {
   computeCurrencySummary,
   computeTypeGroups,
   effectiveRateToBase,
+  formatAmountInput,
   mergeGroupsToBase,
+  normalizeBillingDayRule,
   resolveCurrencyFields,
   splitByCurrency,
   type AccountForm,
+  type CreditCardStatement,
   type CurrencyBucket,
 } from '@beecount/web-features'
 
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
+import { loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
 import { routePath } from '../../state/router'
-import { dispatchOpenDetailAccount } from '../../lib/txDialogEvents'
+import {
+  dispatchOpenDetailAccount,
+  onOpenEditAccount,
+  type AccountEditFocusField,
+} from '../../lib/txDialogEvents'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
 import { usePageCache } from '../../context/PageDataCacheContext'
@@ -112,7 +120,16 @@ export function AccountsPage() {
   // 看 tx_count 决定是否提示用户(对齐 mobile account_edit_page._delete)。
   const [rows, setRows] = usePageCache<WorkspaceAccount[]>('accounts:rows', [])
   const [tags, setTags] = usePageCache<WorkspaceTag[]>('accounts:tags', [])
+  const [creditStatements, setCreditStatements] = usePageCache<Record<string, CreditCardStatement>>(
+    'accounts:creditStatements',
+    {},
+  )
+  const statementReqSeq = useRef(0)
   const [form, setForm] = useState<AccountForm>(accountDefaults())
+  const [externalEditTrigger, setExternalEditTrigger] = useState<{
+    seq: number
+    focusField?: AccountEditFocusField
+  } | null>(null)
   // 删除前的待确认账户。null = 无 pending。WorkspaceAccount 带 tx_count 字段,
   // confirm dialog 直接读它,不再发额外请求。
   const [pendingDelete, setPendingDelete] = useState<WorkspaceAccount | null>(null)
@@ -181,6 +198,16 @@ export function AccountsPage() {
       setTags(tagRows)
       setNetWorthHistory(history)
 
+      // 信用卡本期账单在后台异步派生，不阻塞账户列表首屏渲染（SWR 缓存兜底）。
+      const seq = ++statementReqSeq.current
+      void loadCreditCardStatementsBatch(token, accountRows)
+        .then((nextStatements) => {
+          if (statementReqSeq.current === seq) {
+            setCreditStatements(nextStatements)
+          }
+        })
+        .catch(() => undefined)
+
       // 只有"主币种存在 + 账户涉及 ≥2 种币种"才需要折算卡。其余情况清空缓存,
       // 让卡不渲染。汇率请求任一失败置 null,不影响账户列表正常展示。
       const distinct = new Set<string>()
@@ -211,6 +238,55 @@ export function AccountsPage() {
   useSyncRefresh(() => {
     void refresh()
   })
+
+  const populateEditForm = useCallback(
+    (row: ReadAccount) => {
+      const latest = rows.find((a) => a.id === row.id)
+      const effectiveBalance = latest?.balance ?? (row as WorkspaceAccount).balance ?? row.initial_balance ?? 0
+      setForm({
+        editingId: row.id,
+        editingOwnerUserId: row.created_by_user_id || '',
+        name: row.name,
+        account_type: row.account_type || '',
+        currency: row.currency || '',
+        // 按币种精度格式化(issue #165):服务端 balance 若带浮点尾差
+        // (如 -7.275957614183426e-12),String() 直出会在「当前余额」输入框
+        // 显示科学计数法;formatAmountInput 定长小数并归一负零。纯数字字符串
+        // 不带千分位,onSave 的 Number() 解析与校验不受影响;
+        // 信用卡取绝对值的分支保持不变。
+        initial_balance: formatAmountInput(
+          row.account_type === 'credit_card' ? Math.abs(effectiveBalance) : effectiveBalance,
+          row.currency,
+        ),
+        credit_balance_state: effectiveBalance > 0 ? 'overpayment' : 'debt',
+        note: row.note ?? '',
+        credit_limit:
+          row.credit_limit !== null && row.credit_limit !== undefined
+            ? String(row.credit_limit)
+            : '',
+        billing_day:
+          row.billing_day !== null && row.billing_day !== undefined
+            ? String(row.billing_day)
+            : '',
+        payment_due_day:
+          row.payment_due_day !== null && row.payment_due_day !== undefined
+            ? String(row.payment_due_day)
+            : '',
+        billing_day_rule: normalizeBillingDayRule(row.billing_day_rule),
+        bank_name: row.bank_name ?? '',
+        card_last_four: row.card_last_four ?? '',
+        hidden: row.hidden ?? false,
+      })
+    },
+    [rows],
+  )
+
+  useEffect(() => {
+    return onOpenEditAccount((target, focusField) => {
+      populateEditForm(target)
+      setExternalEditTrigger((prev) => ({ seq: (prev?.seq ?? 0) + 1, focusField }))
+    })
+  }, [populateEditForm])
 
   const onSave = async (): Promise<boolean> => {
     if (!activeLedgerId) {
@@ -281,6 +357,7 @@ export function AccountsPage() {
         credit_limit: isCreditCard ? creditLimitNum : null,
         billing_day: isCreditCard ? billingDayNum : null,
         payment_due_day: isCreditCard ? paymentDueDayNum : null,
+        billing_day_rule: isCreditCard && billingDayNum !== null ? form.billing_day_rule : null,
         bank_name: isBankOrCredit ? form.bank_name.trim() || null : null,
         card_last_four: isBankOrCredit ? form.card_last_four.trim() || null : null,
         // 账户隐藏(issue #240):新建默认 false;编辑时带当前切换状态。
@@ -688,35 +765,12 @@ export function AccountsPage() {
         rows={rows}
         canManage
         hideCurrencyCards
+        creditStatements={creditStatements}
+        externalEditTrigger={externalEditTrigger}
         onFormChange={setForm}
         onSave={onSave}
         onReset={() => setForm(accountDefaults())}
-        onEdit={(row) => {
-          setForm({
-            editingId: row.id,
-            editingOwnerUserId: row.created_by_user_id || '',
-            name: row.name,
-            account_type: row.account_type || '',
-            currency: row.currency || '',
-            initial_balance: String(row.account_type === 'credit_card'
-              ? Math.abs(rows.find((a) => a.id === row.id)?.balance ?? row.initial_balance ?? 0)
-              : rows.find((a) => a.id === row.id)?.balance ?? row.initial_balance ?? 0),
-            credit_balance_state: (rows.find((a) => a.id === row.id)?.balance ?? row.initial_balance ?? 0) > 0 ? 'overpayment' : 'debt',
-            note: row.note ?? '',
-            credit_limit: row.credit_limit !== null && row.credit_limit !== undefined
-              ? String(row.credit_limit)
-              : '',
-            billing_day: row.billing_day !== null && row.billing_day !== undefined
-              ? String(row.billing_day)
-              : '',
-            payment_due_day: row.payment_due_day !== null && row.payment_due_day !== undefined
-              ? String(row.payment_due_day)
-              : '',
-            bank_name: row.bank_name ?? '',
-            card_last_four: row.card_last_four ?? '',
-            hidden: row.hidden ?? false,
-          })
-        }}
+        onEdit={populateEditForm}
         onRestore={(row) => void onRestore(row)}
         onAdjustBalance={(row) => openBalanceAdjustment(row)}
         onClickAccount={(row) =>

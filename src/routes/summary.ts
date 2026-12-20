@@ -13,6 +13,8 @@
  */
 
 import { Hono } from 'hono';
+import { httpError, validationError } from '../lib/http-error';
+import { roundCurrencyAmount } from '../lib/money';
 
 
 function nowUtc(): string {
@@ -51,24 +53,30 @@ summaryRouter.get('/', async (c) => {
   const ledgerExternalId = c.req.query('ledger_id');
 
   if (!ledgerExternalId) {
-    return c.json({ error: 'ledger_id is required' }, 400);
+    // 对齐原版 Query(..., min_length=1)：缺失 ledger_id 是 422 验证 envelope
+    return validationError(c, [{
+      type: 'missing',
+      loc: ['query', 'ledger_id'],
+      msg: 'Field required',
+      input: null,
+    }]);
   }
 
   let ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
+    .prepare('SELECT id, external_id, currency FROM ledgers WHERE user_id = ? AND external_id = ?')
     .bind(userId, ledgerExternalId)
-    .first<{ id: string; external_id: string }>();
+    .first<{ id: string; external_id: string; currency: string | null }>();
 
   if (!ledger) {
     // 支持共享账本成员(对齐上游 _require_ledger)
     ledger = await db
-      .prepare('SELECT l.id, l.external_id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?')
+      .prepare('SELECT l.id, l.external_id, l.currency FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?')
       .bind(userId, ledgerExternalId)
-      .first<{ id: string; external_id: string }>();
+      .first<{ id: string; external_id: string; currency: string | null }>();
   }
 
   if (!ledger) {
-    return c.json({ error: 'Ledger not found' }, 404);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 对齐上游 _projection_totals(_shared.py:429):
@@ -97,9 +105,11 @@ summaryRouter.get('/', async (c) => {
   return c.json({
     ledger_id: ledger.external_id,
     transaction_count: stats?.tx_count ?? 0,
-    income_total: stats?.income_total ?? 0,
-    expense_total: stats?.expense_total ?? 0,
-    balance: stats?.balance_all ?? 0,
+    // 尾差修整(issue #165)：SQLite REAL SUM 直出会有分以下尾差，
+    // 按账本币种精度舍入并归一负零（对齐原版 summary.py）。
+    income_total: roundCurrencyAmount(stats?.income_total ?? 0, ledger.currency),
+    expense_total: roundCurrencyAmount(stats?.expense_total ?? 0, ledger.currency),
+    balance: roundCurrencyAmount(stats?.balance_all ?? 0, ledger.currency),
     latest_happened_at: stats?.last_tx_at ?? null,
   });
 });
