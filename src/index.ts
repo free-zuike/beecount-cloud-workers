@@ -115,7 +115,7 @@ app.use('*', async (c, next) => {
   // 每个请求安装一次（幂等，覆盖模块级 impl）：MCP 自调用依赖当前 env 的 JWT_SECRET
   installDefaultSelfCall(c.env);
   const corsOrigins = c.env.CORS_ORIGINS ? c.env.CORS_ORIGINS.split(',') : ['*'];
-  return cors({ origin: corsOrigins })(c, next);
+  return cors({ origin: corsOrigins, exposeHeaders: ['Retry-After'] })(c, next);
 });
 
 app.use('*', async (c, next) => {

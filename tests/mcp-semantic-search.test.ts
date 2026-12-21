@@ -6,7 +6,7 @@
  * limit 越界被钳制到 [1,100]。
  */
 import { describe, expect, it } from 'vitest';
-import { makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
+import { insertRow, makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
 import { search } from '../src/mcp/tools/read-tools';
 
 function ctx(h: Harness) {
@@ -54,5 +54,23 @@ describe('search 语义（跨字段匹配 / 空查询守卫 / limit 钳制）', 
     seed(h);
     const rows = await search(ctx(h), { q: '现金', limit: 0 });
     expect(rows).toHaveLength(1);
+  });
+
+  it('同秒并列交易按 (happened_at DESC, sync_id DESC) 稳定排序', async () => {
+    const h = makeHarness();
+    seed(h);
+    const happened = '2026-05-02T03:30:00Z';
+    for (const [syncId, note, amount] of [
+      ['tie-a', '同秒并列', 38],
+      ['tie-b', '同秒并列', 12.5],
+    ] as const) {
+      insertRow(h.sqlite, 'read_tx_projection', {
+        sync_id: syncId, user_id: 'u1', ledger_id: 'L1-i', tx_type: 'expense', amount,
+        happened_at: happened, note, tx_index: 7, source_change_id: 1,
+        exclude_from_stats: 0, exclude_from_budget: 0,
+      });
+    }
+    const rows = await search(ctx(h), { q: '同秒并列' });
+    expect(ids(rows)).toEqual(['tie-b', 'tie-a']);
   });
 });

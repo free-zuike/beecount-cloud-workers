@@ -21,6 +21,14 @@ import {
 } from './winner';
 import { preloadPushApplyContext } from './preload';
 import { applyChangeToProjection, applyUserChangeToProjection } from './apply';
+import {
+  CategoryIntegrityError,
+  categoryRowFromMerged,
+  loadCategoryState,
+  mergeCategoryWithExisting,
+  validateCategoryUpsertPayload,
+} from './category-integrity';
+import { ensureMaterialCategoryIcon } from '../../services/category_icon';
 import { httpError, httpErrorPayload, validationError } from '../../lib/http-error';
 
 export const pushRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -341,7 +349,7 @@ pushRouter.post('/push', zValidator('json', SyncPushRequestSchema), async (c) =>
     const USER_GLOBAL_LEDGER_SENTINEL = '__user_global__';
 const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override'];
     const userGlobalEntries = changes
-      .filter(c => USER_GLOBAL_TYPES.includes(c.entity_type) && !c.ledger_id)
+      .filter(c => USER_GLOBAL_TYPES.includes(c.entity_type))
       .map(c => ({ entity_type: c.entity_type, entity_sync_id: c.entity_sync_id }));
 
     for (let i = 0; i < userGlobalEntries.length; i += 30) {
@@ -396,6 +404,11 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
         memberRoleMap.set(r.ledger_id, r.role);
       }
     }
+
+    // #171：分类校验/合并需要看到当前投影 + 本批已接受的分类变更；一次性预载内存状态。
+    const categoryState = changes.some(c => c.entity_type === 'category')
+      ? await loadCategoryState(db, userId)
+      : null;
 
     const processedChanges: Array<{
       change: typeof changes[0];
@@ -709,6 +722,61 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
             p.createdByUserId = txCreatedBy.get(`${ledgerRowId}:${change.entity_sync_id}`) || userId;
           }
           payloadForStorage = p;
+        }
+
+        // #171/#175：分类 upsert 校验 + 规范化回写 + Material 默认图标兜底；
+        // 位置必须在幂等回放 / 删除冲突 / LWW / legacy replay 全部判定之后、
+        // 写 SyncChange 之前，保持冲突与幂等回执契约。
+        if (change.entity_type === 'category') {
+          const state = categoryState ?? new Map();
+          if (change.action === 'upsert') {
+            const rawPayload = (typeof payloadForStorage === 'object' && payloadForStorage !== null
+              ? { ...(payloadForStorage as Record<string, unknown>) }
+              : {}) as Record<string, unknown>;
+            const existingCategoryRow = state.get(change.entity_sync_id) ?? null;
+            const mergedCategory = mergeCategoryWithExisting(
+              rawPayload, existingCategoryRow, state, change.entity_sync_id,
+            );
+            try {
+              const validatedCategory = validateCategoryUpsertPayload(
+                state, userId, change.entity_sync_id, mergedCategory,
+              );
+              const normalizedCategory = ensureMaterialCategoryIcon(validatedCategory);
+              const updatedPayload: Record<string, unknown> = { ...rawPayload };
+              if ('name' in updatedPayload) updatedPayload.name = validatedCategory.name;
+              if ('kind' in updatedPayload) updatedPayload.kind = validatedCategory.kind;
+              if ('parentSyncId' in updatedPayload || 'parentName' in updatedPayload) {
+                if (validatedCategory.parentSyncId !== null && validatedCategory.parentSyncId !== undefined) {
+                  updatedPayload.parentSyncId = validatedCategory.parentSyncId;
+                }
+                if (validatedCategory.parentName !== null && validatedCategory.parentName !== undefined) {
+                  updatedPayload.parentName = validatedCategory.parentName;
+                }
+              }
+              if (normalizedCategory !== validatedCategory) {
+                updatedPayload.icon = normalizedCategory.icon;
+              }
+              change.payload = updatedPayload;
+              payloadForStorage = updatedPayload;
+              state.set(
+                change.entity_sync_id,
+                categoryRowFromMerged(validatedCategory, change.entity_sync_id, userId),
+              );
+            } catch (err) {
+              if (err instanceof CategoryIntegrityError) {
+                serverLogger.warn(
+                  'src.routers.sync',
+                  '[SYNC] REJECTED - invalid category:', change.entity_sync_id, err.reason,
+                );
+                rejected++;
+                itemReceipts[changeIdx].reason = err.reason;
+                continue;
+              }
+              throw err;
+            }
+          } else if (change.action === 'delete') {
+            state.delete(change.entity_sync_id);
+          }
         }
 
         const storedPayloadJson = safeJsonStringify(payloadForStorage ?? {});

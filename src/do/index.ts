@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { generateBackupBytes } from '../services/backup-executor';
 import { createEncryptedZipStream } from '../lib/zip-lib';
 import { createTarGzStream, type TarEntrySource } from '../lib/tar';
+import { InviteRedeemRateLimiter, type InviteRateLimiterState } from '../services/invite-rate-limit';
 
 type BackupPackEnv = {
   DB: D1Database;
@@ -116,6 +117,51 @@ export class BeeCountDO extends DurableObject<BackupPackEnv> {
       if (!limited) timestamps.push(now);
       await this.ctx.storage.put('rate-limit', { timestamps });
       return Response.json({ limited, remaining: Math.max(0, safeMaxRequests - timestamps.length) });
+    }
+
+    // ===== 邀请码 preview/accept 双维度限流与失败锁定（对齐上游 #176）=====
+    if (path.endsWith('/invite-rate-limit/check')) {
+      const body = await request.json<{
+        userId: string;
+        clientIp: string;
+        windowSeconds: number;
+        userMaxRequests: number;
+        ipMaxRequests: number;
+      }>();
+      const limiter = new InviteRedeemRateLimiter();
+      limiter.importState(
+        await this.ctx.storage.get<InviteRateLimiterState>('invite-rate-limit-state'),
+      );
+      const decision = limiter.checkAndRecordRequest(body.userId, body.clientIp, {
+        windowSeconds: Math.max(1, Math.floor(body.windowSeconds)),
+        userMaxRequests: Math.max(1, Math.floor(body.userMaxRequests)),
+        ipMaxRequests: Math.max(1, Math.floor(body.ipMaxRequests)),
+      });
+      await this.ctx.storage.put('invite-rate-limit-state', limiter.exportState());
+      return Response.json(decision);
+    }
+
+    if (path.endsWith('/invite-rate-limit/failure')) {
+      const body = await request.json<{
+        userId: string;
+        clientIp: string;
+        lockoutWindowSeconds: number;
+        userMaxFailures: number;
+        ipMaxFailures: number;
+        lockoutDurationSeconds: number;
+      }>();
+      const limiter = new InviteRedeemRateLimiter();
+      limiter.importState(
+        await this.ctx.storage.get<InviteRateLimiterState>('invite-rate-limit-state'),
+      );
+      const triggered = limiter.recordFailure(body.userId, body.clientIp, {
+        lockoutWindowSeconds: Math.max(1, Math.floor(body.lockoutWindowSeconds)),
+        userMaxFailures: Math.max(1, Math.floor(body.userMaxFailures)),
+        ipMaxFailures: Math.max(1, Math.floor(body.ipMaxFailures)),
+        lockoutDurationSeconds: Math.max(1, Math.floor(body.lockoutDurationSeconds)),
+      });
+      await this.ctx.storage.put('invite-rate-limit-state', limiter.exportState());
+      return Response.json({ triggered });
     }
 
     // ===== 分布式锁模式 =====

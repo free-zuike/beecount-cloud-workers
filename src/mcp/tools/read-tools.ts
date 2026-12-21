@@ -764,7 +764,7 @@ export async function search(
   const rows = await db.prepare(
     `SELECT * FROM read_tx_projection
      WHERE ledger_id IN (${placeholders}) AND ${cond.sql}
-     ORDER BY happened_at DESC LIMIT ?`
+     ORDER BY happened_at DESC, sync_id DESC LIMIT ?`
   ).bind(...ledgers.map(l => l.id), ...cond.params, limit).all<TxRow>();
   const categoryNames = await loadCategoryNames(db, userId);
   // 对齐上游：优先用行内存储的 category_name（跨账本/字典不在调用方名下时也不丢）

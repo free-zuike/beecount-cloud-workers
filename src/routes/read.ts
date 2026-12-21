@@ -35,6 +35,12 @@ import {
 import { z } from 'zod';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
+import {
+  currentPeriodRange,
+  parseUsageTimezone,
+  recurringReserve,
+  reserveCursor,
+} from '../services/recurring-budget';
 
 // ===========================
 // 辅助函数
@@ -1655,14 +1661,14 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
 
   // 支持共享账本
   let ledger = await db
-    .prepare('SELECT id, external_id, currency FROM ledgers WHERE user_id = ? AND external_id = ?')
+    .prepare('SELECT id, user_id, external_id, currency FROM ledgers WHERE user_id = ? AND external_id = ?')
     .bind(userId, ledgerExtId)
-    .first<{ id: string; external_id: string; currency: string | null }>();
+    .first<{ id: string; user_id: string; external_id: string; currency: string | null }>();
   if (!ledger) {
     ledger = await db
-      .prepare('SELECT l.id, l.external_id, l.currency FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ? WHERE l.external_id = ?')
+      .prepare('SELECT l.id, l.user_id, l.external_id, l.currency FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ? WHERE l.external_id = ?')
       .bind(userId, ledgerExtId)
-      .first<{ id: string; external_id: string; currency: string | null }>();
+      .first<{ id: string; user_id: string; external_id: string; currency: string | null }>();
   }
   if (!ledger) return httpError(c, 404, 'Ledger not found');
 
@@ -1670,26 +1676,22 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
   const ledgerDetail = await db.prepare('SELECT month_start_day FROM ledgers WHERE id = ?').bind(ledger.id).first<{ month_start_day: number }>();
   const monthStartDay = Math.min(Math.max(ledgerDetail?.month_start_day ?? 1, 1), 28);
 
-  const now = new Date();
-  const today = now.getDate();
-  const year = now.getFullYear();
-  const month = now.getMonth(); // 0-based
-
-  // 与原版对齐的周期计算：如果 day >= monthStartDay，周期从当月 start_day 开始；否则从上月 start_day 开始
-  let periodStart: Date;
-  let periodEnd: Date;
-  if (today >= monthStartDay) {
-    periodStart = new Date(year, month, monthStartDay);
-    periodEnd = new Date(year, month + 1, monthStartDay);
-  } else {
-    periodStart = new Date(year, month - 1, monthStartDay);
-    periodEnd = new Date(year, month, monthStartDay);
+  const includeRecurringRaw = c.req.query('include_recurring');
+  const includeRecurring = includeRecurringRaw !== undefined
+    && ['true', '1', 'yes', 'on'].includes(String(includeRecurringRaw).trim().toLowerCase());
+  let usageTz;
+  try {
+    usageTz = parseUsageTimezone(c.req.query('time_zone'), c.req.query('tz_offset_minutes'));
+  } catch {
+    return httpError(c, 422, 'Invalid time zone');
   }
 
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const formatDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const currentMonth = formatDate(periodStart);
-  const nextMonth = formatDate(periodEnd);
+  // 周期按请求时区（time_zone 或 tz_offset_minutes；旧调用默认 UTC）计算后转 UTC 边界。
+  const { start: periodStart, end: periodEnd } = currentPeriodRange(
+    monthStartDay, Date.now(), usageTz,
+  );
+  const currentMonth = periodStart.toISOString();
+  const nextMonth = periodEnd.toISOString();
 
   const budgets = await db
     .prepare('SELECT sync_id, budget_type, category_sync_id, amount, period FROM read_budget_projection WHERE ledger_id = ?')
@@ -1730,7 +1732,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       const row = await db
         .prepare(`SELECT COALESCE(SUM(COALESCE(native_amount, amount)), 0) as total FROM read_tx_projection
                    WHERE ledger_id = ? AND category_sync_id IN (${placeholders}) AND tx_type = 'expense'
-                   AND happened_at >= ? AND happened_at < ?
+                   AND datetime(happened_at) >= datetime(?) AND datetime(happened_at) < datetime(?)
                    AND (exclude_from_budget IS NULL OR exclude_from_budget = 0 OR exclude_from_budget = false)`)
         .bind(ledger.id, ...categorySyncIds, currentMonth, nextMonth)
         .first<{ total: number }>();
@@ -1739,7 +1741,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       const row = await db
         .prepare(`SELECT COALESCE(SUM(COALESCE(native_amount, amount)), 0) as total FROM read_tx_projection
                    WHERE ledger_id = ? AND tx_type = 'expense'
-                   AND happened_at >= ? AND happened_at < ?
+                   AND datetime(happened_at) >= datetime(?) AND datetime(happened_at) < datetime(?)
                    AND (exclude_from_budget IS NULL OR exclude_from_budget = 0 OR exclude_from_budget = false)`)
         .bind(ledger.id, currentMonth, nextMonth)
         .first<{ total: number }>();
@@ -1757,7 +1759,22 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
     });
   }
 
-  return c.json({ items: usage.map(u => ({ budget_id: u.budget_id, used: u.spent_amount })) });
+  const items = usage.map(u => ({ budget_id: u.budget_id, used: u.spent_amount }));
+  if (includeRecurring) {
+    const cursorBefore = await reserveCursor(db, ledger.id, periodEnd);
+    let estimate = await recurringReserve(db, ledger, periodStart, periodEnd, usageTz);
+    const cursorAfter = await reserveCursor(db, ledger.id, periodEnd);
+    // 读取 SUM 与规则之间若调度器刚好落账/推进游标，撤回估算避免混快照。
+    if (JSON.stringify(cursorBefore) !== JSON.stringify(cursorAfter)) estimate = null;
+    return c.json({
+      items,
+      period_start: periodStart.toISOString(),
+      period_end: periodEnd.toISOString(),
+      recurring_reserve: estimate ? estimate.total : null,
+      recurring_reserve_items: estimate ? estimate.items : null,
+    });
+  }
+  return c.json({ items });
 });
 
 // ---------------------------------------------------------------------------

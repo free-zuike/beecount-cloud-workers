@@ -425,10 +425,19 @@ describe('sync push 分类父级合并契约（对齐上游 merge_with_existing_
     expect(await itemIds('/api/v1/read/workspace/transactions?ledger_id=lg1&category_sync_id=cat_food')).toEqual(['tx_delivery']);
   });
 
-  it('显式空串父级 = 清空（落 NULL），而不是存空串', async () => {
+  it('二级分类显式空串父级被拒绝；提升为一级才能清空父级', async () => {
     await seedHierarchyLedger();
-    await push('lg1', 'category', 'cat_delivery', { syncId: 'cat_delivery', name: '外卖', kind: 'expense', level: 2, parentSyncId: '', parentName: '' });
-    expect(categoryRow('cat_delivery')).toEqual({ name: '外卖', level: 2, parent_sync_id: null, parent_name: null });
+    const clear = await push('lg1', 'category', 'cat_delivery', {
+      syncId: 'cat_delivery', name: '外卖', kind: 'expense', level: 2, parentSyncId: '', parentName: '',
+    });
+    expect(clear.accepted).toBe(0);
+    expect(clear.rejected).toBe(1);
+    expect(categoryRow('cat_delivery')).toEqual({ name: '外卖', level: 2, parent_sync_id: 'cat_food', parent_name: '餐饮' });
+    const promote = await push('lg1', 'category', 'cat_delivery', {
+      syncId: 'cat_delivery', name: '外卖', kind: 'expense', level: 1,
+    });
+    expect(promote.accepted).toBe(1);
+    expect(categoryRow('cat_delivery')).toEqual({ name: '外卖', level: 1, parent_sync_id: null, parent_name: null });
   });
 
   it('只带 parentName：唯一命中另一顶级分类才改挂；过期名保留现有父级', async () => {
@@ -439,17 +448,22 @@ describe('sync push 分类父级合并契约（对齐上游 merge_with_existing_
     // 不存在的父名：保留原父级，不按名字瞎挂
     await push('lg1', 'category', 'cat_delivery', { syncId: 'cat_delivery', name: '外卖', kind: 'expense', level: 2, parentName: '不存在' });
     expect(categoryRow('cat_delivery')).toEqual({ name: '外卖', level: 2, parent_sync_id: 'cat_transit', parent_name: '交通' });
-    // 原本无父 ID 的历史行：按名反查补上 parentSyncId
-    await push('lg1', 'category', 'cat_legacy', { syncId: 'cat_legacy', name: '打车', kind: 'expense', level: 2, parentName: '不存在的父' });
-    expect(categoryRow('cat_legacy')).toEqual({ name: '打车', level: 2, parent_sync_id: null, parent_name: '不存在的父' });
+    // 新建二级分类指向不存在的父级：按 #171 完整性校验拒绝
+    const orphan = await push('lg1', 'category', 'cat_legacy', { syncId: 'cat_legacy', name: '打车', kind: 'expense', level: 2, parentName: '不存在的父' });
+    expect(orphan.accepted).toBe(0);
+    expect(orphan.rejected).toBe(1);
+    expect(categoryRow('cat_legacy')).toBeUndefined();
+    // 新建二级分类按唯一 parentName 解析：补齐 parentSyncId
     await push('lg1', 'category', 'cat_legacy', { syncId: 'cat_legacy', name: '打车', kind: 'expense', level: 2, parentName: '交通' });
     expect(categoryRow('cat_legacy')).toEqual({ name: '打车', level: 2, parent_sync_id: 'cat_transit', parent_name: '交通' });
   });
 
-  it('新建一级分类时残留的 parentName/parentSyncId 被清空', async () => {
+  it('新建一级分类携带父级引用被拒绝', async () => {
     await seedHierarchyLedger();
-    await push('lg1', 'category', 'cat_new', { syncId: 'cat_new', name: '新一级', kind: 'expense', level: 1, parentSyncId: 'cat_food', parentName: '餐饮' });
-    expect(categoryRow('cat_new')).toEqual({ name: '新一级', level: 1, parent_sync_id: null, parent_name: null });
+    const res = await push('lg1', 'category', 'cat_new', { syncId: 'cat_new', name: '新一级', kind: 'expense', level: 1, parentSyncId: 'cat_food', parentName: '餐饮' });
+    expect(res.accepted).toBe(0);
+    expect(res.rejected).toBe(1);
+    expect(categoryRow('cat_new')).toBeUndefined();
   });
 
   it('显式 null 的父级字段等同缺键：沿用现有父级，不按名反查', async () => {

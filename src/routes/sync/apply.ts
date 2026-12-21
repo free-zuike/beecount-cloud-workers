@@ -8,7 +8,14 @@ import { normalizeTransactionAccounts, type TxAccountColumns } from '../../lib/t
 import { serverLogger } from '../../lib/logger';
 import { nullOr, asStr, safeJsonStringify, resolveTagsCsv, convertBooleans, nowUtc } from './shared';
 import { attachmentLocalNames } from './winner';
-import { resolveCategoryParentInMemory, type PushApplyContext } from './preload';
+import type { PushApplyContext } from './preload';
+import {
+  CategoryIntegrityError,
+  categoryRowFromMerged,
+  loadCategoryState,
+  mergeCategoryWithExisting,
+  validateCategoryUpsertPayload,
+} from './category-integrity';
 
 export async function applyUserChangeToProjection(
   db: D1Database,
@@ -101,101 +108,60 @@ export async function applyUserChangeToProjection(
   }
 
   if (entity_type === 'category') {
-    // 先取现有行：父级解析用「合并后」的 kind（payload 缺键沿用现有，同上游 merged.kind），
-    // payload 缺 parent 键的字段沿用现有行而非清空（对齐上游 merge_with_existing_user）
-    const existingRow = (categoryDict
-      ? (categoryDict.get(entity_sync_id) ?? null)
-      : await db.prepare(
-          'SELECT name, kind, level, sort_order, icon, icon_type, custom_icon_path, icon_cloud_file_id, icon_cloud_sha256, parent_name, parent_sync_id FROM user_category_projection WHERE sync_id = ? AND user_id = ?'
-        ).bind(entity_sync_id, userId).first<{
-      name: string | null; kind: string | null; level: number | null;
-      sort_order: number | null; icon: string | null; icon_type: string | null;
-      custom_icon_path: string | null; icon_cloud_file_id: string | null;
-      icon_cloud_sha256: string | null; parent_name: string | null; parent_sync_id: string | null;
-    }>()) as {
-      name: string | null; kind: string | null; level: number | null;
-      sort_order: number | null; icon: string | null; icon_type: string | null;
-      custom_icon_path: string | null; icon_cloud_file_id: string | null;
-      icon_cloud_sha256: string | null; parent_name: string | null; parent_sync_id: string | null;
-    } | null;
-
-    // APP 用 camelCase (parentName, parentSyncId)，原版用 snake_case (parent_name, parent_sync_id)。
-    // 语义对齐上游 merge_with_existing_user → upsert_category：
-    // - 键缺省或显式 null：沿用现有行（merge 对 None 值不覆盖）；
-    // - 显式空串/空白：视为清空（_as_str 归一成 None）；
-    // - 一级分类（合并后的 level=1）：强制清空父级引用。
-    const pickField = (camel: string, snake: string): unknown =>
-      (payload as any)[camel] !== undefined ? (payload as any)[camel] : (payload as any)[snake];
-    const parentSyncIdRaw = pickField('parentSyncId', 'parent_sync_id');
-    const parentNameRaw = pickField('parentName', 'parent_name');
-    const hasParentSyncIdKey = parentSyncIdRaw !== undefined;
-    const hasParentNameKey = parentNameRaw !== undefined;
-    const mergedKind = (payload.kind as string | null | undefined) ?? existingRow?.kind ?? null;
-    const isLevelOne = ((payload.level as number | null | undefined) ?? existingRow?.level ?? null) === 1;
-
-    let parentSyncId: string | null;
-    let parentName: string | null;
-    if (isLevelOne) {
-      // #157（对齐上游 merge_with_existing_user）：一级分类强制清空父级引用并落 NULL，旧客户端
-      // 残留/误带的 parentName/parentSyncId 不会把根分类降级成子分类
-      parentSyncId = null;
-      parentName = null;
-    } else {
-      // 1) merge：非 null 值覆盖，null / 缺键沿用现有行
-      parentSyncId = parentSyncIdRaw != null ? asStr(parentSyncIdRaw) : asStr(existingRow?.parent_sync_id);
-      parentName = parentNameRaw != null ? asStr(parentNameRaw) : asStr(existingRow?.parent_name);
-      // 2) 按名反查父级（对齐原版 0020/upsert_category）：必须唯一匹配「顶级无父」分类
-      //    （同 kind、level=1、非自己、自身无父），歧义不猜。
-      //    - merge 阶段：payload 不带 parentSyncId 键、带非空 parentName（旧客户端只靠名字
-      //      挪动子分类）→ 唯一命中才覆盖现有 ID；
-      //    - upsert 阶段：合并后 ID 为空而名字非空 → 再按名反查补 ID。
-      //    两个阶段查的是同一个名字；无匹配/歧义时保留现有 ID（过期名不生效），不瞎挂。
-      if (categoryDict) {
-        // 整批共用一份分类字典（1 次预载），批内写入同步更新字典，可见性与逐条 SQL 一致
-        const resolved = resolveCategoryParentInMemory(
-          categoryDict, entity_sync_id, mergedKind, parentSyncId, parentName,
-          hasParentSyncIdKey, hasParentNameKey,
-        );
-        parentSyncId = resolved.parentSyncId;
-        parentName = resolved.parentName;
-      } else {
-        const lookupByName = !!parentName
-          && ((!hasParentSyncIdKey && hasParentNameKey) || parentSyncId === null);
-        if (lookupByName) {
-          const parentRows = await db.prepare(
-            `SELECT sync_id FROM user_category_projection
-             WHERE user_id = ? AND name = ? AND kind = ?
-               AND (level IS NULL OR level = 1) AND sync_id != ?
-               AND parent_sync_id IS NULL AND parent_name IS NULL`
-          ).bind(userId, parentName, mergedKind, entity_sync_id).all<{ sync_id: string }>();
-          if (parentRows.results.length === 1) parentSyncId = parentRows.results[0].sync_id;
-        }
-        // 3) parentSyncId 存在时校验父（kind/level=1）并用父的实际 name 覆盖 parentName
-        if (parentSyncId) {
-          const parentRow = await db.prepare(
-            `SELECT name FROM user_category_projection WHERE user_id = ? AND sync_id = ? AND kind = ? AND (level IS NULL OR level = 1)`
-          ).bind(userId, parentSyncId, mergedKind).first<{ name: string | null }>();
-          if (parentRow) parentName = parentRow.name;
-        }
+    const state = categoryDict ?? await loadCategoryState(db, userId);
+    const rawPayload: Record<string, unknown> = {
+      ...(payload && typeof payload === 'object' ? payload : {}),
+    };
+    // 兼容历史 snake_case 同步字段（APP 主流使用 camelCase）；仅做别名映射，不改变值。
+    const aliasPairs: Array<[string, string]> = [
+      ['parent_sync_id', 'parentSyncId'],
+      ['parent_name', 'parentName'],
+      ['icon_type', 'iconType'],
+      ['custom_icon_path', 'customIconPath'],
+      ['icon_cloud_file_id', 'iconCloudFileId'],
+      ['icon_cloud_sha256', 'iconCloudSha256'],
+      ['sort_order', 'sortOrder'],
+    ];
+    for (const [snake, camel] of aliasPairs) {
+      if (!(camel in rawPayload) && snake in rawPayload && rawPayload[snake] !== undefined) {
+        rawPayload[camel] = rawPayload[snake];
       }
     }
-    const sortOrder = (payload as any).sortOrder ?? payload.sort_order ?? null;
-    const iconType = (payload as any).iconType ?? payload.icon_type ?? null;
-    const customIconPath = (payload as any).customIconPath ?? payload.custom_icon_path ?? null;
-    const iconCloudFileId = (payload as any).iconCloudFileId ?? payload.icon_cloud_file_id ?? null;
-    const iconCloudSha256 = (payload as any).iconCloudSha256 ?? payload.icon_cloud_sha256 ?? null;
+    if (!('syncId' in rawPayload)) rawPayload.syncId = entity_sync_id;
 
-    // 对齐原版：user-global category upsert 按 (user_id, sync_id) 主键无条件写入。
-    // 默认分类的 syncId 是确定性 uuid v5（所有用户相同），跨用户「已有就跳过」会把
-    // 新用户的默认分类当别人的数据丢弃 —— 原版无此检查（projection.py _upsert）。
+    const existingRow = (state.get(entity_sync_id) ?? null) as Record<string, any> | null;
+    const mergedForValidation = mergeCategoryWithExisting(
+      rawPayload, existingRow as any, state, entity_sync_id,
+    );
+    let validatedCategory: Record<string, unknown>;
+    try {
+      validatedCategory = validateCategoryUpsertPayload(
+        state, userId, entity_sync_id, mergedForValidation,
+      );
+    } catch (err) {
+      if (err instanceof CategoryIntegrityError) {
+        serverLogger.warn(
+          'src.routes.sync.apply',
+          `sync.apply.skip_invalid_category user=${userId} sync_id=${entity_sync_id} reason=${err.reason} change_id=${change.change_id ?? 'null'}`,
+        );
+        return;
+      }
+      throw err;
+    }
+
+    // 规范化投影行（Material 模式缺省 icon 补齐、name/kind/parent 归一化）
+    const mergedRow = categoryRowFromMerged(validatedCategory, entity_sync_id, userId);
+    const newName = mergedRow.name;
+    const newKind = mergedRow.kind;
+    const oldName = (existingRow?.name ?? null) as string | null;
+    const oldKind = (existingRow?.kind ?? null) as string | null;
 
     // Rename cascade + 投影 upsert 同事务原子写入
-    const newName = (payload.name as string) ?? null;
     const stmts: any[] = [];
-    if (newName && existingRow?.name && existingRow.name !== newName) {
+    if (newName && oldName && oldName !== newName) {
       stmts.push(
         db.prepare('UPDATE read_tx_projection SET category_name = ?, category_kind = ? WHERE user_id = ? AND category_sync_id = ?')
-          .bind(newName, payload.kind ?? existingRow.kind ?? null, userId, entity_sync_id),
+          .bind(newName, newKind, userId, entity_sync_id),
       );
       // 对齐原版 rename_cascade_category：改名时子分类跟新父名/父ID；
       // 旧客户端遗留的 parent_sync_id=NULL + parent_name=旧名的孤儿子分类也回捞挂靠
@@ -207,71 +173,43 @@ export async function applyUserChangeToProjection(
              AND (parent_sync_id = ? OR (parent_sync_id IS NULL AND parent_name = ? AND kind = ?))`
         ).bind(
           newName, entity_sync_id, userId, entity_sync_id,
-          entity_sync_id, existingRow.name, payload.kind ?? existingRow.kind ?? null,
+          entity_sync_id, oldName, oldKind,
         ),
       );
-    }
-
-    const merged = {
-      name: newName ?? existingRow?.name ?? null,
-      kind: payload.kind ?? existingRow?.kind ?? null,
-      level: payload.level ?? existingRow?.level ?? null,
-      sort_order: sortOrder ?? existingRow?.sort_order ?? null,
-      icon: payload.icon ?? existingRow?.icon ?? null,
-      icon_type: iconType ?? existingRow?.icon_type ?? null,
-      custom_icon_path: customIconPath ?? existingRow?.custom_icon_path ?? null,
-      icon_cloud_file_id: iconCloudFileId ?? existingRow?.icon_cloud_file_id ?? null,
-      icon_cloud_sha256: iconCloudSha256 ?? existingRow?.icon_cloud_sha256 ?? null,
-      parent_name: parentName,
-      parent_sync_id: parentSyncId,
-    };
-
-    if (categoryDict) {
-      // 保持批内可见性：rename 级联同步到字典里的子分类，再写入本行合并结果
-      if (newName && existingRow?.name && existingRow.name !== newName) {
-        const cascadeKind = payload.kind ?? existingRow.kind ?? null;
-        for (const row of categoryDict.values()) {
-          if (row.sync_id === entity_sync_id) continue;
-          if (row.parent_sync_id === entity_sync_id
-            || ((row.parent_sync_id === null || row.parent_sync_id === undefined)
-              && row.parent_name === existingRow.name && row.kind === cascadeKind)) {
-            row.parent_name = newName;
-            row.parent_sync_id = entity_sync_id;
-          }
+      // 批内可见性：rename 级联同步到内存字典里的子分类
+      for (const row of state.values()) {
+        if (row.sync_id === entity_sync_id) continue;
+        if (row.parent_sync_id === entity_sync_id
+          || ((row.parent_sync_id === null || row.parent_sync_id === undefined)
+            && row.parent_name === oldName && (row.kind ?? null) === oldKind)) {
+          row.parent_name = newName;
+          row.parent_sync_id = entity_sync_id;
         }
       }
-      categoryDict.set(entity_sync_id, {
-        ...(existingRow ?? {}),
-        sync_id: entity_sync_id,
-        user_id: userId,
-        ...merged,
-        source_change_id: change.change_id ?? 0,
-      });
     }
 
+    state.set(entity_sync_id, {
+      ...mergedRow,
+      user_id: userId,
+      source_change_id: change.change_id ?? 0,
+    });
+
     if (existingRow) {
-      // 动态 UPDATE，只更新提供的字段（父级两列除外：按上面的合并结果整列回写，
-      // 对齐上游 upsert_category 的整行覆盖，含按名反查补出的 parentSyncId）
-      const sets: string[] = [];
-      const vals: unknown[] = [];
-      if (payload.name !== undefined) { sets.push('name = ?'); vals.push(payload.name); }
-      if (payload.kind !== undefined) { sets.push('kind = ?'); vals.push(payload.kind); }
-      if (payload.level !== undefined) { sets.push('level = ?'); vals.push(payload.level); }
-      if ((payload as any).sortOrder !== undefined) { sets.push('sort_order = ?'); vals.push(sortOrder); }
-      if (payload.icon !== undefined) { sets.push('icon = ?'); vals.push(payload.icon); }
-      if ((payload as any).iconType !== undefined) { sets.push('icon_type = ?'); vals.push(iconType); }
-      if ((payload as any).customIconPath !== undefined) { sets.push('custom_icon_path = ?'); vals.push(customIconPath); }
-      if ((payload as any).iconCloudFileId !== undefined) { sets.push('icon_cloud_file_id = ?'); vals.push(iconCloudFileId); }
-      if ((payload as any).iconCloudSha256 !== undefined) { sets.push('icon_cloud_sha256 = ?'); vals.push(iconCloudSha256); }
-      sets.push('parent_name = ?', 'parent_sync_id = ?');
-      vals.push(parentName, parentSyncId);
-      sets.push('source_change_id = ?');
-      vals.push(change.change_id ?? 0);
-      vals.push(entity_sync_id, userId);
       stmts.push(
         db.prepare(
-          `UPDATE user_category_projection SET ${sets.join(', ')} WHERE sync_id = ? AND user_id = ?`
-        ).bind(...vals),
+          `UPDATE user_category_projection SET
+           name = ?, kind = ?, level = ?, sort_order = ?,
+           icon = ?, icon_type = ?, custom_icon_path = ?,
+           icon_cloud_file_id = ?, icon_cloud_sha256 = ?,
+           parent_name = ?, parent_sync_id = ?, source_change_id = ?
+           WHERE sync_id = ? AND user_id = ?`
+        ).bind(
+          mergedRow.name, mergedRow.kind, mergedRow.level, mergedRow.sort_order,
+          mergedRow.icon, mergedRow.icon_type, mergedRow.custom_icon_path,
+          mergedRow.icon_cloud_file_id, mergedRow.icon_cloud_sha256,
+          mergedRow.parent_name, mergedRow.parent_sync_id, change.change_id ?? 0,
+          entity_sync_id, userId,
+        ),
       );
     } else {
       stmts.push(
@@ -282,10 +220,10 @@ export async function applyUserChangeToProjection(
             parent_name, parent_sync_id, source_change_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
-          entity_sync_id, userId, merged.name, merged.kind,
-          merged.level, merged.sort_order, merged.icon, merged.icon_type,
-          merged.custom_icon_path, merged.icon_cloud_file_id, merged.icon_cloud_sha256,
-          merged.parent_name, merged.parent_sync_id, change.change_id ?? 0,
+          entity_sync_id, userId, mergedRow.name, mergedRow.kind,
+          mergedRow.level, mergedRow.sort_order, mergedRow.icon, mergedRow.icon_type,
+          mergedRow.custom_icon_path, mergedRow.icon_cloud_file_id, mergedRow.icon_cloud_sha256,
+          mergedRow.parent_name, mergedRow.parent_sync_id, change.change_id ?? 0,
         ),
       );
     }

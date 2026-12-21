@@ -31,6 +31,7 @@ import { Hono } from 'hono';
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { newSyncId } from '../lib/sync-id';
 import { resolveCategoryParent } from '../lib/category-parent';
+import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
@@ -1686,7 +1687,7 @@ writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCatego
     db, userId, req.kind, req.parent_sync_id, req.parent_name, syncId,
   );
   const effectiveLevel = resolvedParent.parentSyncId ? 2 : (req.level ?? null);
-  const payload: Record<string, unknown> = {
+  const payload: Record<string, unknown> = ensureMaterialCategoryIcon({
     syncId: syncId,
     name: req.name,
     kind: req.kind,
@@ -1701,7 +1702,8 @@ writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCatego
     parentSyncId: resolvedParent.parentSyncId,
     createdByUserId: userId,
     updatedByUserId: userId,
-  };
+  });
+  const effectiveIcon = (payload.icon as string | null) ?? null;
 
   // sync_changes + projection 同事务原子写入
   const batchResults = await db.batch([
@@ -1720,7 +1722,7 @@ writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCatego
     )
       .bind(
         syncId, userId, req.name, req.kind, effectiveLevel,
-        req.sort_order ?? null, req.icon ?? null, req.icon_type ?? null,
+        req.sort_order ?? null, effectiveIcon, req.icon_type ?? null,
         req.custom_icon_path ?? null, req.icon_cloud_file_id ?? null,
         req.icon_cloud_sha256 ?? null, resolvedParent.parentName, resolvedParent.parentSyncId,
       ),
@@ -1800,27 +1802,48 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteC
       )
     : { parentSyncId: (fullCat?.parent_sync_id as string | null) ?? null, parentName: (fullCat?.parent_name as string | null) ?? null };
   const effectiveLevel = resolvedParent.parentSyncId ? 2 : (req.level ?? fullCat?.level ?? null);
+  const mergedName = req.name ?? (fullCat?.name as string | null) ?? null;
+  const mergedKind = req.kind ?? (fullCat?.kind as string | null) ?? null;
+  const mergedSortOrder = req.sort_order !== undefined
+    ? req.sort_order
+    : ((fullCat?.sort_order as number | null) ?? null);
+  const mergedIconRaw = req.icon !== undefined
+    ? req.icon
+    : ((fullCat?.icon as string | null) ?? null);
+  const mergedIconType = req.icon_type !== undefined
+    ? req.icon_type
+    : ((fullCat?.icon_type as string | null) ?? null);
+  const mergedCustomIconPath = req.custom_icon_path !== undefined
+    ? req.custom_icon_path
+    : ((fullCat?.custom_icon_path as string | null) ?? null);
+  const mergedIconCloudFileId = req.icon_cloud_file_id !== undefined
+    ? req.icon_cloud_file_id
+    : ((fullCat?.icon_cloud_file_id as string | null) ?? null);
+  const mergedIconCloudSha256 = req.icon_cloud_sha256 !== undefined
+    ? req.icon_cloud_sha256
+    : ((fullCat?.icon_cloud_sha256 as string | null) ?? null);
+  const normalizedCategory = ensureMaterialCategoryIcon({
+    name: mergedName,
+    icon: mergedIconRaw,
+    iconType: mergedIconType,
+  });
+  const effectiveIcon = (normalizedCategory.icon as string | null) ?? null;
 
   // sync_changes + projection 同事务原子写入（db.batch，原 try/catch 回删补偿不再需要）
-  const fullPayload = fullCat ? safeJsonStringify({
-      syncId: categorySyncId,
-      name: req.name ?? fullCat.name,
-      kind: req.kind ?? fullCat.kind,
-      level: effectiveLevel,
-      sortOrder: req.sort_order ?? fullCat.sort_order,
-      icon: req.icon ?? fullCat.icon,
-      iconType: req.icon_type ?? fullCat.icon_type,
-      customIconPath: req.custom_icon_path ?? fullCat.custom_icon_path,
-      iconCloudFileId: req.icon_cloud_file_id ?? fullCat.icon_cloud_file_id,
-      iconCloudSha256: req.icon_cloud_sha256 ?? fullCat.icon_cloud_sha256,
-      parentName: resolvedParent.parentName,
-      parentSyncId: resolvedParent.parentSyncId,
-    }) : safeJsonStringify({
-      syncId: categorySyncId, name: req.name, kind: req.kind, level: effectiveLevel, sortOrder: req.sort_order ?? null,
-      icon: req.icon ?? null, iconType: req.icon_type ?? null, customIconPath: req.custom_icon_path ?? null,
-      iconCloudFileId: req.icon_cloud_file_id ?? null, iconCloudSha256: req.icon_cloud_sha256 ?? null,
-      parentName: resolvedParent.parentName, parentSyncId: resolvedParent.parentSyncId,
-    });
+  const fullPayload = safeJsonStringify({
+    syncId: categorySyncId,
+    name: mergedName,
+    kind: mergedKind,
+    level: effectiveLevel,
+    sortOrder: mergedSortOrder,
+    icon: effectiveIcon,
+    iconType: mergedIconType,
+    customIconPath: mergedCustomIconPath,
+    iconCloudFileId: mergedIconCloudFileId,
+    iconCloudSha256: mergedIconCloudSha256,
+    parentName: resolvedParent.parentName,
+    parentSyncId: resolvedParent.parentSyncId,
+  });
 
   // 分类是 user-global 实体(ledger_id=NULL)，用 sync_id + user_id 判断已存在（预查后按分支构建语句）
   const existing = await db
@@ -1833,9 +1856,9 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteC
       `UPDATE user_category_projection SET name=?, kind=?, level=?, sort_order=?, icon=?, icon_type=?,
        custom_icon_path=?, icon_cloud_file_id=?, icon_cloud_sha256=?, parent_name=?, parent_sync_id=?, source_change_id=(SELECT last_insert_rowid())
        WHERE sync_id=? AND user_id=?`
-    ).bind(req.name ?? fullCat?.name ?? null, req.kind ?? fullCat?.kind ?? null, effectiveLevel, req.sort_order ?? null, req.icon ?? null,
-      req.icon_type ?? null, req.custom_icon_path ?? null, req.icon_cloud_file_id ?? null,
-      req.icon_cloud_sha256 ?? null, resolvedParent.parentName, resolvedParent.parentSyncId,
+    ).bind(mergedName, mergedKind, effectiveLevel, mergedSortOrder, effectiveIcon,
+      mergedIconType, mergedCustomIconPath, mergedIconCloudFileId,
+      mergedIconCloudSha256, resolvedParent.parentName, resolvedParent.parentSyncId,
       categorySyncId, userId);
   } else {
     projectionStmt = db.prepare(
@@ -1844,10 +1867,10 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteC
         icon, icon_type, custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
         parent_name, parent_sync_id, source_change_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
-    ).bind(categorySyncId, userId, req.name ?? null, req.kind ?? null, effectiveLevel,
-      req.sort_order ?? null, req.icon ?? null, req.icon_type ?? null,
-      req.custom_icon_path ?? null, req.icon_cloud_file_id ?? null,
-      req.icon_cloud_sha256 ?? null, resolvedParent.parentName, resolvedParent.parentSyncId);
+    ).bind(categorySyncId, userId, mergedName, mergedKind, effectiveLevel,
+      mergedSortOrder, effectiveIcon, mergedIconType,
+      mergedCustomIconPath, mergedIconCloudFileId,
+      mergedIconCloudSha256, resolvedParent.parentName, resolvedParent.parentSyncId);
   }
 
   // 改名/改 kind 级联：子分类跟新父名/父ID + 历史交易投影分类名（对齐上游 rename_cascade_category）

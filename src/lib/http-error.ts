@@ -78,8 +78,17 @@ export function httpErrorPayload(statusCode: number, message: string, requestId:
   };
 }
 
-export function httpError(c: Context, statusCode: ContentfulStatusCode, message: string) {
-  return c.json(httpErrorPayload(statusCode, message, c.req.header('cf-ray') || ''), statusCode);
+export function httpError(
+  c: Context,
+  statusCode: ContentfulStatusCode,
+  message: string,
+  headers?: Record<string, string>,
+) {
+  const res = c.json(httpErrorPayload(statusCode, message, c.req.header('cf-ray') || ''), statusCode);
+  if (headers) {
+    for (const [key, value] of Object.entries(headers)) res.headers.set(key, value);
+  }
+  return res;
 }
 
 // 对齐原版 RequestValidationError 的 422 envelope（_validation_exception_handler）：

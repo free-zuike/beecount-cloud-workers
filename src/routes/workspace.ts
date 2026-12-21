@@ -40,6 +40,11 @@ import {
 } from '../lib/category-hierarchy';
 import { httpError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
+import { serverLogger } from '../lib/logger';
+import {
+  inviteRateLimiter,
+  type InviteRateLimitDecision,
+} from '../services/invite-rate-limit';
 
 // ===========================
 // 辅助函数
@@ -217,6 +222,8 @@ export function computeAnomalyMonths(
 }
 
 const INVITE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const INVITE_CHARS_SET = new Set(INVITE_CHARS);
+const INVITE_CODE_LENGTH = 6;
 
 function generateInviteCode(): string {
   const rand = crypto.getRandomValues(new Uint8Array(6));
@@ -232,13 +239,190 @@ function formatInviteCode(code: string): string {
   return code;
 }
 
+/** 大写 + 去掉空白/横线（对齐上游 _normalize_code）；畸形/超长码在查库前按同等 404 拒绝。 */
+function normalizeInviteCode(code: string): string {
+  return (code || '').replace(/[\s-]+/g, '').toUpperCase();
+}
+
+function isValidInviteCodeFormat(code: string): boolean {
+  return code.length === INVITE_CODE_LENGTH && [...code].every((ch) => INVITE_CHARS_SET.has(ch));
+}
+
 type Bindings = {
   DB: D1Database;
   JWT_SECRET: string;
   BEECOUNT_DO: DurableObjectNamespace;
   INVITE_SHARE_ORIGIN?: string;
   API_PREFIX?: string;
+  INVITE_RATE_LIMIT_WINDOW_SECONDS?: string | number;
+  INVITE_RATE_LIMIT_MAX_REQUESTS?: string | number;
+  INVITE_IP_RATE_LIMIT_MAX_REQUESTS?: string | number;
+  INVITE_LOCKOUT_WINDOW_SECONDS?: string | number;
+  INVITE_LOCKOUT_MAX_FAILURES?: string | number;
+  INVITE_IP_LOCKOUT_MAX_FAILURES?: string | number;
+  INVITE_LOCKOUT_DURATION_SECONDS?: string | number;
 };
+
+type InviteRateLimitSettings = {
+  windowSeconds: number;
+  userMaxRequests: number;
+  ipMaxRequests: number;
+  lockoutWindowSeconds: number;
+  userMaxFailures: number;
+  ipMaxFailures: number;
+  lockoutDurationSeconds: number;
+};
+
+function envPositiveInt(raw: unknown, fallback: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 1) return Math.floor(parsed);
+  }
+  return fallback;
+}
+
+function inviteRateLimitSettings(env: Bindings): InviteRateLimitSettings {
+  return {
+    windowSeconds: envPositiveInt(env.INVITE_RATE_LIMIT_WINDOW_SECONDS, 60),
+    userMaxRequests: envPositiveInt(env.INVITE_RATE_LIMIT_MAX_REQUESTS, 10),
+    ipMaxRequests: envPositiveInt(env.INVITE_IP_RATE_LIMIT_MAX_REQUESTS, 30),
+    lockoutWindowSeconds: envPositiveInt(env.INVITE_LOCKOUT_WINDOW_SECONDS, 900),
+    userMaxFailures: envPositiveInt(env.INVITE_LOCKOUT_MAX_FAILURES, 10),
+    ipMaxFailures: envPositiveInt(env.INVITE_IP_LOCKOUT_MAX_FAILURES, 30),
+    lockoutDurationSeconds: envPositiveInt(env.INVITE_LOCKOUT_DURATION_SECONDS, 900),
+  };
+}
+
+function inviteClientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  const cfIp = c.req.header('CF-Connecting-IP')?.trim();
+  if (cfIp) return cfIp;
+  const forwarded = c.req.header('X-Forwarded-For')?.split(',')[0]?.trim();
+  if (forwarded) return forwarded;
+  return 'unknown';
+}
+
+type InviteAction = 'preview' | 'accept';
+
+async function checkInviteRequestAllowed(
+  c: any,
+  userId: string,
+  action: InviteAction,
+): Promise<{ decision: InviteRateLimitDecision; clientIp: string; settings: InviteRateLimitSettings }> {
+  const env = c.env as Bindings;
+  const settings = inviteRateLimitSettings(env);
+  const clientIp = inviteClientIp(c);
+  let decision: InviteRateLimitDecision | null = null;
+  const namespace = env.BEECOUNT_DO;
+  if (namespace && typeof namespace.idFromName === 'function') {
+    try {
+      const stub = namespace.get(namespace.idFromName('invite-rate-limit-global'));
+      const resp = await stub.fetch('http://do/invite-rate-limit/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          clientIp,
+          windowSeconds: settings.windowSeconds,
+          userMaxRequests: settings.userMaxRequests,
+          ipMaxRequests: settings.ipMaxRequests,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json<Record<string, unknown>>();
+        if (data && typeof data.allowed === 'boolean') {
+          decision = {
+            allowed: data.allowed,
+            reason: (data.reason as InviteRateLimitDecision['reason']) ?? null,
+            scope: (data.scope as InviteRateLimitDecision['scope']) ?? null,
+            retry_after_seconds: Number(data.retry_after_seconds ?? 0),
+          };
+        }
+      }
+    } catch {
+      decision = null;
+    }
+  }
+  if (!decision) {
+    decision = inviteRateLimiter.checkAndRecordRequest(userId, clientIp, {
+      windowSeconds: settings.windowSeconds,
+      userMaxRequests: settings.userMaxRequests,
+      ipMaxRequests: settings.ipMaxRequests,
+    });
+  }
+  return { decision, clientIp, settings };
+}
+
+async function enforceInviteRateLimit(
+  c: any,
+  userId: string,
+  action: InviteAction,
+): Promise<Response | null> {
+  const { decision, clientIp } = await checkInviteRequestAllowed(c, userId, action);
+  if (decision.allowed) return null;
+  const reason = decision.reason ?? 'rate_limit';
+  const scope = decision.scope ?? 'user';
+  const retryAfter = Math.max(1, Math.floor(decision.retry_after_seconds || 0));
+  serverLogger.warn(
+    'invite.rate_limited',
+    `invite.rate_limited action=${action} reason=${reason} scope=${scope} user=${userId} ip=${clientIp} retry_after=${retryAfter}`,
+  );
+  const detail = reason === 'lockout'
+    ? 'Too many failed invite attempts. Please try again later.'
+    : 'Too many invite requests. Please try again later.';
+  return httpError(c, 429, detail, { 'Retry-After': String(retryAfter) });
+}
+
+async function recordInviteFailure(
+  c: any,
+  userId: string,
+  action: InviteAction,
+): Promise<void> {
+  const env = c.env as Bindings;
+  const settings = inviteRateLimitSettings(env);
+  const clientIp = inviteClientIp(c);
+  let triggered: Array<'user' | 'ip'> = [];
+  let recordedByDo = false;
+  const namespace = env.BEECOUNT_DO;
+  if (namespace && typeof namespace.idFromName === 'function') {
+    try {
+      const stub = namespace.get(namespace.idFromName('invite-rate-limit-global'));
+      const resp = await stub.fetch('http://do/invite-rate-limit/failure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          clientIp,
+          lockoutWindowSeconds: settings.lockoutWindowSeconds,
+          userMaxFailures: settings.userMaxFailures,
+          ipMaxFailures: settings.ipMaxFailures,
+          lockoutDurationSeconds: settings.lockoutDurationSeconds,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json<{ triggered?: Array<'user' | 'ip'> }>();
+        triggered = Array.isArray(data.triggered) ? data.triggered : [];
+        recordedByDo = true;
+      }
+    } catch {
+      recordedByDo = false;
+    }
+  }
+  if (!recordedByDo) {
+    triggered = inviteRateLimiter.recordFailure(userId, clientIp, {
+      lockoutWindowSeconds: settings.lockoutWindowSeconds,
+      userMaxFailures: settings.userMaxFailures,
+      ipMaxFailures: settings.ipMaxFailures,
+      lockoutDurationSeconds: settings.lockoutDurationSeconds,
+    });
+  }
+  for (const scope of triggered) {
+    serverLogger.warn(
+      'invite.lockout.triggered',
+      `invite.lockout.triggered action=${action} scope=${scope} user=${userId} ip=${clientIp} duration=${settings.lockoutDurationSeconds}s`,
+    );
+  }
+}
 
 type Variables = {
   userId: string;
@@ -1479,7 +1663,13 @@ workspaceLedgerRouter.delete('/ledgers/:id/invites/:code', async (c) => {
 workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const inviteCode = c.req.param('code');
+  const limited = await enforceInviteRateLimit(c, userId, 'preview');
+  if (limited) return limited;
+  const inviteCode = normalizeInviteCode(c.req.param('code'));
+  if (!isValidInviteCodeFormat(inviteCode)) {
+    await recordInviteFailure(c, userId, 'preview');
+    return httpError(c, 404, 'Invalid or expired invite');
+  }
 
   const invite = await db
     .prepare(
@@ -1508,15 +1698,8 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
       owner_display_name: string | null;
     }>();
 
-  if (!invite) {
-    return httpError(c, 404, 'Invalid or expired invite');
-  }
-
-  if (invite.used_at) {
-    return httpError(c, 404, 'Invalid or expired invite');
-  }
-
-  if (new Date(invite.expires_at) < new Date()) {
+  if (!invite || invite.used_at || new Date(invite.expires_at) < new Date()) {
+    await recordInviteFailure(c, userId, 'preview');
     return httpError(c, 404, 'Invalid or expired invite');
   }
 
@@ -1553,7 +1736,13 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
 workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const inviteCode = c.req.param('code');
+  const limited = await enforceInviteRateLimit(c, userId, 'accept');
+  if (limited) return limited;
+  const inviteCode = normalizeInviteCode(c.req.param('code'));
+  if (!isValidInviteCodeFormat(inviteCode)) {
+    await recordInviteFailure(c, userId, 'accept');
+    return httpError(c, 404, 'Invalid or expired invite');
+  }
 
   const invite = await db
     .prepare(
@@ -1577,13 +1766,8 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
       owner_user_id: string;
     }>();
 
-  if (!invite) {
-    return httpError(c, 404, 'Invalid or expired invite');
-  }
-  if (invite.used_at) {
-    return httpError(c, 404, 'Invalid or expired invite');
-  }
-  if (new Date(invite.expires_at) < new Date()) {
+  if (!invite || invite.used_at || new Date(invite.expires_at) < new Date()) {
+    await recordInviteFailure(c, userId, 'accept');
     return httpError(c, 404, 'Invalid or expired invite');
   }
   if (invite.owner_user_id === userId) {

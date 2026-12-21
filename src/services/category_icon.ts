@@ -159,3 +159,26 @@ export function resolveCategoryIcon(
 export function needsBackfill(storedIcon: string | null | undefined): boolean {
   return storedIcon === null || storedIcon === undefined || storedIcon.trim() === '';
 }
+
+/** 判断分类图标类型是否为 Material 模式（None / 空串 / 'material'）。
+ *  custom（自定义图片）和 community（社区图标）不依赖 Material 图标名，
+ *  不应按分类名称强填 icon。对齐上游 is_material_icon_type。 */
+export function isMaterialIconType(iconType: unknown): boolean {
+  if (iconType === null || iconType === undefined) return true;
+  if (typeof iconType !== 'string') return false;
+  const normalized = iconType.trim().toLowerCase();
+  return normalized === '' || normalized === 'material';
+}
+
+/** 确保 Material 模式的分类 payload 带有非空 icon（对齐上游 ensure_material_category_icon）：
+ *  - custom / community 等非 Material 类型原样返回；
+ *  - 已有非空字符串 icon（包括显式的 'category'）原样返回；
+ *  - 其余情况按分类名补齐默认 Material 图标。 */
+export function ensureMaterialCategoryIcon<T extends Record<string, unknown>>(payload: T): T {
+  if (!isMaterialIconType(payload.iconType)) return payload;
+  const icon = payload.icon;
+  if (typeof icon === 'string' && icon.trim()) return payload;
+  const rawName = payload.name;
+  const name = typeof rawName === 'string' ? rawName : null;
+  return { ...payload, icon: resolveIconByName(name) };
+}

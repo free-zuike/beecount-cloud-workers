@@ -27,6 +27,7 @@ import { randomUUID } from 'crypto';
 import { hashPassword, verifyPassword } from '../auth';
 import { insertAuditLog } from '../lib/audit';
 import { getRagService } from '../services/rag-refresh';
+import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { httpError } from '../lib/http-error';
 
 // ===========================
@@ -1031,7 +1032,18 @@ adminRouter.post('/backups/restore', zValidator('json', BackupRestoreSchema), as
 
   // 恢复整个账本：账户/分类/标签按 user_id 整体回写，预算按 ledger_id 整体回写
   restoreProjectionEntities(db, 'user_account_projection', (snapshotData as { accounts?: unknown }).accounts, 'DELETE FROM user_account_projection WHERE user_id = ?', userId, { user_id: userId });
-  restoreProjectionEntities(db, 'user_category_projection', (snapshotData as { categories?: unknown }).categories, 'DELETE FROM user_category_projection WHERE user_id = ?', userId, { user_id: userId });
+  const rawCategories = (snapshotData as { categories?: unknown }).categories;
+  const normalizedCategories = Array.isArray(rawCategories)
+    ? rawCategories.map((raw) => {
+        if (!raw || typeof raw !== 'object') return raw;
+        const row = raw as Record<string, unknown>;
+        const normalized = ensureMaterialCategoryIcon({
+          name: row.name, icon: row.icon, iconType: row.icon_type,
+        });
+        return { ...row, icon: normalized.icon };
+      })
+    : rawCategories;
+  restoreProjectionEntities(db, 'user_category_projection', normalizedCategories, 'DELETE FROM user_category_projection WHERE user_id = ?', userId, { user_id: userId });
   restoreProjectionEntities(db, 'user_tag_projection', (snapshotData as { tags?: unknown }).tags, 'DELETE FROM user_tag_projection WHERE user_id = ?', userId, { user_id: userId });
   restoreProjectionEntities(db, 'read_budget_projection', (snapshotData as { budgets?: unknown }).budgets, 'DELETE FROM read_budget_projection WHERE ledger_id = ?', targetLedger.id, { ledger_id: targetLedger.id });
 
