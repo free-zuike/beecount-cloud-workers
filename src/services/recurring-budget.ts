@@ -170,7 +170,7 @@ export async function recurringReserve(
     const rule = data.rule as Record<string, any> | undefined;
     if (!rule || typeof rule !== 'object') continue;
     const tx = (rule.transaction ?? {}) as Record<string, any>;
-    if (rule.enabled === false) continue;
+    if (Object.prototype.hasOwnProperty.call(rule, 'enabled') && !rule.enabled) continue;
     const txType = tx.tx_type === undefined ? 'expense' : tx.tx_type;
     if (txType !== 'expense' || tx.exclude_from_budget) continue;
 

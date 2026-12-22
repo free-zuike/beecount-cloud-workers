@@ -1703,10 +1703,6 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
     return httpError(c, 404, 'Invalid or expired invite');
   }
 
-  if (invite.invited_by === userId) {
-    return httpError(c, 409, 'Cannot accept your own invite');
-  }
-
   await insertAuditLog({
     db, userId, action: 'preview_invite', entityType: 'ledger_invites', entityId: inviteCode,
   });
@@ -1770,28 +1766,29 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
     await recordInviteFailure(c, userId, 'accept');
     return httpError(c, 404, 'Invalid or expired invite');
   }
-  if (invite.owner_user_id === userId) {
-    return httpError(c, 409, 'Cannot accept your own invite');
-  }
 
+  // 对齐上游 accept_invite：已是成员 → 409（不消耗邀请码），再校验自己邀请
   const existingMember = await db
     .prepare('SELECT user_id FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
     .bind(invite.ledger_id, userId)
     .first();
-
   if (existingMember) {
-    const cnt = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
-    const li = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
-    return c.json({ ledger_external_id: invite.external_id, ledger_name: invite.ledger_name, ledger_currency: li?.currency ?? 'CNY', role: invite.target_role, member_count: (cnt?.cnt ?? 0) });
+    return httpError(c, 409, 'Already a member of this ledger');
+  }
+  if (invite.invited_by === userId) {
+    return httpError(c, 409, 'Cannot accept your own invite');
   }
 
-  // 对齐原版 accept_invite：成员上限（_MEMBER_LIMIT=5）在 accept 时强制执行
+  // 对齐原版 accept_invite：成员上限（_MEMBER_LIMIT=5）与目标角色校验
   const memberCount = await db
     .prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?')
     .bind(invite.ledger_id)
     .first<{ cnt: number }>();
   if ((memberCount?.cnt ?? 0) >= 5) {
     return httpError(c, 409, 'Ledger has reached the 5-member limit');
+  }
+  if (invite.target_role !== 'editor') {
+    return httpError(c, 409, `Unsupported invite role: ${invite.target_role}`);
   }
 
   // 并发保护：try-catch 捕获 UNIQUE 约束冲突
@@ -1802,9 +1799,7 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
       .run();
   } catch (err) {
     if ((err as Error).message?.includes('UNIQUE')) {
-      const cnt = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
-      const li = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
-      return c.json({ ledger_external_id: invite.external_id, ledger_name: invite.ledger_name, ledger_currency: li?.currency ?? 'CNY', role: invite.target_role, member_count: (cnt?.cnt ?? 0) });
+      return httpError(c, 409, 'Already a member of this ledger');
     }
     throw err;
   }
@@ -1816,12 +1811,26 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
   const updatedCount = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
   const ledgerInfo = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
 
-  // WS 广播 member_change
+  // WS 广播 member_change（对齐上游 joined payload）
   try {
+    const selfInfo = await db
+      .prepare('SELECT u.email, p.display_name FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id WHERE u.id = ?')
+      .bind(userId)
+      .first<{ email: string | null; display_name: string | null }>();
+    const displayName = selfInfo?.display_name
+      || (selfInfo?.email ? selfInfo.email.split('@')[0] : '')
+      || 'Unknown';
     const members = await db.prepare('SELECT user_id FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).all<{ user_id: string }>();
     const { getWsManager } = await import('../lib/ws-manager');
     for (const m of members.results) {
-      await getWsManager().broadcastToUser(m.user_id, { type: 'member_change', ledgerId: invite.external_id, changeType: 'added', userId });
+      await getWsManager().broadcastToUser(m.user_id, {
+        type: 'member_change',
+        ledgerId: invite.external_id,
+        changeType: 'joined',
+        userId,
+        displayName,
+        role: invite.target_role,
+      });
     }
   } catch {}
 

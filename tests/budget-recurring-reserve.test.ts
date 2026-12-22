@@ -93,11 +93,39 @@ function insertRule(args: {
   return { id, data };
 }
 
-async function usage(params = '') {
+async function usage(params = '', usageDb: D1Database = db) {
   const res = await app.request(`/api/v1/read/ledgers/${LEDGER}/budgets/usage${params}`, {}, {
-    DB: db, JWT_SECRET: 'x',
+    DB: usageDb, JWT_SECRET: 'x',
   } as never);
   return { status: res.status, body: await res.json() as Record<string, any> };
+}
+
+/** 包装 D1：在 recurringReserve 读取规则表的瞬间模拟调度器落账并推进游标。 */
+function makePostingHookDb(d1: D1Database, onSchedulesQuery: () => void): D1Database {
+  let triggered = false;
+  return {
+    prepare(sql: string) {
+      const stmt = d1.prepare(sql);
+      const isSchedulesQuery = sql.includes('SELECT status, data_json FROM mcp_state_records');
+      let bound: unknown[] = [];
+      const wrapper = {
+        bind(...args: unknown[]) { bound = args; return wrapper; },
+        async run() { return (stmt.bind(...bound) as any).run(); },
+        async first() { return (stmt.bind(...bound) as any).first(); },
+        async all() {
+          if (isSchedulesQuery && !triggered) {
+            triggered = true;
+            onSchedulesQuery();
+          }
+          return (stmt.bind(...bound) as any).all();
+        },
+      };
+      return wrapper as unknown as D1PreparedStatement;
+    },
+    async batch(stmts: unknown[]) {
+      return (d1 as any).batch(stmts);
+    },
+  } as unknown as D1Database;
 }
 
 describe('预算用量周期支出预留（移植上游 test_budget_recurring_reserve.py）', () => {
@@ -129,6 +157,35 @@ describe('预算用量周期支出预留（移植上游 test_budget_recurring_re
     const nextDue = occurrence(data, 1);
     sqlite.prepare("UPDATE mcp_state_records SET data_json = ?, next_due_at = ? WHERE kind = 'recurring_rule'")
       .run(JSON.stringify(data), nextDue);
+
+    const after = await usage('?include_recurring=true');
+    expect(after.body.items[0].used).toBe(100);
+    expect(after.body.recurring_reserve).toBe(0);
+    expect(after.body.recurring_reserve_items).toEqual([]);
+  });
+
+  it('用量 SUM 与 reserve 之间调度器落账/推进游标 → 撤回估算避免混快照', async () => {
+    insertRule({ name: '订阅', amount: 100, startsAtLocal: '2026-12-18T00:00:00', dayOfMonth: 18 });
+    const hooked = makePostingHookDb(db, () => {
+      // 模拟 execute_due_rules：写入本期交易并把规则游标推进到下一周期
+      sqlite.prepare(
+        `INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, exclude_from_stats, exclude_from_budget, native_amount)
+         VALUES ('ledger-i', 'tx-posted-midflight', ?, 'expense', 100, '2026-12-18T00:00:00Z', 0, 0, 100)`
+      ).run(USER);
+      const ruleRow = sqlite.prepare("SELECT id, data_json FROM mcp_state_records WHERE kind = 'recurring_rule'").get() as { id: string; data_json: string };
+      const data = JSON.parse(ruleRow.data_json);
+      data.next_index = 1;
+      const nextDue = occurrence(data, 1);
+      sqlite.prepare('UPDATE mcp_state_records SET data_json = ?, next_due_at = ? WHERE id = ?')
+        .run(JSON.stringify(data), nextDue, ruleRow.id);
+    });
+
+    const during = await usage('?include_recurring=true', hooked);
+    expect(during.status).toBe(200);
+    // SUM 期间还没看到这笔交易，reserve 期间游标已推进：必须撤回估算
+    expect(during.body.items[0].used).toBe(0);
+    expect(during.body.recurring_reserve).toBeNull();
+    expect(during.body.recurring_reserve_items).toBeNull();
 
     const after = await usage('?include_recurring=true');
     expect(after.body.items[0].used).toBe(100);

@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { newSyncId } from '../lib/sync-id';
 import { parseCsvText, detectSourceFormat, suggestMapping } from '../services/import_data/parser';
-import { applyMapping } from '../services/import_data/transformer';
+import { applyMappingDetailed } from '../services/import_data/transformer';
 import { buildExistingSets, computeEntityDiffStats, computeStats } from '../services/import_data/stats';
 import {
   categoryEntityKey,
@@ -25,7 +25,13 @@ import {
   collectNewCategories,
   collectNewTags,
 } from '../services/import_data/entities';
-import type { ImportFieldMapping, ImportData, ImportTransaction } from '../services/import_data/schema';
+import type {
+  ImportFieldMapping,
+  ImportData,
+  ImportTransaction,
+  ImportError,
+  ParseWarning,
+} from '../services/import_data/schema';
 import { makeDefaultMapping, isMappingComplete } from '../services/import_data/schema';
 import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
@@ -157,6 +163,47 @@ function mappingToPayload(m: ImportFieldMapping): Record<string, unknown> {
     expense_is_negative: m.expenseIsNegative,
     tz_offset_minutes: m.tzOffsetMinutes,
   };
+}
+
+async function importTargetLedgerAccessible(
+  db: D1Database,
+  userId: string,
+  ledgerExternalId: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT l.id FROM ledgers l
+       WHERE l.external_id = ?
+         AND (l.user_id = ? OR l.id IN (SELECT ledger_id FROM ledger_members WHERE user_id = ?))
+       LIMIT 1`
+    )
+    .bind(ledgerExternalId, userId, userId)
+    .first();
+  return Boolean(row);
+}
+
+function importLedgerNotFound(c: any) {
+  return c.json({
+    ...httpErrorPayload(404, 'Request failed', c.req.header('cf-ray') || ''),
+    error_code: 'IMPORT_LEDGER_NOT_FOUND',
+  }, 404);
+}
+
+function serializeParseErrors(errors: ImportError[]) {
+  return errors.slice(0, 50).map(e => ({
+    code: e.code,
+    row_number: e.rowNumber,
+    field_name: e.fieldName ?? null,
+    message: e.message,
+  }));
+}
+
+function serializeParseWarnings(warnings: ParseWarning[]) {
+  return warnings.slice(0, 50).map(w => ({
+    code: w.code,
+    row_number: w.rowNumber,
+    message: w.message,
+  }));
 }
 
 function buildTxPayload(
@@ -312,7 +359,10 @@ importRouter.post('/upload', async (c) => {
   }
 
   // 读取前端的 target_ledger_id（原版 Python 支持从 formData 获取）
-  const formTargetLedgerId = (formData.get('target_ledger_id') as string) || null;
+  const rawTargetLedgerId = formData.get('target_ledger_id');
+  const formTargetLedgerId = typeof rawTargetLedgerId === 'string' && rawTargetLedgerId.trim()
+    ? rawTargetLedgerId.trim()
+    : null;
   // 客户端本地时区相对 UTC 的分钟偏移（东为正，UTC+8 = 480）— issue #314
   const formTzOffset = (formData.get('tz_offset_minutes') as string) || null;
 
@@ -381,6 +431,11 @@ importRouter.post('/upload', async (c) => {
     }, 413);
   }
 
+  // 对齐上游 upload：显式指定目标账本时校验可访问（owner 或共享成员）
+  if (formTargetLedgerId && !(await importTargetLedgerAccessible(db, userId, formTargetLedgerId))) {
+    return importLedgerNotFound(c);
+  }
+
   // 把客户端时区偏移写进 suggested_mapping — sample_transactions / 后续
   // preview / execute 全程继承（对齐原版 endpoints.py upload）
   if (formTzOffset !== null && formTzOffset !== '') {
@@ -406,7 +461,9 @@ importRouter.post('/upload', async (c) => {
   await saveSession(c.env, userId, session);
 
   // Apply mapping to get sample transactions
-  const sampleTxs = applyMapping(importData.rows, importData.suggestedMapping);
+  const mappingResult = applyMappingDetailed(importData.rows, importData.suggestedMapping);
+  const sampleTxs = mappingResult.txs;
+  const parseWarnings = [...importData.parseWarnings, ...mappingResult.warnings];
   const sampleTransactions = sampleTxs.slice(0, 10).map(tx => ({
     tx_type: tx.txType,
     amount: String(tx.amount),
@@ -461,7 +518,7 @@ importRouter.post('/upload', async (c) => {
     dedup_strategy: 'skip_duplicates',
     auto_tag_names: [],
     stats: {
-      total_rows: importData.rows.length,
+      total_rows: sampleTxs.length,
       time_range_start: timeMin ? timeMin.slice(0, 10) : null,
       time_range_end: timeMax ? timeMax.slice(0, 10) : null,
       total_signed_amount: String(incomeTotal - expenseTotal),
@@ -485,12 +542,12 @@ importRouter.post('/upload', async (c) => {
         matched_names: entityDiffs.tags.matchedNames,
       },
       skipped_dedup: skippedDedup,
-      parse_errors: [],
-      parse_errors_total: 0,
-      parse_warnings: importData.parseWarnings,
-      parse_warnings_total: importData.parseWarnings.length,
+      parse_errors: serializeParseErrors(mappingResult.errors),
+      parse_errors_total: mappingResult.errors.length,
+      parse_warnings: serializeParseWarnings(parseWarnings),
+      parse_warnings_total: parseWarnings.length,
     },
-    sample_rows: importData.rows.slice(0, 10).map(r => r.cells),
+    sample_rows: importData.rows.slice(0, 5).map(r => r.cells),
     sample_transactions: sampleTransactions,
   });
 });
@@ -513,10 +570,17 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
   const dedupStrategy = req.dedup_strategy ?? session.dedupStrategy;
   const autoTagNames = req.auto_tag_names ?? session.autoTagNames;
 
+  // 对齐上游 preview：指定目标账本时校验可访问
+  if (targetLedgerId && !(await importTargetLedgerAccessible(db, userId, targetLedgerId))) {
+    return importLedgerNotFound(c);
+  }
+
   console.log('[IMPORT] Preview targetLedgerId:', targetLedgerId, 'req:', req.target_ledger_id, 'session:', session.targetLedgerId);
 
   // Apply mapping
-  const txs = applyMapping(session.data.rows, mapping);
+  const mappingResult = applyMappingDetailed(session.data.rows, mapping);
+  const txs = mappingResult.txs;
+  const parseWarnings = [...session.data.parseWarnings, ...mappingResult.warnings];
 
   // Compute stats
   let existing = {
@@ -575,11 +639,12 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
       categories: { new_names: entityDiffs.categories.newNames, matched_names: entityDiffs.categories.matchedNames },
       tags: { new_names: entityDiffs.tags.newNames, matched_names: entityDiffs.tags.matchedNames },
       skipped_dedup: stats.duplicateCount,
-      parse_errors: [],
-      parse_errors_total: 0,
-      parse_warnings: session.data.parseWarnings,
-      parse_warnings_total: session.data.parseWarnings.length,
+      parse_errors: serializeParseErrors(mappingResult.errors),
+      parse_errors_total: mappingResult.errors.length,
+      parse_warnings: serializeParseWarnings(parseWarnings),
+      parse_warnings_total: parseWarnings.length,
     },
+    sample_rows: session.data.rows.slice(0, 5).map(r => r.cells),
     sample_transactions: txs.slice(0, 10).map(tx => ({
       tx_type: tx.txType,
       amount: String(tx.amount),
@@ -641,6 +706,29 @@ importRouter.post('/:token/execute', async (c) => {
     }, 404);
   }
 
+  // Apply mapping（对齐上游：存在行级解析错误时返回 SSE error，不开始写入事务）
+  const mappingResult = applyMappingDetailed(session.data.rows, mapping);
+  if (mappingResult.errors.length > 0) {
+    const first = mappingResult.errors[0];
+    const errorPayload = JSON.stringify({
+      code: first.code,
+      row_number: first.rowNumber,
+      field_name: first.fieldName ?? null,
+      message: first.message,
+      raw_line: (first.rawLine ?? '').slice(0, 300),
+      total_errors: mappingResult.errors.length,
+    });
+    return new Response(`event: error\ndata: ${errorPayload}\n\n`, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  }
+  const txs = mappingResult.txs;
+
   // Mark as executing
   session.status = 'executing';
   session.mapping = mapping;
@@ -648,9 +736,6 @@ importRouter.post('/:token/execute', async (c) => {
   session.dedupStrategy = dedupStrategy;
   session.autoTagNames = autoTagNames;
   await saveSession(c.env, userId, session);
-
-  // Apply mapping
-  const txs = applyMapping(session.data.rows, mapping);
 
   // Get existing sets for dedup
   const existing = await buildExistingSets(db, targetLedgerId);
@@ -692,7 +777,8 @@ importRouter.post('/:token/execute', async (c) => {
         }>()).results.map((row) => ({
           syncId: String(row.sync_id ?? ''),
           name: String(row.name ?? '').trim(),
-          kind: String(row.kind ?? '').trim(),
+          // 对齐 snapshot_iter.ensure_snapshot_v2：空 kind 的旧分类按 expense 规范化
+          kind: String(row.kind ?? '').trim() || 'expense',
           level: row.level,
           parentSyncId: row.parent_sync_id ? String(row.parent_sync_id) : null,
           parentName: row.parent_name ? String(row.parent_name) : null,
@@ -736,13 +822,8 @@ importRouter.post('/:token/execute', async (c) => {
         const newCategories = collectNewCategories(txs, existing.categoryKeys);
         newCategoriesCount = newCategories.length;
         const categorySeenKeys = new Set<string>();
-        for (const key of existing.categoryKeys) {
-          const sep = key.indexOf('\u0000');
-          if (sep >= 0) {
-            categorySeenKeys.add(categoryEntityKey(key.slice(0, sep).toLowerCase(), key.slice(sep + 1)));
-          } else {
-            categorySeenKeys.add(key);
-          }
+        for (const row of categoryRows) {
+          if (row.name) categorySeenKeys.add(categoryEntityKey(row.name.toLowerCase(), row.kind));
         }
         for (let i = 0; i < newCategories.length; i++) {
           const spec = newCategories[i];
@@ -1036,8 +1117,11 @@ importRouter.post('/:token/execute', async (c) => {
           serverLogger.warn('import.execute', `audit log failed: ${auditErr instanceof Error ? auditErr.message : String(auditErr)}`);
         }
 
+        // 对齐上游：成功完成后 consume token（后续 preview/execute 返回 410）
+        try {
+          await deleteSession(c.env, userId, token);
+        } catch { /* ignore token cleanup errors */ }
         session.status = 'done';
-        await saveSession(c.env, userId, session);
 
         sendEvent('complete', {
           created_tx_count: imported,

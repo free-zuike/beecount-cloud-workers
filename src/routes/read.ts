@@ -1693,6 +1693,12 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
   const currentMonth = periodStart.toISOString();
   const nextMonth = periodEnd.toISOString();
 
+  // 对齐上游 list_budgets_usage：先截取规则游标快照，再查预算用量 SUM；
+  // 若 SUM 到 recurring_reserve 之间调度器落账/推进游标，末尾比对会撤回估算。
+  const cursorBefore = includeRecurring
+    ? await reserveCursor(db, ledger.id, periodEnd)
+    : null;
+
   const budgets = await db
     .prepare('SELECT sync_id, budget_type, category_sync_id, amount, period FROM read_budget_projection WHERE ledger_id = ?')
     .bind(ledger.id)
@@ -1761,7 +1767,6 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
 
   const items = usage.map(u => ({ budget_id: u.budget_id, used: u.spent_amount }));
   if (includeRecurring) {
-    const cursorBefore = await reserveCursor(db, ledger.id, periodEnd);
     let estimate = await recurringReserve(db, ledger, periodStart, periodEnd, usageTz);
     const cursorAfter = await reserveCursor(db, ledger.id, periodEnd);
     // 读取 SUM 与规则之间若调度器刚好落账/推进游标，撤回估算避免混快照。

@@ -243,6 +243,20 @@ describe('邀请码 preview/accept 端点限流与锁定（移植上游）', () 
     expect(Number(locked.headers.get('Retry-After'))).toBe(900);
   });
 
+  it('preview 自己邀请不再 409；已是成员接受活跃邀请返回 409 且不消耗该邀请', async () => {
+    await seedInvite(OWNER, 'own-ledger', 'ABC234');
+    await seedInvite(OWNER, 'own-ledger', 'DEF234');
+    // 对齐上游 preview：不做 invited_by == current_user 拦截
+    expect((await req(OWNER, '/api/v1/invites/ABC234/preview')).status).toBe(200);
+
+    expect((await req(LEGIT, '/api/v1/invites/ABC234/accept')).status).toBe(200);
+    const again = await req(LEGIT, '/api/v1/invites/DEF234/accept');
+    expect(again.status).toBe(409);
+    expect((await again.json() as any).detail).toContain('Already a member');
+    const row = sqlite.prepare('SELECT used_at FROM ledger_invites WHERE code = ?').get('DEF234') as { used_at: string | null };
+    expect(row.used_at).toBeNull();
+  });
+
   it('支持格式化/小写邀请码归一化；环境变量可覆盖阈值', async () => {
     await seedInvite(OWNER, 'cfg-ledger', 'ABC234');
     const env = { INVITE_LOCKOUT_MAX_FAILURES: '2', INVITE_RATE_LIMIT_MAX_REQUESTS: '100' };

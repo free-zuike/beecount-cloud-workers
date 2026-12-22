@@ -370,6 +370,71 @@ describe('导入 execute 自动创建缺失实体', () => {
     expect(stages).toContainEqual({ stage: 'transactions', done: 4, total: 4, skipped: 0 });
   });
 
+  it('缺失分类父子同文件创建：父先于子并带默认图标，交易关联子分类', async () => {
+    const csv = '类型,金额,时间,分类,子分类,账户,备注\n'
+      + '支出,35.00,2026-05-01 12:30,餐饮,午餐,招行,午饭\n';
+    const up = await upload(csv);
+    const pv = await preview(up.import_token);
+    expect(pv.sample_transactions[0]).toMatchObject({
+      category_name: '午餐', parent_category_name: '餐饮',
+    });
+    const { text, events } = await execute(up.import_token);
+    expect(text).not.toContain('event: error');
+    expect(events.find(e => e.event === 'complete')?.data.created_tx_count).toBe(1);
+
+    const categories = sqlite.prepare(
+      `SELECT sync_id, name, kind, level, icon, parent_name, parent_sync_id, source_change_id
+       FROM user_category_projection WHERE user_id = ?`
+    ).all(USER) as Array<Record<string, any>>;
+    const parent = categories.find(c => c.name === '餐饮');
+    const child = categories.find(c => c.name === '午餐');
+    expect(categories).toHaveLength(2);
+    expect(parent).toMatchObject({
+      kind: 'expense', level: 1, icon: 'restaurant', parent_name: null, parent_sync_id: null,
+    });
+    expect(child).toMatchObject({
+      kind: 'expense', level: 2, icon: 'restaurant',
+      parent_name: '餐饮', parent_sync_id: parent?.sync_id,
+    });
+    expect(Number(parent?.source_change_id)).toBeLessThan(Number(child?.source_change_id));
+
+    const tx = sqlite.prepare(
+      "SELECT category_sync_id, category_name, account_name FROM read_tx_projection WHERE ledger_id = ?"
+    ).get(LEDGER_ID) as Record<string, any>;
+    expect(tx).toMatchObject({
+      category_sync_id: child?.sync_id, category_name: '午餐', account_name: '招行',
+    });
+  });
+
+  it('映射不完整或行字段非法：预览返回 parse_errors，execute 返回 SSE error 且不写库', async () => {
+    const up = await upload('类型,金额,时间,分类\n支出,abc,2026-05-01,餐饮\n');
+    expect(up.stats.parse_errors_total).toBe(1);
+    expect(up.stats.parse_errors[0]).toMatchObject({
+      code: 'PARSE_INVALID_FIELD', row_number: 2, field_name: 'amount',
+    });
+    const ex = await execute(up.import_token);
+    const err = ex.events.find(e => e.event === 'error');
+    expect(err?.data).toMatchObject({
+      code: 'PARSE_INVALID_FIELD', row_number: 2, field_name: 'amount', total_errors: 1,
+    });
+    const row = sqlite.prepare('SELECT COUNT(*) AS c FROM read_tx_projection').get() as { c: number };
+    expect(row.c).toBe(0);
+
+    // 必填映射缺失 → PARSE_MAPPING_INCOMPLETE，execute 同样返回 SSE error
+    const up2 = await upload('类型,金额,时间,分类\n支出,10,2026-05-01,餐饮\n');
+    const pv2 = await preview(up2.import_token, {
+      mapping: { amount: '金额', happened_at: '时间', category_name: '分类' },
+    });
+    expect(pv2.stats.parse_errors_total).toBe(1);
+    expect(pv2.stats.parse_errors[0]).toMatchObject({
+      code: 'PARSE_MAPPING_INCOMPLETE', row_number: 0, field_name: null,
+    });
+    const ex2 = await execute(up2.import_token);
+    expect(ex2.events.find(e => e.event === 'error')?.data).toMatchObject({
+      code: 'PARSE_MAPPING_INCOMPLETE', row_number: 0, total_errors: 1,
+    });
+  });
+
   it('交易写入失败时整体回滚已创建的账户/分类/标签/交易与 SyncChange', async () => {
     sqlite.exec(`
       CREATE TRIGGER fail_boom BEFORE INSERT ON read_tx_projection

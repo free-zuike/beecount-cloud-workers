@@ -3,23 +3,37 @@
  * 将 ParsedRow + ImportFieldMapping → ImportTransaction[]
  */
 
-import type { ParsedRow, ImportFieldMapping, ImportTransaction } from './schema';
+import type {
+  ParsedRow,
+  ImportFieldMapping,
+  ImportTransaction,
+  ImportError,
+  ParseWarning,
+} from './schema';
 import { isMappingComplete } from './schema';
 
-function parseAmount(value: string, stripCurrency: boolean): number {
+export interface ApplyMappingResult {
+  txs: ImportTransaction[];
+  errors: ImportError[];
+  warnings: ParseWarning[];
+}
+
+/** 对齐上游 _parse_amount：严格数字解析；返回 null 表示非法金额。 */
+function parseAmount(
+  value: string,
+  stripCurrency: boolean,
+): { amount: number; isNegative: boolean } | null {
   let cleaned = (value || '').trim();
-  if (!cleaned) return 0;
+  if (!cleaned) return null;
+  const isNegative = cleaned.startsWith('-') || cleaned.startsWith('−');
   if (stripCurrency) {
-    cleaned = cleaned.replace(/[￥¥$€£,，\s]/g, '');
-  }
-  // 括号负数
-  if (cleaned.startsWith('(') && cleaned.endsWith(')')) {
-    cleaned = '-' + cleaned.slice(1, -1);
+    cleaned = cleaned.replace(/[¥￥$€£,\s]/g, '');
   }
   cleaned = cleaned.replace(/−/g, '-'); // U+2212 → ASCII '-'
-  const num = parseFloat(cleaned);
-  if (isNaN(num)) return 0;
-  return num;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(cleaned)) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return null;
+  return { amount: num, isNegative };
 }
 
 // 候选时间格式 — 对齐原版 transformer.py _DATETIME_CANDIDATES
@@ -119,91 +133,185 @@ function toIso(p: DateParts, tzOffset: number | null | undefined): string {
   return new Date(ms).toISOString();
 }
 
-function parseDate(value: string, format?: string | null, tzOffset?: number | null): string {
+/** 对齐上游 _parse_datetime：无法解析返回 null（不静默退化成当前时间）。 */
+function parseDateValue(
+  value: string,
+  format?: string | null,
+  tzOffset?: number | null,
+): string | null {
   const cleaned = (value || '').trim();
-  if (!cleaned) return new Date().toISOString();
+  if (!cleaned) return null;
 
   if (format) {
     const p = parseWithFormat(cleaned, format);
+    return p ? toIso(p, tzOffset) : null;
+  }
+  for (const f of AUTO_DATETIME_FORMATS) {
+    const p = parseWithFormat(cleaned, f);
     if (p) return toIso(p, tzOffset);
-  } else {
-    for (const f of AUTO_DATETIME_FORMATS) {
-      const p = parseWithFormat(cleaned, f);
-      if (p) return toIso(p, tzOffset);
-    }
   }
   // 兜底:fromisoformat 变体(如带 +08:00 偏移的完整 ISO)
-  try {
-    const d = new Date(cleaned);
-    if (!isNaN(d.getTime())) return d.toISOString();
-  } catch { /* ignore */ }
-  return new Date(cleaned).toISOString();
+  if (/[T\s]/.test(cleaned)) {
+    try {
+      const d = new Date(cleaned);
+      if (!isNaN(d.getTime())) return d.toISOString();
+    } catch { /* ignore */ }
+  }
+  return null;
 }
 
-function inferTxType(value: string): 'expense' | 'income' | 'transfer' {
-  const lower = (value || '').trim().toLowerCase();
-  if (['收入', 'income', 'in', '收入', '入账', '收款', '转入'].some(s => lower.includes(s))) return 'income';
-  if (['转账', 'transfer', '转出', '转帐'].some(s => lower.includes(s))) return 'transfer';
-  return 'expense';
+const TYPE_EXPENSE = new Set(['expense', '支出', '消费', '出', '-', '支']);
+const TYPE_INCOME = new Set(['income', '收入', '收', '+', '入']);
+const TYPE_TRANSFER = new Set(['transfer', '转账', '转出转入', '转']);
+
+/** 对齐上游 _parse_tx_type：精确集合 → 子串 fallback；空值仅在 expenseIsNegative 时默认 expense。 */
+function parseTxType(
+  value: string,
+  expenseIsNegative: boolean,
+): 'expense' | 'income' | 'transfer' | null {
+  const raw = (value || '').trim();
+  if (!raw) return expenseIsNegative ? 'expense' : null;
+  const s = raw.toLowerCase();
+  if (TYPE_EXPENSE.has(s)) return 'expense';
+  if (TYPE_INCOME.has(s)) return 'income';
+  if (TYPE_TRANSFER.has(s)) return 'transfer';
+  for (const kw of ['支出', 'expense', '消费']) {
+    if (s.includes(kw)) return 'expense';
+  }
+  for (const kw of ['收入', 'income']) {
+    if (s.includes(kw)) return 'income';
+  }
+  for (const kw of ['转账', 'transfer']) {
+    if (s.includes(kw)) return 'transfer';
+  }
+  return null;
 }
 
-export function applyMapping(rows: ParsedRow[], mapping: ImportFieldMapping): ImportTransaction[] {
-  // 必填字段没全 map → 所有行失败,返回空(对齐原版 required_complete 检查)
-  if (!isMappingComplete(mapping)) return [];
+function pythonRepr(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+}
 
-  return rows.map(row => {
-    const cells = row.cells;
-    const get = (field: string | null) => field ? (cells[field] ?? '') : '';
+function transformRow(
+  row: ParsedRow,
+  mapping: ImportFieldMapping,
+): { tx?: ImportTransaction; error?: ImportError } {
+  const cells = row.cells;
+  const get = (field: string | null) => field ? (cells[field] ?? '') : '';
 
-    let txType = mapping.txType ? inferTxType(get(mapping.txType)) : 'expense';
-    let amount = mapping.amount ? parseAmount(get(mapping.amount), mapping.stripCurrencySymbols) : 0;
-    // 对齐原版符号语义:expense_is_negative 时负数→expense + 取绝对值;
-    // 未开启时负数一律视为支出并取绝对值(transfer 除外)
-    if (mapping.expenseIsNegative) {
-      if (amount < 0) { txType = 'expense'; amount = -amount; }
-    } else if (amount < 0) {
-      amount = -amount;
-      if (txType !== 'transfer') txType = 'expense';
-    }
-    const happenedAt = mapping.happenedAt ? parseDate(get(mapping.happenedAt), mapping.datetimeFormat, mapping.tzOffsetMinutes) : new Date().toISOString();
-    const opt = (field: string | null): string | null => {
-      if (!field) return null;
-      const value = get(field).trim();
-      return value || null;
-    };
-    const categoryValue = opt(mapping.categoryName);
-    const subcategoryValue = opt(mapping.subcategoryName);
-    const accountName = opt(mapping.accountName);
-    const fromAccountName = opt(mapping.fromAccountName);
-    const toAccountName = opt(mapping.toAccountName);
-    const note = opt(mapping.note);
-    // 对齐上游 transformer.py：币种值须像 ISO code（3-8 位字母）才被采纳，否则回落
-    // 为 None（账本基础币种）；采纳时大写。非字母/位数不符（如"人民币"、"CNY1"、"US"）
-    // 一律丢弃。
-    const rawCurrency = opt(mapping.currency);
-    const currencyCode =
-      rawCurrency && /^[A-Za-z]{3,8}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : null;
-
-    // Tags: 可以多列合并
-    const tagNames: string[] = [];
-    for (const tagField of mapping.tags) {
-      const val = get(tagField);
-      if (val) {
-        tagNames.push(...val.split(/[,，、;；]/).map(t => t.trim()).filter(Boolean));
-      }
-    }
-
-    // 对齐上游：category_name 是一级分类，subcategory_name 是二级叶子；
-    // 有 sub 时交易记 sub 为 leaf、category 为 parent；只有 category 时记 leaf。
-    const finalCategory = subcategoryValue ?? categoryValue;
-    const finalParent = subcategoryValue ? categoryValue : null;
-
-    // 转账时优先使用 from/to
-    const finalFrom = txType === 'transfer' ? (fromAccountName || accountName) : null;
-    const finalTo = txType === 'transfer' ? toAccountName : null;
-    const finalAccount = txType !== 'transfer' ? accountName : null;
-
+  const rawType = mapping.txType ? (get(mapping.txType) || '').trim() : '';
+  let txType = parseTxType(rawType, mapping.expenseIsNegative);
+  if (txType === null) {
     return {
+      error: {
+        code: 'PARSE_INVALID_FIELD',
+        rowNumber: row.rowNumber,
+        fieldName: 'tx_type',
+        message: `unrecognized tx_type ${pythonRepr(rawType)}`,
+        rawLine: row.rawLine,
+      },
+    };
+  }
+
+  const rawAmount = mapping.amount ? (get(mapping.amount) || '').trim() : '';
+  if (!rawAmount) {
+    return {
+      error: {
+        code: 'PARSE_MISSING_REQUIRED',
+        rowNumber: row.rowNumber,
+        fieldName: 'amount',
+        message: 'amount is empty',
+        rawLine: row.rawLine,
+      },
+    };
+  }
+  const parsedAmount = parseAmount(rawAmount, mapping.stripCurrencySymbols);
+  if (parsedAmount === null) {
+    return {
+      error: {
+        code: 'PARSE_INVALID_FIELD',
+        rowNumber: row.rowNumber,
+        fieldName: 'amount',
+        message: `invalid amount ${pythonRepr(rawAmount)}`,
+        rawLine: row.rawLine,
+      },
+    };
+  }
+  let amount = parsedAmount.amount;
+  // 对齐原版符号语义:expense_is_negative 时负数(原始带负号)→expense + 取绝对值;
+  // 未开启时负数一律视为支出并取绝对值(transfer 除外)
+  if (mapping.expenseIsNegative) {
+    if (parsedAmount.isNegative) txType = 'expense';
+    amount = Math.abs(amount);
+  } else if (amount < 0) {
+    amount = -amount;
+    if (txType !== 'transfer') txType = 'expense';
+  }
+
+  const rawDt = mapping.happenedAt ? (get(mapping.happenedAt) || '').trim() : '';
+  if (!rawDt) {
+    return {
+      error: {
+        code: 'PARSE_MISSING_REQUIRED',
+        rowNumber: row.rowNumber,
+        fieldName: 'happened_at',
+        message: 'happened_at is empty',
+        rawLine: row.rawLine,
+      },
+    };
+  }
+  const happenedAt = parseDateValue(rawDt, mapping.datetimeFormat, mapping.tzOffsetMinutes);
+  if (!happenedAt) {
+    return {
+      error: {
+        code: 'PARSE_INVALID_FIELD',
+        rowNumber: row.rowNumber,
+        fieldName: 'happened_at',
+        message: `could not parse datetime ${pythonRepr(rawDt)}`,
+        rawLine: row.rawLine,
+      },
+    };
+  }
+
+  const opt = (field: string | null): string | null => {
+    if (!field) return null;
+    const value = get(field).trim();
+    return value || null;
+  };
+  const categoryValue = opt(mapping.categoryName);
+  const subcategoryValue = opt(mapping.subcategoryName);
+  const accountName = opt(mapping.accountName);
+  const fromAccountName = opt(mapping.fromAccountName);
+  const toAccountName = opt(mapping.toAccountName);
+  const note = opt(mapping.note);
+  // 对齐上游 transformer.py：币种值须像 ISO code（3-8 位字母）才被采纳，否则回落
+  // 为 None（账本基础币种）；采纳时大写。非字母/位数不符（如"人民币"、"CNY1"、"US"）
+  // 一律丢弃。
+  const rawCurrency = opt(mapping.currency);
+  const currencyCode =
+    rawCurrency && /^[A-Za-z]{3,8}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : null;
+
+  // Tags: 可以多列合并（同上游跨列/列内去重且保序）
+  const tagNames: string[] = [];
+  for (const tagField of mapping.tags) {
+    const val = get(tagField);
+    if (!val) continue;
+    for (const piece of val.split(/[,，、;；]/).map(t => t.trim()).filter(Boolean)) {
+      if (!tagNames.includes(piece)) tagNames.push(piece);
+    }
+  }
+
+  // 对齐上游：category_name 是一级分类，subcategory_name 是二级叶子；
+  // 有 sub 时交易记 sub 为 leaf、category 为 parent；只有 category 时记 leaf。
+  const finalCategory = subcategoryValue ?? categoryValue;
+  const finalParent = subcategoryValue ? categoryValue : null;
+
+  // 转账时优先使用 from/to
+  const finalFrom = txType === 'transfer' ? (fromAccountName || accountName) : null;
+  const finalTo = txType === 'transfer' ? toAccountName : null;
+  const finalAccount = txType !== 'transfer' ? accountName : null;
+
+  return {
+    tx: {
       txType,
       amount,
       happenedAt,
@@ -217,6 +325,41 @@ export function applyMapping(rows: ParsedRow[], mapping: ImportFieldMapping): Im
       tagNames,
       sourceRowNumber: row.rowNumber,
       sourceRawLine: row.rawLine,
-    };
-  });
+    },
+  };
+}
+
+/** 上游 apply_mapping 的带错误返回版本：逐行收集行级解析错误。 */
+export function applyMappingDetailed(
+  rows: ParsedRow[],
+  mapping: ImportFieldMapping,
+): ApplyMappingResult {
+  const txs: ImportTransaction[] = [];
+  const errors: ImportError[] = [];
+  const warnings: ParseWarning[] = [];
+
+  if (!isMappingComplete(mapping)) {
+    const missing: string[] = [];
+    if (!mapping.txType) missing.push('tx_type');
+    if (!mapping.amount) missing.push('amount');
+    if (!mapping.happenedAt) missing.push('happened_at');
+    if (!mapping.categoryName) missing.push('category_name');
+    errors.push({
+      code: 'PARSE_MAPPING_INCOMPLETE',
+      rowNumber: 0,
+      message: `required mapping fields missing: ${missing.join(', ')}`,
+    });
+    return { txs, errors, warnings };
+  }
+
+  for (const row of rows) {
+    const result = transformRow(row, mapping);
+    if (result.error) errors.push(result.error);
+    else if (result.tx) txs.push(result.tx);
+  }
+  return { txs, errors, warnings };
+}
+
+export function applyMapping(rows: ParsedRow[], mapping: ImportFieldMapping): ImportTransaction[] {
+  return applyMappingDetailed(rows, mapping).txs;
 }
