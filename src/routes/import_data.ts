@@ -18,7 +18,7 @@ import { randomUUID } from 'crypto';
 import { newSyncId } from '../lib/sync-id';
 import { parseCsvText, detectSourceFormat, suggestMapping } from '../services/import_data/parser';
 import { applyMappingDetailed } from '../services/import_data/transformer';
-import { buildExistingSets, computeEntityDiffStats, computeStats } from '../services/import_data/stats';
+import { buildExistingSets, computeEntityDiffStats, computeStats, importDedupKey } from '../services/import_data/stats';
 import {
   categoryEntityKey,
   collectNewAccounts,
@@ -82,11 +82,12 @@ async function getSession(env: Bindings, userId: string, token: string): Promise
 async function deleteSession(env: Bindings, userId: string, token: string): Promise<void> {
   const doId = env.BEECOUNT_DO.idFromName(`ws-${userId}`);
   const doStub = env.BEECOUNT_DO.get(doId);
-  await doStub.fetch('http://do/import/delete', {
+  const res = await doStub.fetch('http://do/import/delete', {
     method: 'POST',
     body: JSON.stringify({ token }),
     headers: { 'Content-Type': 'application/json' },
   });
+  if (!res.ok) throw new Error(`delete session failed: ${res.status}`);
 }
 
 // ==================== Schemas ====================
@@ -501,7 +502,7 @@ importRouter.post('/upload', async (c) => {
 
     // 计算匹配数
     if (formTargetLedgerId) {
-      const key = `${tx.amount}|${(tx.happenedAt || '').slice(0, 10)}`;
+      const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
       if (existing.txKeys.has(key)) skippedDedup++;
     }
   }
@@ -519,8 +520,8 @@ importRouter.post('/upload', async (c) => {
     auto_tag_names: [],
     stats: {
       total_rows: sampleTxs.length,
-      time_range_start: timeMin ? timeMin.slice(0, 10) : null,
-      time_range_end: timeMax ? timeMax.slice(0, 10) : null,
+      time_range_start: timeMin,
+      time_range_end: timeMax,
       total_signed_amount: String(incomeTotal - expenseTotal),
       by_type: {
         expense_count: sampleTxs.filter(t => t.txType === 'expense').length,
@@ -563,7 +564,7 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
   const session = await getSession(c.env, userId, token);
   // 对齐原版：410 + dict detail 无 message 键 → "Request failed"
   if (!session) return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
-  if (session.status === 'cancelled') return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
+  if (session.status === 'cancelled' || session.status === 'done') return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
 
   const mapping = req.mapping ? mappingToInternal(req.mapping as Record<string, unknown>) : session.mapping;
   const targetLedgerId = req.target_ledger_id ?? session.targetLedgerId;
@@ -625,8 +626,8 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
     auto_tag_names: autoTagNames,
     stats: {
       total_rows: txs.length,
-      time_range_start: timeMin ? timeMin.slice(0, 10) : null,
-      time_range_end: timeMax ? timeMax.slice(0, 10) : null,
+      time_range_start: timeMin,
+      time_range_end: timeMax,
       total_signed_amount: String(incomeTotal - expenseTotal),
       by_type: {
         expense_count: txs.filter(t => t.txType === 'expense').length,
@@ -658,10 +659,6 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
       tag_names: tx.tagNames,
       source_row_number: tx.sourceRowNumber,
     })),
-    time_range: {
-      start: timeMin ? timeMin.slice(0, 10) : null,
-      end: timeMax ? timeMax.slice(0, 10) : null,
-    },
   });
 });
 
@@ -674,7 +671,7 @@ importRouter.post('/:token/execute', async (c) => {
 
   const session = await getSession(c.env, userId, token);
   // 对齐原版：取消即删 token，token 不存在/已取消 → 410 IMPORT_TOKEN_EXPIRED（"Request failed"）
-  if (!session || session.status === 'cancelled') {
+  if (!session || session.status === 'cancelled' || session.status === 'done') {
     return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
   }
   if (session.status === 'executing') return httpError(c, 409, 'Import already in progress');
@@ -811,9 +808,18 @@ importRouter.post('/:token/execute', async (c) => {
              (sync_id, user_id, name, account_type, currency, initial_balance, hidden, source_change_id)
              VALUES (?, ?, ?, ?, ?, ?, 0, (SELECT last_insert_rowid()))`
           ).bind(syncId, actorUserId, name, null, payload.currency, 0);
-          const changeId = await insertImportUserEntity(
-            db, actorUserId, 'account', syncId, payload, projectionStmt, serverNow,
-          );
+          let changeId: number;
+          try {
+            changeId = await insertImportUserEntity(
+              db, actorUserId, 'account', syncId, payload, projectionStmt, serverNow,
+            );
+          } catch (err) {
+            if (err instanceof ImportExecuteError) throw err;
+            throw new ImportExecuteError(
+              'WRITE_ACCOUNT_FAILED', 0, 'account_name',
+              `create account '${name}' failed: ${err instanceof Error ? err.message : String(err)}`, '',
+            );
+          }
           createdEntities.push({ entityType: 'account', syncId, changeId });
           sendEvent('stage', { stage: 'accounts', done: i + 1, total: newAccounts.length });
         }
@@ -879,9 +885,18 @@ importRouter.post('/:token/execute', async (c) => {
             payload.icon, payload.iconType, payload.customIconPath, payload.iconCloudFileId,
             payload.iconCloudSha256, payload.parentName, payload.parentSyncId,
           );
-          const changeId = await insertImportUserEntity(
-            db, actorUserId, 'category', syncId, payload, projectionStmt, serverNow,
-          );
+          let changeId: number;
+          try {
+            changeId = await insertImportUserEntity(
+              db, actorUserId, 'category', syncId, payload, projectionStmt, serverNow,
+            );
+          } catch (err) {
+            if (err instanceof ImportExecuteError) throw err;
+            throw new ImportExecuteError(
+              'WRITE_CATEGORY_FAILED', 0, 'category_name',
+              `create category '${spec.name}'/'${spec.kind}' failed: ${err instanceof Error ? err.message : String(err)}`, '',
+            );
+          }
           createdEntities.push({ entityType: 'category', syncId, changeId });
           categorySeenKeys.add(dupKey);
           categoryRows.push({
@@ -920,9 +935,18 @@ importRouter.post('/:token/execute', async (c) => {
             `INSERT INTO user_tag_projection (sync_id, user_id, name, color, source_change_id)
              VALUES (?, ?, ?, ?, (SELECT last_insert_rowid()))`
           ).bind(syncId, actorUserId, name, null);
-          const changeId = await insertImportUserEntity(
-            db, actorUserId, 'tag', syncId, payload, projectionStmt, serverNow,
-          );
+          let changeId: number;
+          try {
+            changeId = await insertImportUserEntity(
+              db, actorUserId, 'tag', syncId, payload, projectionStmt, serverNow,
+            );
+          } catch (err) {
+            if (err instanceof ImportExecuteError) throw err;
+            throw new ImportExecuteError(
+              'WRITE_TAG_FAILED', 0, 'tag',
+              `create tag '${name}' failed: ${err instanceof Error ? err.message : String(err)}`, '',
+            );
+          }
           createdEntities.push({ entityType: 'tag', syncId, changeId });
           sendEvent('stage', { stage: 'tags', done: i + 1, total: newTags.length });
         }
@@ -962,15 +986,18 @@ importRouter.post('/:token/execute', async (c) => {
         };
 
         // 4. transactions
+        // 对齐上游 seen_keys：包含已有账本交易 + 本文件即将写入的交易，防止文件内重复行绕过 dedup
+        const seenTxKeys = new Set(existing.txKeys);
         let lastStageEmit = 0;
         for (let i = 0; i < txs.length; i++) {
           const tx = txs[i];
 
           // Check dedup
-          const key = `${tx.amount}|${(tx.happenedAt || '').slice(0, 10)}`;
-          if (dedupStrategy === 'skip_duplicates' && existing.txKeys.has(key)) {
+          const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
+          if (dedupStrategy === 'skip_duplicates' && seenTxKeys.has(key)) {
             skipped++;
           } else {
+            seenTxKeys.add(key);
             try {
               // 解析 category_id：精确 (name, kind, parentName) 优先，其次 (name, kind)；转账无分类
               let resolvedCategoryId: string | null = null;
@@ -1069,16 +1096,6 @@ importRouter.post('/:token/execute', async (c) => {
               skipped,
             });
           }
-          // Send progress every 10 rows（保留旧 SSE 事件兼容）
-          if (i % 10 === 0 || i === txs.length - 1) {
-            sendEvent('progress', {
-              total: txs.length,
-              imported,
-              skipped,
-              errors: 0,
-              errors_detail: [],
-            });
-          }
         }
 
         // 5. new_change_id：本次写入的最大 change_id；无写入时回退 ledger 最新值
@@ -1118,10 +1135,13 @@ importRouter.post('/:token/execute', async (c) => {
         }
 
         // 对齐上游：成功完成后 consume token（后续 preview/execute 返回 410）
+        session.status = 'done';
         try {
           await deleteSession(c.env, userId, token);
-        } catch { /* ignore token cleanup errors */ }
-        session.status = 'done';
+        } catch {
+          // 清理失败时至少保留 done 状态，preview/execute 仍会拒绝复用 token
+          try { await saveSession(c.env, userId, session); } catch { /* ignore */ }
+        }
 
         sendEvent('complete', {
           created_tx_count: imported,

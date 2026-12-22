@@ -62,7 +62,7 @@ interface DateParts {
   tzMinutes: number | null;
 }
 
-const TOKEN_RE = /(YYYY|YY|MM|DD|HH|mm|ss)/g;
+const TOKEN_RE = /(YYYY|YY|MM|DD|HH|mm|ss|%z)/g;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -87,7 +87,7 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
     f = f.replace(/Z/g, '');
     tzMinutes = 0;
   }
-  const caps: Array<'y' | 'm' | 'd' | 'h' | 'min' | 's'> = [];
+  const caps: Array<'y' | 'm' | 'd' | 'h' | 'min' | 's' | 'tz'> = [];
   let re = '';
   let last = 0;
   for (const m of f.matchAll(TOKEN_RE)) {
@@ -99,6 +99,9 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
     } else if (tok === 'YY') {
       re += '(\\d{2})';
       caps.push('y');
+    } else if (tok === '%z') {
+      re += '(Z|[+-]\\d{2}:?\\d{2}(?::?\\d{2})?)';
+      caps.push('tz');
     } else {
       re += '(\\d{1,2})';
       caps.push(tok === 'MM' ? 'm' : tok === 'DD' ? 'd' : tok === 'HH' ? 'h' : tok === 'mm' ? 'min' : 's');
@@ -112,12 +115,28 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
     const idx = caps.indexOf(name);
     return idx >= 0 ? parseInt(m[idx + 1], 10) : (name === 'y' || name === 'm' || name === 'd' ? NaN : 0);
   };
-  const y = num('y');
+  let y = num('y');
+  // Python strptime %y：00-68 → 2000-2068，69-99 → 1969-1999
+  if (caps.includes('y') && y >= 0 && y < 100) y += y >= 69 ? 1900 : 2000;
   const mo = num('m');
   const d = num('d');
   const h = num('h');
   const min = num('min');
   const sec = num('s');
+  const tzIdx = caps.indexOf('tz');
+  if (tzIdx >= 0) {
+    const rawTz = m[tzIdx + 1];
+    if (/^[zZ]$/.test(rawTz)) {
+      tzMinutes = 0;
+    } else {
+      const sign = rawTz.startsWith('-') ? -1 : 1;
+      const digits = rawTz.slice(1).replace(/:/g, '');
+      const tzH = parseInt(digits.slice(0, 2), 10);
+      const tzM = parseInt(digits.slice(2, 4), 10);
+      const tzS = parseInt(digits.slice(4, 6) || '0', 10);
+      tzMinutes = sign * (tzH * 60 + tzM + tzS / 60);
+    }
+  }
   // 非法日期(如 2 月 30 日)校验 — Date.UTC 会 rollover,须还原比对
   const dt = new Date(Date.UTC(y, mo - 1, d, h, min, sec));
   if (isNaN(dt.getTime())) return null;

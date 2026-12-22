@@ -17,7 +17,7 @@ export interface ImportStats {
 }
 
 export interface ExistingSets {
-  txKeys: Set<string>;         // "amount|happened_at" for dedup
+  txKeys: Set<string>;         // importDedupKey: type + amount + happened_at
   categoryNames: Set<string>;
   /** (name, kind) 维度，对齐上游 build_existing_sets.category_keys */
   categoryKeys: Set<string>;
@@ -29,6 +29,27 @@ export interface EntityDiffStats {
   accounts: { newNames: string[]; matchedNames: string[] };
   categories: { newNames: string[]; matchedNames: string[] };
   tags: { newNames: string[]; matchedNames: string[] };
+}
+
+/** 对齐上游 dedup_key=(tx_type, f"{amount}", happened_at.isoformat())：
+ * 金额按数值归一（避免 JS/DB REAL 尾差），时间统一成 UTC ISO。 */
+export function importDedupKey(
+  txType: string,
+  amount: unknown,
+  happenedAt: unknown,
+): string {
+  const numeric = Number(amount);
+  const amountKey = Number.isFinite(numeric) ? String(numeric) : String(amount ?? '');
+  const rawTime = String(happenedAt ?? '').trim();
+  let timeKey = rawTime;
+  if (rawTime) {
+    // 无时区的库内时间（如 SQLite 文本 'YYYY-MM-DD HH:mm:ss'）按 UTC 解释，
+    // 与导入 transformer 的默认 UTC 归一口径一致。
+    const naive = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(rawTime);
+    const parsed = new Date(naive ? `${rawTime.replace(' ', 'T')}Z` : rawTime);
+    if (!Number.isNaN(parsed.getTime())) timeKey = parsed.toISOString();
+  }
+  return `${txType}\u0000${amountKey}\u0000${timeKey}`;
 }
 
 /** 对比目标账本已有实体，计算导入预览的新建/匹配名称（对齐上游
@@ -96,7 +117,7 @@ export async function buildExistingSets(
 
   const ownerId = ledger.user_id;
   const [txRows, catRows, acctRows, tagRows] = await Promise.all([
-    db.prepare('SELECT amount, happened_at FROM read_tx_projection WHERE ledger_id = ?').bind(ledger.id).all<{ amount: number; happened_at: string }>(),
+    db.prepare('SELECT tx_type, amount, happened_at FROM read_tx_projection WHERE ledger_id = ?').bind(ledger.id).all<{ tx_type: string; amount: number; happened_at: string }>(),
     db.prepare('SELECT name, kind FROM user_category_projection WHERE user_id = ?').bind(ownerId).all<{ name: string | null; kind: string | null }>(),
     db.prepare('SELECT name FROM user_account_projection WHERE user_id = ?').bind(ownerId).all<{ name: string | null }>(),
     db.prepare('SELECT name FROM user_tag_projection WHERE user_id = ?').bind(ownerId).all<{ name: string | null }>(),
@@ -112,7 +133,7 @@ export async function buildExistingSets(
   }
 
   return {
-    txKeys: new Set(txRows.results.map(r => `${r.amount}|${(r.happened_at || '').slice(0, 10)}`)),
+    txKeys: new Set(txRows.results.map(r => importDedupKey(r.tx_type, r.amount, r.happened_at))),
     categoryNames,
     categoryKeys,
     accountNames: new Set(acctRows.results.map(r => String(r.name ?? '').trim()).filter(Boolean)),
@@ -134,7 +155,7 @@ export function computeStats(
   const tagSet = new Set<string>();
 
   for (const tx of txs) {
-    const key = `${tx.amount}|${(tx.happenedAt || '').slice(0, 10)}`;
+    const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
     if (existing.txKeys.has(key)) {
       duplicateCount++;
     } else {

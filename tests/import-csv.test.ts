@@ -263,6 +263,18 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     expect(eu[0].happenedAt).toBe('2024-02-01T00:00:00.000Z');
   });
 
+  it('自定义 datetime_format 支持 %z 与两位年份', () => {
+    const csv = '类型,金额,时间,分类\n支出,35,01/02/24 12:30:00+0800,餐饮\n';
+    const data = parseCsvText(csv);
+    const m = mapping({
+      txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类',
+      datetimeFormat: '%m/%d/%y %H:%M:%S%z',
+    });
+    const txs = applyMapping(data.rows, m);
+    expect(txs).toHaveLength(1);
+    expect(txs[0].happenedAt).toBe('2024-01-02T04:30:00.000Z');
+  });
+
   it('负数支出(expenseIsNegative)→ expense + 正金额', () => {
     const csv = '类型,金额,时间,分类\n,−35.00,2024-05-01,餐饮\n';
     const data = parseCsvText(csv);

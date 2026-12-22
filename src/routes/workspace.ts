@@ -1675,12 +1675,12 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
     .prepare(
       `SELECT li.code, li.target_role, li.expires_at, li.used_at, li.invited_by,
               l.external_id, l.name as ledger_name, l.currency,
-              u.email as owner_email,
-              p.display_name as owner_display_name
+              u.email as inviter_email,
+              p.display_name as inviter_display_name
        FROM ledger_invites li
        JOIN ledgers l ON li.ledger_id = l.id
-       JOIN users u ON l.user_id = u.id
-       LEFT JOIN user_profiles p ON p.user_id = l.user_id
+       LEFT JOIN users u ON li.invited_by = u.id
+       LEFT JOIN user_profiles p ON p.user_id = li.invited_by
        WHERE li.code = ?`
     )
     .bind(inviteCode)
@@ -1693,12 +1693,12 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
       invited_by: string;
       external_id: string;
       ledger_name: string | null;
-      currency: string;
-      owner_email: string;
-      owner_display_name: string | null;
+      currency: string | null;
+      inviter_email: string | null;
+      inviter_display_name: string | null;
     }>();
 
-  if (!invite || invite.used_at || new Date(invite.expires_at) < new Date()) {
+  if (!invite || invite.used_at || new Date(invite.expires_at).getTime() <= Date.now()) {
     await recordInviteFailure(c, userId, 'preview');
     return httpError(c, 404, 'Invalid or expired invite');
   }
@@ -1712,10 +1712,10 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
     target_role: invite.target_role,
     ledger_external_id: invite.external_id,
     ledger_name: invite.ledger_name,
-    ledger_currency: invite.currency,
-    invited_by_display: invite.owner_display_name
-      ? invite.owner_display_name
-      : (invite.owner_email ? invite.owner_email.split('@')[0] : ''),
+    ledger_currency: invite.currency || 'CNY',
+    invited_by_display: invite.inviter_display_name
+      || (invite.inviter_email ? invite.inviter_email.split('@')[0] : '')
+      || 'Unknown',
     expires_at: invite.expires_at,
   });
 });
@@ -1762,7 +1762,7 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
       owner_user_id: string;
     }>();
 
-  if (!invite || invite.used_at || new Date(invite.expires_at) < new Date()) {
+  if (!invite || invite.used_at || new Date(invite.expires_at).getTime() <= Date.now()) {
     await recordInviteFailure(c, userId, 'accept');
     return httpError(c, 404, 'Invalid or expired invite');
   }

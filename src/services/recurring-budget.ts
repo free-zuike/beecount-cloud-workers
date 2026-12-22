@@ -30,14 +30,15 @@ export function parseUsageTimezone(
   offsetMinutesRaw: string | number | undefined | null,
 ): UsageTimezone {
   let offsetMinutes = 0;
-  if (offsetMinutesRaw !== undefined && offsetMinutesRaw !== null && String(offsetMinutesRaw).trim() !== '') {
+  if (offsetMinutesRaw !== undefined && offsetMinutesRaw !== null) {
     const text = String(offsetMinutesRaw).trim();
     if (!/^[+-]?\d+$/.test(text)) throw new InvalidTimezoneError();
     offsetMinutes = parseInt(text, 10);
     if (offsetMinutes < -720 || offsetMinutes > 840) throw new InvalidTimezoneError();
   }
-  if (timeZoneRaw !== undefined && timeZoneRaw !== null && timeZoneRaw.trim() !== '') {
-    const zone = timeZoneRaw.trim();
+  if (timeZoneRaw !== undefined && timeZoneRaw !== null && timeZoneRaw !== '') {
+    // 对齐上游：空串才走固定偏移；空白/超长/非法 IANA 名一律 422
+    const zone = String(timeZoneRaw);
     if (zone.length > 100) throw new InvalidTimezoneError();
     try {
       new Intl.DateTimeFormat('en-US', { timeZone: zone });

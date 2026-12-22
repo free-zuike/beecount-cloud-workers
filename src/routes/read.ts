@@ -1678,7 +1678,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
 
   const includeRecurringRaw = c.req.query('include_recurring');
   const includeRecurring = includeRecurringRaw !== undefined
-    && ['true', '1', 'yes', 'on'].includes(String(includeRecurringRaw).trim().toLowerCase());
+    && ['true', '1', 't', 'yes', 'y', 'on'].includes(String(includeRecurringRaw).trim().toLowerCase());
   let usageTz;
   try {
     usageTz = parseUsageTimezone(c.req.query('time_zone'), c.req.query('tz_offset_minutes'));
@@ -1730,7 +1730,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       const categorySyncIds: string[] = [b.category_sync_id];
       const children = await db
         .prepare('SELECT sync_id FROM user_category_projection WHERE user_id = ? AND parent_sync_id = ?')
-        .bind(userId, b.category_sync_id)
+        .bind(ledger.user_id, b.category_sync_id)
         .all<{ sync_id: string }>();
       categorySyncIds.push(...children.results.map(c => c.sync_id));
 

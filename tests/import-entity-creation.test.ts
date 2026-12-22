@@ -435,6 +435,37 @@ describe('导入 execute 自动创建缺失实体', () => {
     });
   });
 
+  it('skip_duplicates 跳过文件内重复行；execute 成功后 token 被消费（再 preview 返回 410）', async () => {
+    const csv = '类型,金额,时间,分类,账户,备注\n'
+      + '支出,10.00,2026-05-01 12:30,餐饮,招行,第一笔\n'
+      + '支出,10.00,2026-05-01 12:30,餐饮,招行,重复行\n';
+    const up = await upload(csv);
+    const pv = await preview(up.import_token);
+    // 上游 preview 的 skipped_dedup 只对照已有账本交易，不预扣文件内重复
+    expect(pv.stats.skipped_dedup).toBe(0);
+    const { text, events } = await execute(up.import_token);
+    expect(text).not.toContain('event: error');
+    expect(events.find(e => e.event === 'complete')?.data).toMatchObject({
+      created_tx_count: 1, skipped_count: 1,
+    });
+    const rows = sqlite.prepare('SELECT note FROM read_tx_projection WHERE ledger_id = ?').all(LEDGER_ID) as Array<{ note: string }>;
+    expect(rows.map(r => r.note)).toEqual(['第一笔']);
+
+    // 同金额同日但时间不同不算重复（dedup_key 包含完整时间）
+    const upSameDay = await upload('类型,金额,时间,分类,账户,备注\n支出,10.00,2026-05-01 18:00,餐饮,招行,晚一点\n');
+    const pvSameDay = await preview(upSameDay.import_token);
+    expect(pvSameDay.stats.skipped_dedup).toBe(0);
+    const exSameDay = await execute(upSameDay.import_token);
+    expect(exSameDay.events.find(e => e.event === 'complete')?.data.created_tx_count).toBe(1);
+
+    const expired = await app.request(`/api/v1/import/${up.import_token}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }, env());
+    expect(expired.status).toBe(410);
+  });
+
   it('交易写入失败时整体回滚已创建的账户/分类/标签/交易与 SyncChange', async () => {
     sqlite.exec(`
       CREATE TRIGGER fail_boom BEFORE INSERT ON read_tx_projection
