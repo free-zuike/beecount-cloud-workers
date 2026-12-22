@@ -18,9 +18,16 @@ import { randomUUID } from 'crypto';
 import { newSyncId } from '../lib/sync-id';
 import { parseCsvText, detectSourceFormat, suggestMapping } from '../services/import_data/parser';
 import { applyMapping } from '../services/import_data/transformer';
-import { buildExistingSets, computeStats } from '../services/import_data/stats';
+import { buildExistingSets, computeEntityDiffStats, computeStats } from '../services/import_data/stats';
+import {
+  categoryEntityKey,
+  collectNewAccounts,
+  collectNewCategories,
+  collectNewTags,
+} from '../services/import_data/entities';
 import type { ImportFieldMapping, ImportData, ImportTransaction } from '../services/import_data/schema';
 import { makeDefaultMapping, isMappingComplete } from '../services/import_data/schema';
+import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
@@ -152,22 +159,118 @@ function mappingToPayload(m: ImportFieldMapping): Record<string, unknown> {
   };
 }
 
-function buildTxPayload(tx: ImportTransaction, autoTags: string[], categoryId: string | null = null): Record<string, unknown> {
+function buildTxPayload(
+  tx: ImportTransaction,
+  autoTags: string[],
+  categoryId: string | null,
+  actorUserId: string,
+): Record<string, unknown> {
   const allTags = [...new Set([...tx.tagNames, ...autoTags])];
   return {
     type: tx.txType,
     amount: tx.amount,
-    happenedAt: tx.happenedAt.slice(0, 10),
+    happenedAt: tx.happenedAt,
     note: tx.note ?? null,
     categoryName: tx.categoryName ?? null,
+    categoryKind: tx.txType !== 'transfer' ? tx.txType : null,
     // #157：导入交易带出 category_id（能解析到字典时），App 端按 ID 关联分类
     ...(categoryId ? { categoryId } : {}),
     accountName: tx.accountName ?? null,
     fromAccountName: tx.fromAccountName ?? null,
     toAccountName: tx.toAccountName ?? null,
     currencyCode: tx.currencyCode ?? null,
-    tags: allTags.length ? allTags : undefined,
+    tags: allTags.length ? allTags.join(',') : '',
+    tagIds: [],
+    excludeFromStats: tx.excludeFromStats ?? false,
+    excludeFromBudget: tx.excludeFromBudget ?? false,
+    createdByUserId: actorUserId,
+    updatedByUserId: actorUserId,
   };
+}
+
+class ImportExecuteError extends Error {
+  constructor(
+    readonly code: string,
+    readonly rowNumber: number,
+    readonly fieldName: string | null,
+    message: string,
+    readonly rawLine: string,
+  ) {
+    super(message);
+    this.name = 'ImportExecuteError';
+  }
+}
+
+interface CreatedUserEntity {
+  entityType: 'account' | 'category' | 'tag';
+  syncId: string;
+  changeId: number;
+}
+
+interface InsertedTxRecord {
+  syncId: string;
+  changeId: number;
+}
+
+interface CategorySnapshotRow {
+  syncId: string;
+  name: string;
+  kind: string;
+  level: number | null;
+  parentSyncId: string | null;
+  parentName: string | null;
+}
+
+const USER_ENTITY_TABLES: Record<CreatedUserEntity['entityType'], string> = {
+  account: 'user_account_projection',
+  category: 'user_category_projection',
+  tag: 'user_tag_projection',
+};
+
+async function insertImportUserEntity(
+  db: D1Database,
+  actorUserId: string,
+  entityType: CreatedUserEntity['entityType'],
+  syncId: string,
+  payload: Record<string, unknown>,
+  projectionStatement: D1PreparedStatement,
+  now: string,
+): Promise<number> {
+  const [changeResult] = await db.batch([
+    db.prepare(
+      `INSERT INTO sync_changes
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, NULL, ?, ?, 'upsert', ?, ?, ?, 'web-import', 'user')`
+    ).bind(actorUserId, entityType, syncId, JSON.stringify(payload), now, actorUserId),
+    projectionStatement,
+  ]);
+  return Number(changeResult?.meta?.last_row_id ?? 0);
+}
+
+async function rollbackImportWrites(
+  db: D1Database,
+  ledgerId: string,
+  actorUserId: string,
+  createdEntities: CreatedUserEntity[],
+  insertedTxs: InsertedTxRecord[],
+): Promise<void> {
+  const stmts: D1PreparedStatement[] = [];
+  for (const tx of insertedTxs) {
+    stmts.push(
+      db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?').bind(ledgerId, tx.syncId),
+      db.prepare('DELETE FROM sync_changes WHERE change_id = ?').bind(tx.changeId),
+    );
+  }
+  for (const entity of createdEntities) {
+    const table = USER_ENTITY_TABLES[entity.entityType];
+    stmts.push(
+      db.prepare(`DELETE FROM ${table} WHERE user_id = ? AND sync_id = ?`).bind(actorUserId, entity.syncId),
+      db.prepare('DELETE FROM sync_changes WHERE change_id = ?').bind(entity.changeId),
+    );
+  }
+  for (let i = 0; i < stmts.length; i += 100) {
+    await db.batch(stmts.slice(i, i + 100));
+  }
 }
 
 // ==================== POST /upload ====================
@@ -321,13 +424,12 @@ importRouter.post('/upload', async (c) => {
   // 计算完整统计（如果有目标账本，则计算匹配数）
   let expenseTotal = 0, incomeTotal = 0, transferCount = 0;
   let timeMin: string | null = null, timeMax: string | null = null;
-  const catSet = new Set<string>(), acctSet = new Set<string>(), tagSet = new Set<string>();
-  let matchedAccountNames: string[] = [];
-  let matchedCategoryNames: string[] = [];
-  let matchedTagNames: string[] = [];
   let skippedDedup = 0;
 
-  let existing = { txKeys: new Set<string>(), categoryNames: new Set<string>(), accountNames: new Set<string>(), tagNames: new Set<string>() };
+  let existing = {
+    txKeys: new Set<string>(), categoryNames: new Set<string>(), categoryKeys: new Set<string>(),
+    accountNames: new Set<string>(), tagNames: new Set<string>(),
+  };
   if (formTargetLedgerId) {
     existing = await buildExistingSets(db, formTargetLedgerId);
   }
@@ -339,25 +441,14 @@ importRouter.post('/upload', async (c) => {
     else if (tx.txType === 'transfer') transferCount++;
     if (!timeMin || tx.happenedAt < timeMin) timeMin = tx.happenedAt;
     if (!timeMax || tx.happenedAt > timeMax) timeMax = tx.happenedAt;
-    if (tx.categoryName) catSet.add(tx.categoryName);
-    if (tx.accountName) acctSet.add(tx.accountName);
-    if (tx.fromAccountName) acctSet.add(tx.fromAccountName);
-    if (tx.toAccountName) acctSet.add(tx.toAccountName);
-    for (const t of tx.tagNames) tagSet.add(t);
 
     // 计算匹配数
     if (formTargetLedgerId) {
       const key = `${tx.amount}|${(tx.happenedAt || '').slice(0, 10)}`;
       if (existing.txKeys.has(key)) skippedDedup++;
-      if (tx.accountName && existing.accountNames.has(tx.accountName)) matchedAccountNames.push(tx.accountName);
-      if (tx.categoryName && existing.categoryNames.has(tx.categoryName)) matchedCategoryNames.push(tx.categoryName);
-      for (const t of tx.tagNames) {
-        if (existing.tagNames.has(t)) matchedTagNames.push(t);
-      }
     }
   }
-
-  const newAccountNames = [...acctSet].filter(n => !existing.accountNames.has(n));
+  const entityDiffs = computeEntityDiffStats(sampleTxs, existing, []);
 
   return c.json({
     import_token: token,
@@ -382,16 +473,16 @@ importRouter.post('/upload', async (c) => {
         transfer_count: transferCount,
       },
       accounts: {
-        new_names: [...new Set(formTargetLedgerId ? newAccountNames : [...acctSet])],
-        matched_names: [...new Set(matchedAccountNames)],
+        new_names: entityDiffs.accounts.newNames,
+        matched_names: entityDiffs.accounts.matchedNames,
       },
       categories: {
-        new_names: [...new Set(formTargetLedgerId ? [...catSet].filter(n => !existing.categoryNames.has(n)) : [...catSet])],
-        matched_names: [...new Set(matchedCategoryNames)],
+        new_names: entityDiffs.categories.newNames,
+        matched_names: entityDiffs.categories.matchedNames,
       },
       tags: {
-        new_names: [...new Set(formTargetLedgerId ? [...tagSet].filter(t => !existing.tagNames.has(t)) : [...tagSet])],
-        matched_names: [...new Set(matchedTagNames)],
+        new_names: entityDiffs.tags.newNames,
+        matched_names: entityDiffs.tags.matchedNames,
       },
       skipped_dedup: skippedDedup,
       parse_errors: [],
@@ -428,11 +519,15 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
   const txs = applyMapping(session.data.rows, mapping);
 
   // Compute stats
-  let existing = { txKeys: new Set<string>(), categoryNames: new Set<string>(), accountNames: new Set<string>(), tagNames: new Set<string>() };
+  let existing = {
+    txKeys: new Set<string>(), categoryNames: new Set<string>(), categoryKeys: new Set<string>(),
+    accountNames: new Set<string>(), tagNames: new Set<string>(),
+  };
   if (targetLedgerId) {
     existing = await buildExistingSets(db, targetLedgerId);
   }
   const stats = computeStats(txs, existing, session.data.rows, mapping);
+  const entityDiffs = computeEntityDiffStats(txs, existing, autoTagNames);
 
   // Update session
   session.mapping = mapping;
@@ -452,30 +547,6 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
     else if (tx.txType === 'transfer') transferCount++;
     if (!timeMin || tx.happenedAt < timeMin) timeMin = tx.happenedAt;
     if (!timeMax || tx.happenedAt > timeMax) timeMax = tx.happenedAt;
-  }
-
-  // 计算新账/匹配账
-  const newAccountNames: string[] = [];
-  const matchedAccountNames: string[] = [];
-  const newCategoryNames: string[] = [];
-  const matchedCategoryNames: string[] = [];
-  const newTagNames: string[] = [];
-  const matchedTagNames: string[] = [];
-  if (targetLedgerId) {
-    for (const tx of txs) {
-      if (tx.accountName) {
-        if (existing.accountNames.has(tx.accountName)) matchedAccountNames.push(tx.accountName);
-        else newAccountNames.push(tx.accountName);
-      }
-      if (tx.categoryName) {
-        if (existing.categoryNames.has(tx.categoryName)) matchedCategoryNames.push(tx.categoryName);
-        else newCategoryNames.push(tx.categoryName);
-      }
-      for (const t of tx.tagNames) {
-        if (existing.tagNames.has(t)) matchedTagNames.push(t);
-        else newTagNames.push(t);
-      }
-    }
   }
 
   return c.json({
@@ -500,9 +571,9 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
         income_total: String(incomeTotal),
         transfer_count: transferCount,
       },
-      accounts: { new_names: [...new Set(newAccountNames)], matched_names: [...new Set(matchedAccountNames)] },
-      categories: { new_names: [...new Set(newCategoryNames)], matched_names: [...new Set(matchedCategoryNames)] },
-      tags: { new_names: [...new Set(newTagNames)], matched_names: [...new Set(matchedTagNames)] },
+      accounts: { new_names: entityDiffs.accounts.newNames, matched_names: entityDiffs.accounts.matchedNames },
+      categories: { new_names: entityDiffs.categories.newNames, matched_names: entityDiffs.categories.matchedNames },
+      tags: { new_names: entityDiffs.tags.newNames, matched_names: entityDiffs.tags.matchedNames },
       skipped_dedup: stats.duplicateCount,
       parse_errors: [],
       parse_errors_total: 0,
@@ -558,9 +629,9 @@ importRouter.post('/:token/execute', async (c) => {
 
   // Validate ledger access（支持所有者 + 共享成员）
   const ledger = await db
-    .prepare('SELECT l.id, l.external_id, l.user_id FROM ledgers l WHERE l.external_id = ? AND (l.user_id = ? OR l.id IN (SELECT ledger_id FROM ledger_members WHERE user_id = ?))')
+    .prepare('SELECT l.id, l.external_id, l.user_id, l.currency FROM ledgers l WHERE l.external_id = ? AND (l.user_id = ? OR l.id IN (SELECT ledger_id FROM ledger_members WHERE user_id = ?))')
     .bind(targetLedgerId, userId, userId)
-    .first<{ id: string; external_id: string; user_id: string }>();
+    .first<{ id: string; external_id: string; user_id: string; currency: string | null }>();
 
   if (!ledger) {
     // 对齐原版 _resolve_target_ledger：404 + dict 无 message → "Request failed"（code 走 404 → NOT_FOUND）
@@ -595,33 +666,222 @@ importRouter.post('/:token/execute', async (c) => {
         } catch { /* ignore */ }
       };
 
-      let insertedChangeIds: number[] = [];
-      let insertedSyncIds: string[] = [];
+      const actorUserId = userId;
+      const serverNow = nowUtc();
+      const createdEntities: CreatedUserEntity[] = [];
+      const insertedTxs: InsertedTxRecord[] = [];
+
       try {
         let imported = 0;
         let skipped = 0;
-        let errors: Array<{ row: number; message: string }> = [];
-        insertedChangeIds = [];
-        insertedSyncIds = [];
+        let newAccounts: string[] = [];
+        let newCategoriesCount = 0;
+        let newTagsCount = 0;
+
+        // 已有分类快照（owner user-global），用于分类去重/父级解析与新字典索引。
+        // 对齐上游 _do_execute：创建出来的分类会追加到 snapshot.categories，
+        // 且 parent 永远先于 child 创建。
+        const categoryRows: CategorySnapshotRow[] = (await db.prepare(
+          `SELECT sync_id, name, kind, level, parent_sync_id, parent_name
+           FROM user_category_projection
+           WHERE user_id = ?
+           ORDER BY sort_order ASC, name ASC`
+        ).bind(ledger.user_id).all<{
+          sync_id: string; name: string | null; kind: string | null;
+          level: number | null; parent_sync_id: string | null; parent_name: string | null;
+        }>()).results.map((row) => ({
+          syncId: String(row.sync_id ?? ''),
+          name: String(row.name ?? '').trim(),
+          kind: String(row.kind ?? '').trim(),
+          level: row.level,
+          parentSyncId: row.parent_sync_id ? String(row.parent_sync_id) : null,
+          parentName: row.parent_name ? String(row.parent_name) : null,
+        }));
+
+        // 1. accounts
+        newAccounts = collectNewAccounts(txs, existing.accountNames);
+        const accountSeenLower = new Set([...existing.accountNames].map(n => n.toLowerCase()));
+        for (let i = 0; i < newAccounts.length; i++) {
+          const name = newAccounts[i];
+          if (accountSeenLower.has(name.toLowerCase())) {
+            throw new ImportExecuteError(
+              'WRITE_ACCOUNT_FAILED', 0, 'account_name',
+              `create account '${name}' failed: write validation failed: duplicated account name`, '',
+            );
+          }
+          accountSeenLower.add(name.toLowerCase());
+          const syncId = newSyncId('acc');
+          const payload: Record<string, unknown> = {
+            syncId,
+            name,
+            type: null,
+            currency: ledger.currency ? String(ledger.currency) : null,
+            initialBalance: 0,
+            createdByUserId: actorUserId,
+            updatedByUserId: actorUserId,
+          };
+          const projectionStmt = db.prepare(
+            `INSERT INTO user_account_projection
+             (sync_id, user_id, name, account_type, currency, initial_balance, hidden, source_change_id)
+             VALUES (?, ?, ?, ?, ?, ?, 0, (SELECT last_insert_rowid()))`
+          ).bind(syncId, actorUserId, name, null, payload.currency, 0);
+          const changeId = await insertImportUserEntity(
+            db, actorUserId, 'account', syncId, payload, projectionStmt, serverNow,
+          );
+          createdEntities.push({ entityType: 'account', syncId, changeId });
+          sendEvent('stage', { stage: 'accounts', done: i + 1, total: newAccounts.length });
+        }
+
+        // 2. categories
+        const newCategories = collectNewCategories(txs, existing.categoryKeys);
+        newCategoriesCount = newCategories.length;
+        const categorySeenKeys = new Set<string>();
+        for (const key of existing.categoryKeys) {
+          const sep = key.indexOf('\u0000');
+          if (sep >= 0) {
+            categorySeenKeys.add(categoryEntityKey(key.slice(0, sep).toLowerCase(), key.slice(sep + 1)));
+          } else {
+            categorySeenKeys.add(key);
+          }
+        }
+        for (let i = 0; i < newCategories.length; i++) {
+          const spec = newCategories[i];
+          const dupKey = categoryEntityKey(spec.name.toLowerCase(), spec.kind);
+          if (categorySeenKeys.has(dupKey)) {
+            throw new ImportExecuteError(
+              'WRITE_CATEGORY_FAILED', 0, 'category_name',
+              `create category '${spec.name}'/'${spec.kind}' failed: write validation failed: duplicated category`, '',
+            );
+          }
+          let parent: CategorySnapshotRow | null = null;
+          if (spec.parentName) {
+            const matches = categoryRows.filter((row) =>
+              row.kind === spec.kind
+              && Number(row.level || 1) === 1
+              && !row.parentSyncId
+              && !row.parentName
+              && row.name === spec.parentName
+            );
+            if (matches.length !== 1) {
+              throw new ImportExecuteError(
+                'WRITE_CATEGORY_FAILED', 0, 'category_name',
+                `create category '${spec.name}'/'${spec.kind}' failed: write validation failed: invalid category parent`, '',
+              );
+            }
+            parent = matches[0];
+          }
+          const syncId = newSyncId('cat');
+          const payload: Record<string, unknown> = ensureMaterialCategoryIcon({
+            syncId,
+            name: spec.name,
+            kind: spec.kind,
+            level: spec.parentName ? 2 : 1,
+            sortOrder: null,
+            icon: null,
+            iconType: null,
+            customIconPath: null,
+            iconCloudFileId: null,
+            iconCloudSha256: null,
+            parentSyncId: parent ? parent.syncId : null,
+            parentName: parent ? parent.name : null,
+            createdByUserId: actorUserId,
+            updatedByUserId: actorUserId,
+          });
+          const projectionStmt = db.prepare(
+            `INSERT INTO user_category_projection
+             (sync_id, user_id, name, kind, level, sort_order, icon, icon_type,
+              custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
+              parent_name, parent_sync_id, source_change_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
+          ).bind(
+            syncId, actorUserId, payload.name, payload.kind, payload.level, payload.sortOrder,
+            payload.icon, payload.iconType, payload.customIconPath, payload.iconCloudFileId,
+            payload.iconCloudSha256, payload.parentName, payload.parentSyncId,
+          );
+          const changeId = await insertImportUserEntity(
+            db, actorUserId, 'category', syncId, payload, projectionStmt, serverNow,
+          );
+          createdEntities.push({ entityType: 'category', syncId, changeId });
+          categorySeenKeys.add(dupKey);
+          categoryRows.push({
+            syncId,
+            name: String(payload.name),
+            kind: String(payload.kind),
+            level: Number(payload.level),
+            parentSyncId: payload.parentSyncId ? String(payload.parentSyncId) : null,
+            parentName: payload.parentName ? String(payload.parentName) : null,
+          });
+          sendEvent('stage', { stage: 'categories', done: i + 1, total: newCategories.length });
+        }
+
+        // 3. tags（包含 autoTagNames）
+        const newTags = collectNewTags(txs, autoTagNames, existing.tagNames);
+        newTagsCount = newTags.length;
+        const tagSeenLower = new Set([...existing.tagNames].map(n => n.toLowerCase()));
+        for (let i = 0; i < newTags.length; i++) {
+          const name = newTags[i];
+          if (tagSeenLower.has(name.toLowerCase())) {
+            throw new ImportExecuteError(
+              'WRITE_TAG_FAILED', 0, 'tag',
+              `create tag '${name}' failed: write validation failed: duplicated tag`, '',
+            );
+          }
+          tagSeenLower.add(name.toLowerCase());
+          const syncId = newSyncId('tag');
+          const payload: Record<string, unknown> = {
+            syncId,
+            name,
+            color: null,
+            createdByUserId: actorUserId,
+            updatedByUserId: actorUserId,
+          };
+          const projectionStmt = db.prepare(
+            `INSERT INTO user_tag_projection (sync_id, user_id, name, color, source_change_id)
+             VALUES (?, ?, ?, ?, (SELECT last_insert_rowid()))`
+          ).bind(syncId, actorUserId, name, null);
+          const changeId = await insertImportUserEntity(
+            db, actorUserId, 'tag', syncId, payload, projectionStmt, serverNow,
+          );
+          createdEntities.push({ entityType: 'tag', syncId, changeId });
+          sendEvent('stage', { stage: 'tags', done: i + 1, total: newTags.length });
+        }
 
         // #157（对齐上游 _do_execute）：建 (name, kind, parentName) → syncId 索引，导入的交易
-        // 带出 category_id（含直接记在一级分类与二级子分类的混合场景）。分类按账本 owner 字典。
-        const ownerCatRows = await db.prepare(
-          'SELECT sync_id, name, kind, parent_name FROM user_category_projection WHERE user_id = ?'
-        ).bind(ledger.user_id).all<{ sync_id: string; name: string | null; kind: string | null; parent_name: string | null }>();
+        // 带出 category_id（含直接记在一级分类与二级子分类的混合场景）。
         const catExact = new Map<string, string>();
         const catByNameKind = new Map<string, string>();
-        for (const row of ownerCatRows.results) {
-          const sid = String(row.sync_id ?? '').trim();
-          const cname = String(row.name ?? '').trim();
-          const ckind = String(row.kind ?? '').trim();
-          const pname = String(row.parent_name ?? '').trim();
+        for (const row of categoryRows) {
+          const sid = row.syncId.trim();
+          const cname = row.name.trim();
+          const ckind = row.kind.trim();
+          const pname = (row.parentName ?? '').trim();
           if (!sid || !cname || !ckind) continue;
           catExact.set(`${cname}\u0000${ckind}\u0000${pname}`, sid);
           const nk = `${cname}\u0000${ckind}`;
           if (!catByNameKind.has(nk)) catByNameKind.set(nk, sid);
         }
 
+        // #41（对齐上游 projection.upsert_tx）：导入交易的账户只带名字，投影按
+        //用户级唯一同名补全 account_sync_id（创建完账户后重新查询）。
+        const accountRows = await db.prepare(
+          'SELECT sync_id, name FROM user_account_projection WHERE user_id = ?'
+        ).bind(ledger.user_id).all<{ sync_id: string; name: string | null }>();
+        const accountIdsByName = new Map<string, string[]>();
+        for (const row of accountRows.results) {
+          if (!row.name) continue;
+          const name = String(row.name);
+          const ids = accountIdsByName.get(name) ?? [];
+          ids.push(String(row.sync_id));
+          accountIdsByName.set(name, ids);
+        }
+        const resolveAccountIdByName = (name: string | null | undefined): string | null => {
+          if (!name) return null;
+          const ids = accountIdsByName.get(name);
+          return ids && ids.length === 1 ? ids[0] : null;
+        };
+
+        // 4. transactions
+        let lastStageEmit = 0;
         for (let i = 0; i < txs.length; i++) {
           const tx = txs[i];
 
@@ -629,150 +889,188 @@ importRouter.post('/:token/execute', async (c) => {
           const key = `${tx.amount}|${(tx.happenedAt || '').slice(0, 10)}`;
           if (dedupStrategy === 'skip_duplicates' && existing.txKeys.has(key)) {
             skipped++;
-            continue;
+          } else {
+            try {
+              // 解析 category_id：精确 (name, kind, parentName) 优先，其次 (name, kind)；转账无分类
+              let resolvedCategoryId: string | null = null;
+              if (tx.txType !== 'transfer' && tx.categoryName) {
+                const pname = (tx.parentCategoryName ?? '').trim();
+                resolvedCategoryId = catExact.get(`${tx.categoryName}\u0000${tx.txType}\u0000${pname}`)
+                  ?? catByNameKind.get(`${tx.categoryName}\u0000${tx.txType}`)
+                  ?? null;
+              }
+              const categoryId = tx.categoryId ?? resolvedCategoryId;
+              const payload = buildTxPayload(tx, autoTagNames, categoryId, actorUserId);
+              const syncId = newSyncId('tx');
+              const happenedAt = tx.happenedAt || serverNow;
+              const allTags = [...new Set([...tx.tagNames, ...autoTagNames])];
+              const tagsCsv = allTags.length ? allTags.join(',') : null;
+              // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列
+              const txAccountCols = normalizeTransactionAccounts(tx.txType, {
+                account_sync_id: tx.accountId ?? null,
+                account_name: tx.accountName ?? null,
+                from_account_sync_id: tx.fromAccountId ?? null,
+                from_account_name: tx.fromAccountName ?? null,
+                to_account_sync_id: tx.toAccountId ?? null,
+                to_account_name: tx.toAccountName ?? null,
+              });
+              if (!txAccountCols.account_sync_id && txAccountCols.account_name) {
+                txAccountCols.account_sync_id = resolveAccountIdByName(txAccountCols.account_name);
+              }
+              if (!txAccountCols.from_account_sync_id && txAccountCols.from_account_name) {
+                txAccountCols.from_account_sync_id = resolveAccountIdByName(txAccountCols.from_account_name);
+              }
+              if (!txAccountCols.to_account_sync_id && txAccountCols.to_account_name) {
+                txAccountCols.to_account_sync_id = resolveAccountIdByName(txAccountCols.to_account_name);
+              }
+
+              // sync_changes + projection 同事务原子写入
+              const batchResults = await db.batch([
+                db.prepare(
+                  `INSERT INTO sync_changes
+                   (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+                   VALUES (?, ?, ?, ?, 'upsert', ?, ?, ?, 'web-import', 'ledger')`
+                ).bind(
+                  userId, ledger.id, 'transaction',
+                  syncId, JSON.stringify(payload), serverNow, actorUserId,
+                ),
+                db.prepare(
+                  `INSERT OR REPLACE INTO read_tx_projection
+                   (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
+                    category_sync_id, category_name, category_kind,
+                    account_sync_id, account_name,
+                    from_account_sync_id, from_account_name,
+                    to_account_sync_id, to_account_name,
+                    tags_csv, tag_sync_ids_json, tx_index, source_change_id,
+                    exclude_from_stats, exclude_from_budget,
+                    created_by_user_id, last_edited_by_user_id,
+                    currency_code, native_amount)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()),
+                    ?, ?, ?, ?, ?, ?)`
+                ).bind(
+                  ledger.id, syncId, userId,
+                  tx.txType, tx.amount, happenedAt,
+                  tx.note ?? null,
+                  categoryId, tx.categoryName ?? null, tx.categoryKind ?? (tx.txType !== 'transfer' ? tx.txType : null),
+                  txAccountCols.account_sync_id, txAccountCols.account_name,
+                  txAccountCols.from_account_sync_id, txAccountCols.from_account_name,
+                  txAccountCols.to_account_sync_id, txAccountCols.to_account_name,
+                  tagsCsv, tx.tagIds ? JSON.stringify(tx.tagIds) : null,
+                  0,
+                  // 对齐上游导入（缺省 False）；列是 NOT NULL，缺省不能绑 NULL
+                  tx.excludeFromStats ? 1 : 0,
+                  tx.excludeFromBudget ? 1 : 0,
+                  userId, userId,
+                  tx.currencyCode ?? null, tx.nativeAmount ?? tx.amount,
+                ),
+              ]);
+
+              const changeId = Number(batchResults[0]?.meta?.last_row_id ?? 0);
+              insertedTxs.push({ syncId, changeId });
+              imported++;
+            } catch (err) {
+              if (err instanceof ImportExecuteError) throw err;
+              throw new ImportExecuteError(
+                'WRITE_TX_FAILED', tx.sourceRowNumber, null,
+                `create transaction failed: ${err instanceof Error ? err.message : String(err)}`,
+                tx.sourceRawLine ?? '',
+              );
+            }
           }
 
-          try {
-            // 解析 category_id：精确 (name, kind, parentName) 优先，其次 (name, kind)；转账无分类
-            let resolvedCategoryId: string | null = null;
-            if (tx.txType !== 'transfer' && tx.categoryName) {
-              const pname = (tx.parentCategoryName ?? '').trim();
-              resolvedCategoryId = catExact.get(`${tx.categoryName}\u0000${tx.txType}\u0000${pname}`)
-                ?? catByNameKind.get(`${tx.categoryName}\u0000${tx.txType}`)
-                ?? null;
-            }
-            const categoryId = tx.categoryId ?? resolvedCategoryId;
-            const payload = buildTxPayload(tx, autoTagNames, categoryId);
-            const syncId = newSyncId('tx');
-            const now = nowUtc();
-            const happenedAt = (tx.happenedAt || now).slice(0, 10);
-            const allTags = [...new Set([...tx.tagNames, ...autoTagNames])];
-            const tagsCsv = allTags.length ? allTags.join(',') : null;
-            // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列
-            const txAccountCols = normalizeTransactionAccounts(tx.txType, {
-              account_sync_id: tx.accountId ?? null,
-              account_name: tx.accountName ?? null,
-              from_account_sync_id: tx.fromAccountId ?? null,
-              from_account_name: tx.fromAccountName ?? null,
-              to_account_sync_id: tx.toAccountId ?? null,
-              to_account_name: tx.toAccountName ?? null,
+          const processed = i + 1;
+          if (processed - lastStageEmit >= 100 || processed === txs.length) {
+            lastStageEmit = processed;
+            sendEvent('stage', {
+              stage: 'transactions',
+              done: processed,
+              total: txs.length,
+              skipped,
             });
-
-            // sync_changes + projection 同事务原子写入
-            const batchResults = await db.batch([
-              db.prepare(
-                `INSERT INTO sync_changes
-                 (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_device_id, scope)
-                 VALUES (?, ?, ?, ?, 'upsert', ?, ?, 'web-import', 'ledger')`
-              ).bind(
-                userId, ledger.id, 'transaction',
-                syncId, JSON.stringify(payload), now,
-              ),
-              db.prepare(
-                `INSERT OR REPLACE INTO read_tx_projection
-                 (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
-                  category_sync_id, category_name, category_kind,
-                  account_sync_id, account_name,
-                  from_account_sync_id, from_account_name,
-                  to_account_sync_id, to_account_name,
-                  tags_csv, tag_sync_ids_json, tx_index, source_change_id,
-                  exclude_from_stats, exclude_from_budget,
-                  created_by_user_id, last_edited_by_user_id,
-                  currency_code, native_amount)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()),
-                  ?, ?, ?, ?, ?, ?)`
-              ).bind(
-                ledger.id, syncId, userId,
-                tx.txType, tx.amount, happenedAt,
-                tx.note ?? null,
-                categoryId, tx.categoryName ?? null, tx.categoryKind ?? (categoryId ? tx.txType : null),
-                txAccountCols.account_sync_id, txAccountCols.account_name,
-                txAccountCols.from_account_sync_id, txAccountCols.from_account_name,
-                txAccountCols.to_account_sync_id, txAccountCols.to_account_name,
-                tagsCsv, tx.tagIds ? JSON.stringify(tx.tagIds) : null,
-                0,
-                // 对齐上游导入（缺省 False）；列是 NOT NULL，缺省不能绑 NULL
-                tx.excludeFromStats ? 1 : 0,
-                tx.excludeFromBudget ? 1 : 0,
-                userId, userId,
-                tx.currencyCode ?? null, tx.nativeAmount ?? tx.amount,
-              ),
-            ]);
-
-            const changeId = batchResults[0].meta.last_row_id as number;
-            if (changeId) {
-              insertedChangeIds.push(changeId);
-              insertedSyncIds.push(syncId);
-            }
-
-            imported++;
-          } catch (err) {
-            errors.push({ row: tx.sourceRowNumber, message: String(err) });
           }
-
-          // Send progress every 10 rows
+          // Send progress every 10 rows（保留旧 SSE 事件兼容）
           if (i % 10 === 0 || i === txs.length - 1) {
             sendEvent('progress', {
               total: txs.length,
               imported,
               skipped,
-              errors: errors.length,
-              errors_detail: errors.slice(-5),
+              errors: 0,
+              errors_detail: [],
             });
           }
         }
 
-        // 如果有错误且已导入部分数据，回滚（分块批量删除，同事务原子）
-        if (errors.length > 0 && insertedChangeIds.length > 0) {
-          const rollbackStmts: any[] = [];
-          for (let i = 0; i < insertedChangeIds.length; i++) {
-            rollbackStmts.push(
-              db.prepare('DELETE FROM sync_changes WHERE change_id = ?').bind(insertedChangeIds[i]),
-            );
-            if (insertedSyncIds[i]) {
-              rollbackStmts.push(
-                db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?').bind(ledger.id, insertedSyncIds[i]),
-              );
-            }
-          }
-          for (let i = 0; i < rollbackStmts.length; i += 100) {
-            await db.batch(rollbackStmts.slice(i, i + 100));
-          }
-          sendEvent('error', {
-            message: `Import failed after ${imported} rows. Rolled back ${insertedChangeIds.length} changes.`,
-            errors_detail: errors.slice(0, 20),
-          });
-          controller.close();
-          return;
+        // 5. new_change_id：本次写入的最大 change_id；无写入时回退 ledger 最新值
+        const emittedIds = [
+          ...createdEntities.map(e => e.changeId),
+          ...insertedTxs.map(t => t.changeId),
+        ].filter(id => Number.isFinite(id) && id > 0);
+        let newChangeId = emittedIds.length ? Math.max(...emittedIds) : 0;
+        if (!newChangeId) {
+          const latest = await db.prepare(
+            'SELECT MAX(change_id) AS max_id FROM sync_changes WHERE ledger_id = ?'
+          ).bind(ledger.id).first<{ max_id: number | null }>();
+          newChangeId = Number(latest?.max_id ?? 0);
         }
 
-        // 完成回滚后标记 session
-        if (errors.length > 0) {
-          session.status = 'pending';
-        } else {
-          session.status = 'done';
+        try {
+          await db.prepare(
+            `INSERT INTO audit_logs (user_id, ledger_id, action, metadata_json)
+             VALUES (?, ?, 'web_import_csv', ?)`
+          ).bind(
+            userId,
+            ledger.id,
+            JSON.stringify({
+              ledgerId: ledger.external_id,
+              newChangeId,
+              createdTxCount: imported,
+              skippedCount: skipped,
+              newAccounts,
+              newCategoriesCount,
+              newTagsCount,
+              dedupStrategy,
+              autoTagNames,
+            }),
+          ).run();
+        } catch (auditErr) {
+          serverLogger.warn('import.execute', `audit log failed: ${auditErr instanceof Error ? auditErr.message : String(auditErr)}`);
         }
+
+        session.status = 'done';
         await saveSession(c.env, userId, session);
 
         sendEvent('complete', {
           created_tx_count: imported,
           skipped_count: skipped,
-          new_change_id: 0,
+          new_change_id: newChangeId,
         });
         controller.close();
       } catch (err) {
-        // 回滚已插入的数据
         try {
-          for (let i = 0; i < insertedChangeIds.length; i++) {
-            await db.prepare('DELETE FROM sync_changes WHERE change_id = ?').bind(insertedChangeIds[i]).run();
-            if (insertedSyncIds[i]) {
-              await db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?').bind(ledger.id, insertedSyncIds[i]).run();
-            }
-          }
+          await rollbackImportWrites(db, ledger.id, actorUserId, createdEntities, insertedTxs);
         } catch { /* ignore rollback errors */ }
         session.status = 'pending';
-        await saveSession(c.env, userId, session);
-        sendEvent('error', { message: String(err), rolled_back: insertedChangeIds.length });
+        try {
+          await saveSession(c.env, userId, session);
+        } catch { /* ignore save errors */ }
+        if (err instanceof ImportExecuteError) {
+          sendEvent('error', {
+            code: err.code,
+            row_number: err.rowNumber,
+            field_name: err.fieldName,
+            message: err.message,
+            raw_line: err.rawLine.slice(0, 300),
+          });
+        } else {
+          serverLogger.warn('import.execute', `unknown error: ${err instanceof Error ? err.message : String(err)}`);
+          sendEvent('error', {
+            code: 'WRITE_UNKNOWN',
+            row_number: 0,
+            field_name: null,
+            message: err instanceof Error ? err.message : String(err),
+            raw_line: '',
+          });
+        }
         controller.close();
       }
     },

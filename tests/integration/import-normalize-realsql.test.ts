@@ -120,18 +120,28 @@ describe('import execute 交易账户字段规范化（真实 SQLite）', () => 
     ).all() as Record<string, unknown>[];
     expect(rows.length).toBe(2);
 
+    const accounts = sqlite.prepare(
+      'SELECT sync_id, name, currency FROM user_account_projection WHERE user_id = ?'
+    ).all('user-1') as Array<{ sync_id: string; name: string; currency: string | null }>;
+    const accountIdByName = new Map(accounts.map(a => [a.name, a.sync_id]));
+    // 缺失账户 A 户/B 户 应自动创建，币种继承账本
+    expect(accounts.map(a => a.name).sort()).toEqual(['A 户', 'B 户', '现金'].sort());
+    expect(accounts.find(a => a.name === 'A 户')?.currency).toBe('CNY');
+    expect(accounts.find(a => a.name === 'B 户')?.currency).toBe('CNY');
+
     const transfer = rows[0];
     expect(transfer.tx_type).toBe('transfer');
     expect(transfer.account_sync_id).toBeNull();
     expect(transfer.account_name).toBeNull();
     expect(transfer.from_account_name).toBe('A 户');
-    expect(transfer.from_account_sync_id).toBeNull(); // 导入路径按名称落库（不解析 sync_id）
+    expect(transfer.from_account_sync_id).toBe(accountIdByName.get('A 户'));
     expect(transfer.to_account_name).toBe('B 户');
-    expect(transfer.to_account_sync_id).toBeNull();
+    expect(transfer.to_account_sync_id).toBe(accountIdByName.get('B 户'));
 
     const expense = rows[1];
     expect(expense.tx_type).toBe('expense');
     expect(expense.account_name).toBe('现金');
+    expect(expense.account_sync_id).toBe('acc-cash');
     expect(expense.from_account_name).toBeNull();
     expect(expense.to_account_name).toBeNull();
   });

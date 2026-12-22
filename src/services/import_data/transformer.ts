@@ -166,16 +166,21 @@ export function applyMapping(rows: ParsedRow[], mapping: ImportFieldMapping): Im
       if (txType !== 'transfer') txType = 'expense';
     }
     const happenedAt = mapping.happenedAt ? parseDate(get(mapping.happenedAt), mapping.datetimeFormat, mapping.tzOffsetMinutes) : new Date().toISOString();
-    const categoryName = mapping.categoryName ? get(mapping.categoryName) || null : null;
-    const parentCategoryName = mapping.subcategoryName ? get(mapping.subcategoryName) || null : null;
-    const accountName = mapping.accountName ? get(mapping.accountName) || null : null;
-    const fromAccountName = mapping.fromAccountName ? get(mapping.fromAccountName) || null : null;
-    const toAccountName = mapping.toAccountName ? get(mapping.toAccountName) || null : null;
-    const note = mapping.note ? get(mapping.note) || null : null;
+    const opt = (field: string | null): string | null => {
+      if (!field) return null;
+      const value = get(field).trim();
+      return value || null;
+    };
+    const categoryValue = opt(mapping.categoryName);
+    const subcategoryValue = opt(mapping.subcategoryName);
+    const accountName = opt(mapping.accountName);
+    const fromAccountName = opt(mapping.fromAccountName);
+    const toAccountName = opt(mapping.toAccountName);
+    const note = opt(mapping.note);
     // 对齐上游 transformer.py：币种值须像 ISO code（3-8 位字母）才被采纳，否则回落
     // 为 None（账本基础币种）；采纳时大写。非字母/位数不符（如"人民币"、"CNY1"、"US"）
-    // 一律丢弃。注意：上游不做 trim，这里也不 trim，保持与上游逐字符一致的判定。
-    const rawCurrency = mapping.currency ? get(mapping.currency) : null;
+    // 一律丢弃。
+    const rawCurrency = opt(mapping.currency);
     const currencyCode =
       rawCurrency && /^[A-Za-z]{3,8}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : null;
 
@@ -188,9 +193,10 @@ export function applyMapping(rows: ParsedRow[], mapping: ImportFieldMapping): Im
       }
     }
 
-    // 如果设置了 subcategoryName 但没有 categoryName，则 sub 作为 category
-    const finalCategory = categoryName || parentCategoryName;
-    const finalParent = categoryName && parentCategoryName ? parentCategoryName : null;
+    // 对齐上游：category_name 是一级分类，subcategory_name 是二级叶子；
+    // 有 sub 时交易记 sub 为 leaf、category 为 parent；只有 category 时记 leaf。
+    const finalCategory = subcategoryValue ?? categoryValue;
+    const finalParent = subcategoryValue ? categoryValue : null;
 
     // 转账时优先使用 from/to
     const finalFrom = txType === 'transfer' ? (fromAccountName || accountName) : null;
