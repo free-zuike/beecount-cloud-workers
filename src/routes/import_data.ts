@@ -16,9 +16,9 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { newSyncId } from '../lib/sync-id';
-import { parseCsvText, detectSourceFormat, suggestMapping } from '../services/import_data/parser';
+import { parseCsvText, buildImportDataFromRows, detectSourceFormat, suggestMapping } from '../services/import_data/parser';
 import { applyMappingDetailed } from '../services/import_data/transformer';
-import { buildExistingSets, computeEntityDiffStats, computeStats, importDedupKey } from '../services/import_data/stats';
+import { buildExistingSets, computeEntityDiffStats, computeImportTypeStats, computeStats, importDedupKey } from '../services/import_data/stats';
 import {
   categoryEntityKey,
   collectNewAccounts,
@@ -207,39 +207,147 @@ function serializeParseWarnings(warnings: ParseWarning[]) {
   }));
 }
 
+/** 合并用户标签 + auto tags（trim、去空、去重保序），对齐上游 _normalize_tx_tags。 */
+function mergeImportTags(tx: ImportTransaction, autoTags: string[]): string[] {
+  const merged: string[] = [];
+  for (const raw of [...tx.tagNames, ...autoTags]) {
+    const value = String(raw ?? '').trim();
+    if (value && !merged.includes(value)) merged.push(value);
+  }
+  return merged;
+}
+
+/** 对齐上游 import _build_tx_payload → snapshot_mutator.create_transaction →
+ *  full_transaction_change + normalize_transaction_accounts 后的最终 SyncChange payload。 */
 function buildTxPayload(
   tx: ImportTransaction,
+  syncId: string,
   autoTags: string[],
   categoryId: string | null,
   actorUserId: string,
 ): Record<string, unknown> {
-  const allTags = [...new Set([...tx.tagNames, ...autoTags])];
-  // 对齐上游 create_transaction / normalize_transaction_accounts：入交易前按类型清空无效账户列
-  const payloadAccounts = normalizeTransactionAccounts(tx.txType, {
-    account_name: tx.accountName ?? null,
-    from_account_name: tx.fromAccountName ?? null,
-    to_account_name: tx.toAccountName ?? null,
-  });
-  return {
+  const payload: Record<string, unknown> = {
+    note: tx.note ?? null,
+    tags: mergeImportTags(tx, autoTags).join(','),
+    tagIds: [],
+    syncId,
     type: tx.txType,
     amount: tx.amount,
     happenedAt: tx.happenedAt,
-    note: tx.note ?? null,
-    categoryName: tx.categoryName ?? null,
-    categoryKind: tx.txType !== 'transfer' ? tx.txType : null,
-    // #157：导入交易带出 category_id（能解析到字典时），App 端按 ID 关联分类
-    ...(categoryId ? { categoryId } : {}),
-    accountName: payloadAccounts.account_name ?? null,
-    fromAccountName: payloadAccounts.from_account_name ?? null,
-    toAccountName: payloadAccounts.to_account_name ?? null,
-    currencyCode: tx.currencyCode ?? null,
-    tags: allTags.length ? allTags.join(',') : '',
-    tagIds: [],
     excludeFromStats: tx.excludeFromStats ?? false,
     excludeFromBudget: tx.excludeFromBudget ?? false,
     createdByUserId: actorUserId,
     updatedByUserId: actorUserId,
   };
+  if (tx.currencyCode != null) payload.currencyCode = String(tx.currencyCode).toUpperCase();
+  if (tx.categoryName != null) payload.categoryName = tx.categoryName;
+  if (tx.txType !== 'transfer') payload.categoryKind = tx.txType;
+  if (categoryId != null) payload.categoryId = categoryId;
+  // _build_tx_payload 原样传入三组账户名；create_transaction 只写入非 None 的字段，
+  // normalize_transaction_accounts 再把无效组显式写 null（告诉旧客户端清理关联）。
+  if (tx.txType === 'transfer') {
+    if (tx.fromAccountName) payload.fromAccountName = tx.fromAccountName;
+    if (tx.toAccountName) payload.toAccountName = tx.toAccountName;
+    payload.accountId = null;
+    payload.accountName = null;
+  } else {
+    if (tx.accountName) payload.accountName = tx.accountName;
+    payload.fromAccountId = null;
+    payload.fromAccountName = null;
+    payload.toAccountId = null;
+    payload.toAccountName = null;
+  }
+  return payload;
+}
+
+/** Python str(float) 口径：科学计数指数至少两位、阈值 1e-4 / 1e16。 */
+function pythonFloatStr(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  const abs = Math.abs(value);
+  if (abs !== 0 && (abs < 1e-4 || abs >= 1e16)) {
+    const raw = value.toExponential();
+    const [mantissa, exp] = raw.split('e');
+    const sign = exp.startsWith('-') ? '-' : '+';
+    const digits = exp.replace(/^[+-]/, '').padStart(2, '0');
+    return `${mantissa}e${sign}${digits}`;
+  }
+  return String(value);
+}
+
+/** xlsx 数值单元格 → Python openpyxl _format_number 口径（整数不带 .0）。 */
+function formatXlsxNumber(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  if (Number.isInteger(value)) {
+    // Python int(float) 大数转整数文本；安全整数外先走 BigInt
+    if (Number.isSafeInteger(value)) return String(value);
+    try {
+      return BigInt(value).toString();
+    } catch {
+      return String(value);
+    }
+  }
+  return pythonFloatStr(value);
+}
+
+/** Excel 日期序列号 → 对齐 openpyxl datetime/time 的 Python str() 输出。 */
+function formatXlsxDateSerial(value: number, fmt: string, XLSX: any, date1904 = false): string {
+  const dc = XLSX.SSF.parse_date_code(value, date1904 ? { date1904: true } : undefined);
+  if (!dc) return formatXlsxNumber(value);
+  const pad = (n: number, width = 2) => String(n).padStart(width, '0');
+  let sec = Number(dc.S) || 0;
+  let ms = Math.round((Number(dc.u) || 0) * 1000);
+  if (ms >= 1000) { sec += 1; ms -= 1000; }
+  let min = Number(dc.M) || 0;
+  let hour = Number(dc.H) || 0;
+  if (sec >= 60) { min += 1; sec -= 60; }
+  if (min >= 60) { hour += 1; min -= 60; }
+  const frac = ms > 0 ? `.${pad(ms, 3)}000` : '';
+  const timePart = `${pad(hour)}:${pad(min)}:${pad(sec)}${frac}`;
+  // 纯时间格式（无 y/d 日期 token）openpyxl 返回 datetime.time，否则 datetime.datetime
+  const stripped = String(fmt || '')
+    .replace(/"[^"]*"/g, '')
+    .replace(/\\./g, '')
+    .replace(/\[[^\]]*\]/g, '');
+  const hasDate = /[yd]/i.test(stripped);
+  if (!hasDate) return timePart;
+  return `${pad(Number(dc.y) || 0, 4)}-${pad(Number(dc.m) || 0)}-${pad(Number(dc.d) || 0)} ${timePart}`;
+}
+
+/** xlsx 单元格对象 → 字符串（对齐上游 openpyxl data_only=True 读取结果）。 */
+function formatXlsxCell(cell: any, XLSX: any, date1904 = false): string {
+  if (!cell || cell.v === null || cell.v === undefined) return '';
+  const value = cell.v;
+  if (cell.t === 'n') {
+    if (typeof value === 'number' && cell.z && XLSX.SSF?.is_date?.(cell.z)) {
+      return formatXlsxDateSerial(value, cell.z, XLSX, date1904);
+    }
+    return typeof value === 'number' ? formatXlsxNumber(value) : String(value);
+  }
+  if (cell.t === 'b' || typeof value === 'boolean') return value ? 'True' : 'False';
+  if (cell.t === 'd' && value instanceof Date) {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${value.getUTCFullYear()}-${pad(value.getUTCMonth() + 1)}-${pad(value.getUTCDate())} `
+      + `${pad(value.getUTCHours())}:${pad(value.getUTCMinutes())}:${pad(value.getUTCSeconds())}`;
+  }
+  if (cell.t === 'e') return String(cell.w ?? value);
+  // openpyxl/共享字符串读取时换行统一为 \n
+  return String(value).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+/** 直接把 sheet 按范围展开成二维字符串表，保留原始单元格内容。 */
+function xlsxSheetToRows2d(sheet: any, XLSX: any, date1904 = false): string[][] {
+  if (!sheet || !sheet['!ref']) return [];
+  const range = XLSX.utils.decode_range(sheet['!ref']);
+  const rows: string[][] = [];
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row: string[] = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      row.push(formatXlsxCell(sheet[addr], XLSX, date1904));
+    }
+    rows.push(row);
+  }
+  return rows;
 }
 
 class ImportExecuteError extends Error {
@@ -378,17 +486,16 @@ importRouter.post('/upload', async (c) => {
 
   let importData: ImportData;
   if (isXlsx) {
-    // 使用 xlsx 库解析 Excel 文件
-    let text: string;
+    // 使用 xlsx 库解析 Excel 文件，直接构建二维表后走 buildImportDataFromRows
+    // （不再 join(',') 转 CSV，避免单元格内逗号/引号/换行被破坏）
+    let rows2d: string[][];
     try {
       const XLSX = require('xlsx');
-      const wb = XLSX.read(fileBuffer, { type: 'array' });
+      const wb = XLSX.read(fileBuffer, { type: 'array', cellNF: true });
       // 对齐原版 parse_excel_bytes：无 sheet → 空 rows（走到下方 IMPORT_NO_ROWS）；
       // 多 sheet 只取第一个，后续 sheet 静默忽略
       const firstSheet = wb.Sheets[wb.SheetNames[0]];
-      const jsonData = firstSheet ? XLSX.utils.sheet_to_json(firstSheet, { header: 1 }) : [];
-      // 转换为 CSV 格式文本，再用 parseCsvText 解析
-      text = (jsonData as any[]).map((row: any) => (Array.isArray(row) ? row.join(',') : '')).join('\n');
+      rows2d = firstSheet ? xlsxSheetToRows2d(firstSheet, XLSX, Boolean(wb.Workbook?.WBProps?.date1904)) : [];
     } catch (exc) {
       // 对齐原版 except RuntimeError：detail={"error_code":…, "message": str(exc)}
       // → envelope message 为异常原文
@@ -398,17 +505,16 @@ importRouter.post('/upload', async (c) => {
         error_code: 'IMPORT_XLSX_PARSE_FAILED',
       }, 400);
     }
-    importData = parseCsvText(text);
+    importData = buildImportDataFromRows(rows2d);
   } else {
-    // Try UTF-8 first, then GBK
+    // 对齐上游 payload.decode("utf-8-sig") → fallback gbk；必须 strict 解码，
+    // 否则非法字节会被 JS 替换成 U+FFFD 而不是报错/走 GBK
     let text: string;
     try {
-      text = new TextDecoder('utf-8').decode(bytes);
-      // 验证是否为有效 UTF-8（含有非法替换字符则 fallback 到 GBK）
-      if (text.includes('\uFFFD')) throw new Error('invalid utf-8');
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
     } catch {
       try {
-        text = new TextDecoder('gbk').decode(bytes);
+        text = new TextDecoder('gbk', { fatal: true, ignoreBOM: false }).decode(bytes);
       } catch {
         // 对齐原版：dict detail 无 message 键 → "Request failed"
         return c.json({
@@ -450,7 +556,7 @@ importRouter.post('/upload', async (c) => {
     if (Number.isFinite(tzNum)) importData.suggestedMapping.tzOffsetMinutes = tzNum;
   }
 
-  const token = randomUUID();
+  const token = `imp_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
   const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
 
   const session: ImportSession = {
@@ -473,7 +579,7 @@ importRouter.post('/upload', async (c) => {
   const parseWarnings = [...importData.parseWarnings, ...mappingResult.warnings];
   const sampleTransactions = sampleTxs.slice(0, 10).map(tx => ({
     tx_type: tx.txType,
-    amount: String(tx.amount),
+    amount: tx.amountText ?? String(tx.amount),
     happened_at: tx.happenedAt,
     note: tx.note ?? null,
     category_name: tx.categoryName ?? null,
@@ -486,8 +592,6 @@ importRouter.post('/upload', async (c) => {
   }));
 
   // 计算完整统计（如果有目标账本，则计算匹配数）
-  let expenseTotal = 0, incomeTotal = 0, transferCount = 0;
-  let timeMin: string | null = null, timeMax: string | null = null;
   let skippedDedup = 0;
 
   let existing = {
@@ -499,13 +603,6 @@ importRouter.post('/upload', async (c) => {
   }
 
   for (const tx of sampleTxs) {
-    const amt = Number(tx.amount) || 0;
-    if (tx.txType === 'expense') expenseTotal += amt;
-    else if (tx.txType === 'income') incomeTotal += amt;
-    else if (tx.txType === 'transfer') transferCount++;
-    if (!timeMin || tx.happenedAt < timeMin) timeMin = tx.happenedAt;
-    if (!timeMax || tx.happenedAt > timeMax) timeMax = tx.happenedAt;
-
     // 计算匹配数
     if (formTargetLedgerId) {
       const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
@@ -513,6 +610,7 @@ importRouter.post('/upload', async (c) => {
     }
   }
   const entityDiffs = computeEntityDiffStats(sampleTxs, existing, []);
+  const stats = computeImportTypeStats(sampleTxs);
 
   return c.json({
     import_token: token,
@@ -526,16 +624,10 @@ importRouter.post('/upload', async (c) => {
     auto_tag_names: [],
     stats: {
       total_rows: sampleTxs.length,
-      time_range_start: timeMin,
-      time_range_end: timeMax,
-      total_signed_amount: String(incomeTotal - expenseTotal),
-      by_type: {
-        expense_count: sampleTxs.filter(t => t.txType === 'expense').length,
-        expense_total: String(expenseTotal),
-        income_count: sampleTxs.filter(t => t.txType === 'income').length,
-        income_total: String(incomeTotal),
-        transfer_count: transferCount,
-      },
+      time_range_start: stats.timeRangeStart,
+      time_range_end: stats.timeRangeEnd,
+      total_signed_amount: stats.totalSignedAmount,
+      by_type: stats.byType,
       accounts: {
         new_names: entityDiffs.accounts.newNames,
         matched_names: entityDiffs.accounts.matchedNames,
@@ -573,6 +665,7 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
   if (session.status === 'cancelled' || session.status === 'done') return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
 
   const mapping = req.mapping ? mappingToInternal(req.mapping as Record<string, unknown>) : session.mapping;
+  // 对齐上游 preview：仅非 None 的 target_ledger_id 覆盖旧值（显式 null 保留原目标）
   const targetLedgerId = req.target_ledger_id ?? session.targetLedgerId;
   const dedupStrategy = req.dedup_strategy ?? session.dedupStrategy;
   const autoTagNames = req.auto_tag_names ?? session.autoTagNames;
@@ -609,20 +702,12 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
   await saveSession(c.env, userId, session);
 
   // 计算新增字段
-  let expenseTotal = 0, incomeTotal = 0, transferCount = 0;
-  let timeMin: string | null = null, timeMax: string | null = null;
-  for (const tx of txs) {
-    const amt = Number(tx.amount) || 0;
-    if (tx.txType === 'expense') expenseTotal += amt;
-    else if (tx.txType === 'income') incomeTotal += amt;
-    else if (tx.txType === 'transfer') transferCount++;
-    if (!timeMin || tx.happenedAt < timeMin) timeMin = tx.happenedAt;
-    if (!timeMax || tx.happenedAt > timeMax) timeMax = tx.happenedAt;
-  }
+  const typeStats = computeImportTypeStats(txs);
 
   return c.json({
     import_token: token,
-    expires_at: session.expiresAt,
+    // 对齐上游 _expires_at_for：preview 每次返回 now + 30min（内部 TTL 仍从 upload 起算）
+    expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     source_format: session.data.sourceFormat,
     headers: session.data.headers,
     suggested_mapping: mappingToPayload(session.data.suggestedMapping),
@@ -632,16 +717,10 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
     auto_tag_names: autoTagNames,
     stats: {
       total_rows: txs.length,
-      time_range_start: timeMin,
-      time_range_end: timeMax,
-      total_signed_amount: String(incomeTotal - expenseTotal),
-      by_type: {
-        expense_count: txs.filter(t => t.txType === 'expense').length,
-        expense_total: String(expenseTotal),
-        income_count: txs.filter(t => t.txType === 'income').length,
-        income_total: String(incomeTotal),
-        transfer_count: transferCount,
-      },
+      time_range_start: typeStats.timeRangeStart,
+      time_range_end: typeStats.timeRangeEnd,
+      total_signed_amount: typeStats.totalSignedAmount,
+      by_type: typeStats.byType,
       accounts: { new_names: entityDiffs.accounts.newNames, matched_names: entityDiffs.accounts.matchedNames },
       categories: { new_names: entityDiffs.categories.newNames, matched_names: entityDiffs.categories.matchedNames },
       tags: { new_names: entityDiffs.tags.newNames, matched_names: entityDiffs.tags.matchedNames },
@@ -654,7 +733,7 @@ importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), as
     sample_rows: session.data.rows.slice(0, 5).map(r => r.cells),
     sample_transactions: txs.slice(0, 10).map(tx => ({
       tx_type: tx.txType,
-      amount: String(tx.amount),
+      amount: tx.amountText ?? String(tx.amount),
       happened_at: tx.happenedAt,
       note: tx.note ?? null,
       category_name: tx.categoryName ?? null,
@@ -1014,11 +1093,11 @@ importRouter.post('/:token/execute', async (c) => {
                   ?? null;
               }
               const categoryId = tx.categoryId ?? resolvedCategoryId;
-              const payload = buildTxPayload(tx, autoTagNames, categoryId, actorUserId);
               const syncId = newSyncId('tx');
+              const payload = buildTxPayload(tx, syncId, autoTagNames, categoryId, actorUserId);
               const happenedAt = tx.happenedAt || serverNow;
-              const allTags = [...new Set([...tx.tagNames, ...autoTagNames])];
-              const tagsCsv = allTags.length ? allTags.join(',') : null;
+              const mergedTags = mergeImportTags(tx, autoTagNames);
+              const tagsCsv = mergedTags.length ? mergedTags.join(',') : null;
               // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列
               const txAccountCols = normalizeTransactionAccounts(tx.txType, {
                 account_sync_id: tx.accountId ?? null,
@@ -1045,7 +1124,7 @@ importRouter.post('/:token/execute', async (c) => {
                    (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
                    VALUES (?, ?, ?, ?, 'upsert', ?, ?, ?, 'web-import', 'ledger')`
                 ).bind(
-                  userId, ledger.id, 'transaction',
+                  ledger.user_id, ledger.id, 'transaction',
                   syncId, JSON.stringify(payload), serverNow, actorUserId,
                 ),
                 db.prepare(
@@ -1062,7 +1141,7 @@ importRouter.post('/:token/execute', async (c) => {
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()),
                     ?, ?, ?, ?, ?, ?)`
                 ).bind(
-                  ledger.id, syncId, userId,
+                  ledger.id, syncId, ledger.user_id,
                   tx.txType, tx.amount, happenedAt,
                   tx.note ?? null,
                   categoryId, tx.categoryName ?? null, tx.categoryKind ?? (tx.txType !== 'transfer' ? tx.txType : null),

@@ -83,6 +83,9 @@ export interface ImportTag {
 export interface ImportTransaction {
   txType: 'expense' | 'income' | 'transfer';
   amount: number;
+  /** 原始金额的 Decimal 文本（对齐 Python ImportTransaction.amount: Decimal，
+   *  供预览统计/sample_transactions 保留输入精度，执行写库仍用 number） */
+  amountText?: string;
   happenedAt: string; // ISO datetime
   currencyCode?: string | null;
   note?: string | null;

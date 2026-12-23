@@ -254,6 +254,61 @@ describe('导入 execute 自动创建缺失实体', () => {
     });
   });
 
+  it('交易 SyncChange payload 对齐上游 full_transaction_change 与账户列规范化', async () => {
+    const csv = '类型,金额,时间,分类,账户,转出账户,转入账户,备注\n'
+      + '支出,35.00,2026-05-01 12:30,餐饮,招行,,,午饭\n'
+      + '转账,500.00,2026-05-02 10:00,,,钱包,银行,转账\n';
+    const up = await upload(csv);
+    const { events } = await execute(up.import_token);
+    expect(events.find(e => e.event === 'complete')?.data.created_tx_count).toBe(2);
+
+    const rows = sqlite.prepare(
+      `SELECT change_id, user_id, ledger_id, entity_sync_id, payload_json,
+              updated_by_user_id, updated_by_device_id
+       FROM sync_changes WHERE entity_type = 'transaction' ORDER BY change_id`
+    ).all() as Array<Record<string, any>>;
+    expect(rows).toHaveLength(2);
+    const payloads = new Map(rows.map(r => [JSON.parse(r.payload_json).note, JSON.parse(r.payload_json)]));
+    const category = sqlite.prepare(
+      "SELECT sync_id FROM user_category_projection WHERE user_id = ? AND name = '餐饮'"
+    ).get(USER) as { sync_id: string };
+
+    const expense = payloads.get('午饭');
+    expect(expense).toMatchObject({
+      syncId: rows[0].entity_sync_id,
+      type: 'expense', amount: 35, happenedAt: '2026-05-01T12:30:00.000Z',
+      note: '午饭', tags: '', tagIds: [],
+      categoryId: category.sync_id, categoryName: '餐饮', categoryKind: 'expense',
+      accountName: '招行',
+      fromAccountId: null, fromAccountName: null, toAccountId: null, toAccountName: null,
+      excludeFromStats: false, excludeFromBudget: false,
+      createdByUserId: USER, updatedByUserId: USER,
+    });
+    expect('accountId' in expense).toBe(false);
+    expect('currencyCode' in expense).toBe(false);
+
+    const transfer = payloads.get('转账');
+    expect(transfer).toMatchObject({
+      syncId: rows[1].entity_sync_id,
+      type: 'transfer', amount: 500, happenedAt: '2026-05-02T10:00:00.000Z',
+      note: '转账', tags: '', tagIds: [],
+      accountId: null, accountName: null,
+      fromAccountName: '钱包', toAccountName: '银行',
+      excludeFromStats: false, excludeFromBudget: false,
+      createdByUserId: USER, updatedByUserId: USER,
+    });
+    expect('categoryName' in transfer).toBe(false);
+    expect('categoryKind' in transfer).toBe(false);
+    expect('categoryId' in transfer).toBe(false);
+
+    for (const row of rows) {
+      expect(row.user_id).toBe(USER);
+      expect(row.ledger_id).toBe(LEDGER_ID);
+      expect(row.updated_by_user_id).toBe(USER);
+      expect(row.updated_by_device_id).toBe('web-import');
+    }
+  });
+
   it('已有实体匹配不重复；分类父子、同 kind 区分、标签/auto tags 与转账账户自动关联', async () => {
     sqlite.prepare(
       "INSERT INTO user_account_projection (sync_id, user_id, name, account_type, currency) VALUES ('acc-existing', ?, '招行', 'debit', 'CNY')"

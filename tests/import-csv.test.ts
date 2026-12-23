@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
+import * as XLSX from 'xlsx';
 import { parseCsvText } from '../src/services/import_data/parser';
 import { applyMapping, applyMappingDetailed } from '../src/services/import_data/transformer';
 import { makeDefaultMapping } from '../src/services/import_data/schema';
@@ -321,6 +322,77 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     const data = parseCsvText(csv);
     const txs = applyMapping(data.rows, data.suggestedMapping);
     expect(txs[0].amount).toBe(1234.5);
+    expect(txs[0].amountText).toBe('1234.50');
+  });
+
+  it('CSV 引号内换行/双引号转义、空行保留行号', () => {
+    const csv = '类型,金额,时间,分类,备注\n'
+      + '"支\n出",35,2024-05-01,餐饮,"午""饭"\n'
+      + '\n'
+      + '收入,10,2024-05-02,工资,\n';
+    const data = parseCsvText(csv);
+    expect(data.rows).toHaveLength(2);
+    expect(data.rows[0].rowNumber).toBe(2);
+    expect(data.rows[0].cells['类型']).toBe('支\n出');
+    expect(data.rows[0].cells['备注']).toBe('午"饭');
+    expect(data.rows[1].rowNumber).toBe(4);
+  });
+
+  it('CSV Sniffer 对齐：skipinitialspace / 单引号引号 / 分隔符选择', () => {
+    const spaced = parseCsvText(' 类型 , 金额 , 时间 , 分类 \n 支出 , 35 , 2024-05-01 , 餐饮 \n');
+    expect(spaced.rows[0].cells).toEqual({
+      '类型': '支出 ', '金额': '35 ', '时间': '2024-05-01 ', '分类': '餐饮 ',
+    });
+    expect(spaced.rows[0].rawLine).toBe('支出 ,35 ,2024-05-01 ,餐饮 ');
+
+    const singleQuote = parseCsvText("类型,金额,时间,分类\n支出,'35',2024-05-01,'餐,饮'\n");
+    expect(singleQuote.rows[0].cells['金额']).toBe('35');
+    expect(singleQuote.rows[0].cells['分类']).toBe('餐,饮');
+
+    const tab = parseCsvText('类型\t金额\t时间\t分类\n支出\t35\t2024-05-01\t餐饮\n');
+    expect(tab.headers).toEqual(['类型', '金额', '时间', '分类']);
+    expect(tab.rows[0].cells['金额']).toBe('35');
+  });
+
+  it('自动时间格式：%z / fromisoformat 变体 / 时间格式消歧与上游一致', () => {
+    const cases: Array<[string, string | null, number | null]> = [
+      ['2024-05-01T12:30:00+0800', '2024-05-01T04:30:00.000Z', null],
+      ['2024-05-01T12:30:00+08', '2024-05-01T04:30:00.000Z', null],
+      ['2024-05-01T12:30:00+0860', '2024-05-01T03:30:00.000Z', null],
+      ['2024-05-01T12:30:00z', '2024-05-01T12:30:00.000Z', null],
+      ['2024-05-01T12:30:00z', '2024-05-01T04:30:00.000Z', 480],
+      ['20240501 123000', '2024-05-01T12:30:00.000Z', null],
+      ['2024-05-01X12:30', '2024-05-01T12:30:00.000Z', null],
+      ['2024-05-01T12:30:00,5', '2024-05-01T12:30:00.500Z', null],
+      ['2024-05-01T24:00:00', null, null],
+    ];
+    for (const [input, expected, tz] of cases) {
+      const cell = input.includes(',') ? `"${input}"` : input;
+      const data = parseCsvText(`类型,金额,时间,分类\n支出,35,${cell},餐饮\n`);
+      const txs = applyMappingDetailed(data.rows, mapping({
+        txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类', tzOffsetMinutes: tz,
+      }));
+      if (expected === null) {
+        expect(txs.txs, input).toHaveLength(0);
+        expect(txs.errors[0]).toMatchObject({ code: 'PARSE_INVALID_FIELD', fieldName: 'happened_at' });
+      } else {
+        expect(txs.errors, input).toEqual([]);
+        expect(txs.txs[0].happenedAt, input).toBe(expected);
+      }
+    }
+    // 显式 %z 支持 Z 且零偏移不误判失败
+    const data = parseCsvText('类型,金额,时间,分类\n支出,35,2024-05-01T12:30:00Z,餐饮\n');
+    const txs = applyMapping(data.rows, mapping({
+      txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类',
+      datetimeFormat: '%Y-%m-%dT%H:%M:%S%z',
+    }));
+    expect(txs[0].happenedAt).toBe('2024-05-01T12:30:00.000Z');
+    // 非法金额错误消息与上游 Decimal 异常一致
+    const bad = parseCsvText('类型,金额,时间,分类\n支出,abc,2024-05-01,餐饮\n');
+    const badRes = applyMappingDetailed(bad.rows, mapping({
+      txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类',
+    }));
+    expect(badRes.errors[0].message).toBe("invalid amount 'abc': [<class 'decimal.ConversionSyntax'>]");
   });
 });
 
@@ -355,6 +427,72 @@ describe('e2e:upload / preview / execute(移植上游 test_import_csv.py)', () =
     expect(body.stats.by_type.income_count).toBe(1);
     expect(body.import_token).toBeTruthy();
     expect(body.sample_rows).toHaveLength(3);
+  });
+
+  it('upload/preview 金额统计与 sample_transactions 保留 Decimal 位数', async () => {
+    const r = await upload(beecountCsv(), { target_ledger_id: 'L1' });
+    expect(r.status).toBe(200);
+    const body = await r.json() as any;
+    expect(body.import_token).toMatch(/^imp_[0-9a-f]{24}$/);
+    expect(body.stats.by_type.expense_total).toBe('63.00');
+    expect(body.stats.by_type.income_total).toBe('8000.00');
+    expect(body.stats.total_signed_amount).toBe('7937.00');
+    expect(body.sample_transactions.map((t: any) => t.amount)).toEqual(['35.00', '28.00', '8000.00']);
+
+    const pv = await app.request(`/api/v1/import/${body.import_token}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'd1' },
+      body: JSON.stringify({ target_ledger_id: 'L1' }),
+    }, env());
+    expect(pv.status).toBe(200);
+    const pvBody = await pv.json() as any;
+    expect(pvBody.stats.by_type.expense_total).toBe('63.00');
+    expect(pvBody.stats.by_type.income_total).toBe('8000.00');
+    expect(pvBody.stats.total_signed_amount).toBe('7937.00');
+    expect(pvBody.sample_transactions[0].amount).toBe('35.00');
+  });
+
+  it('preview 传 target_ledger_id=null 保留原目标账本（对齐上游 is not None 语义）', async () => {
+    const r = await upload(beecountCsv(), { target_ledger_id: 'L1' });
+    const tokenId = (await r.json() as any).import_token as string;
+    const pv = await app.request(`/api/v1/import/${tokenId}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'd1' },
+      body: JSON.stringify({ target_ledger_id: null }),
+    }, env());
+    expect(pv.status).toBe(200);
+    const pvBody = await pv.json() as any;
+    expect(pvBody.target_ledger_id).toBe('L1');
+  });
+
+  it('upload xlsx 直接读取单元格（含逗号/换行/数字/日期格式）', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['类型', '金额', '时间', '分类', '备注'],
+      ['支出', 35.5, '2024-05-01', '餐饮', '午,饭'],
+      ['收入', 8000, 45414 + (9 * 3600 + 15 * 60 + 30) / 86400, '工资', 'line1\nline2'],
+    ]);
+    ws['C3'] = { t: 'n', v: 45414 + (9 * 3600 + 15 * 60 + 30) / 86400, z: 'yyyy-mm-dd hh:mm:ss' } as any;
+    ws['!ref'] = 'A1:E3';
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'test.xlsx');
+    form.append('target_ledger_id', 'L1');
+    const res = await app.request('/api/v1/import/upload', {
+      method: 'POST',
+      headers: { 'X-Device-ID': 'd1', 'CF-Connecting-IP': '127.0.0.1' },
+      body: form,
+    }, env());
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.source_format).toBe('generic');
+    expect(body.sample_rows[0]['备注']).toBe('午,饭');
+    expect(body.sample_rows[1]['备注']).toBe('line1\nline2');
+    expect(body.sample_transactions[1].happened_at).toBe('2024-05-02T09:15:30.000Z');
+    expect(body.stats.by_type.expense_total).toBe('35.5');
+    expect(body.stats.by_type.income_total).toBe('8000');
+    expect(body.stats.total_signed_amount).toBe('7964.5');
   });
 
   it('upload 带 tz_offset → sample_transactions 为换算后 UTC', async () => {

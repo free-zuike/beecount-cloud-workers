@@ -5,6 +5,15 @@
 
 import type { ParsedRow, ImportFieldMapping, ImportTransaction } from './schema';
 import { categoryEntityKey } from './entities';
+import {
+  decimalAbs,
+  decimalAdd,
+  decimalFromNumber,
+  decimalFromString,
+  decimalSub,
+  decimalToString,
+  type DecimalVal,
+} from './decimal';
 
 export interface ImportStats {
   totalRows: number;
@@ -87,7 +96,6 @@ export function computeEntityDiffStats(
     }
   }
   for (const tag of autoTagNames) {
-    if (!tag) continue;
     if (existing.tagNames.has(tag)) matchedTags.add(tag);
     else newTags.add(tag);
   }
@@ -138,6 +146,62 @@ export async function buildExistingSets(
     categoryKeys,
     accountNames: new Set(acctRows.results.map(r => String(r.name ?? '').trim()).filter(Boolean)),
     tagNames: new Set(tagRows.results.map(r => String(r.name ?? '').trim()).filter(Boolean)),
+  };
+}
+
+export interface ImportTypeStats {
+  totalSignedAmount: string;
+  timeRangeStart: string | null;
+  timeRangeEnd: string | null;
+  byType: {
+    expense_count: number;
+    expense_total: string;
+    income_count: number;
+    income_total: string;
+    transfer_count: number;
+  };
+}
+
+/** 对齐上游 compute_stats 的金额汇总（Decimal 精度/位数）与时间跨度。 */
+export function computeImportTypeStats(txs: ImportTransaction[]): ImportTypeStats {
+  const zero = (): DecimalVal => decimalFromString('0');
+  let expenseTotal = zero();
+  let incomeTotal = zero();
+  let totalSigned = zero();
+  let expenseCount = 0;
+  let incomeCount = 0;
+  let transferCount = 0;
+  let timeMin: string | null = null;
+  let timeMax: string | null = null;
+  for (const tx of txs) {
+    const amtText = tx.amountText
+      ?? decimalToString(decimalAbs(decimalFromNumber(tx.amount)));
+    const amt = decimalFromString(amtText);
+    if (tx.txType === 'expense') {
+      expenseCount++;
+      expenseTotal = decimalAdd(expenseTotal, amt);
+      totalSigned = decimalSub(totalSigned, amt);
+    } else if (tx.txType === 'income') {
+      incomeCount++;
+      incomeTotal = decimalAdd(incomeTotal, amt);
+      totalSigned = decimalAdd(totalSigned, amt);
+    } else {
+      transferCount++;
+    }
+    if (timeMin === null || tx.happenedAt < timeMin) timeMin = tx.happenedAt;
+    if (timeMax === null || tx.happenedAt > timeMax) timeMax = tx.happenedAt;
+  }
+  return {
+    totalSignedAmount: decimalToString(totalSigned),
+    timeRangeStart: timeMin,
+    timeRangeEnd: timeMax,
+    byType: {
+      expense_count: expenseCount,
+      expense_total: decimalToString(expenseTotal),
+      income_count: incomeCount,
+      income_total: decimalToString(incomeTotal),
+      transfer_count: transferCount,
+    },
   };
 }
 
