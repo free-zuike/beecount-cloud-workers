@@ -3,16 +3,16 @@
  *
  * 关键对齐点（早期重写走了样，已按 1.9.0 实测更正）：
  * - sniff：11+ 列里至少识别 8 个才算 beecount，不是「有类型+分类两列」就误判；
- * - 别名表与上游 _HEADER_ALIASES 完全一致——**没有** currency / attachments 键，
+ * - 别名表与上游 _HEADER_ALIASES 完全一致——没有 currency 键、包含 attachments 键，
  *   subcategory 仅含「子分类」（不含「二级分类」）；
- * - suggest_mapping：**不映射 currency**（上游 _HEADER_ALIASES 没有 currency 键），
- *   且 BeeCount 导出不含币种符号 → strip_currency_symbols=False。
+ * - suggest_mapping：**不映射 currency / attachments**，且 BeeCount 导出不含币种符号
+ *   → strip_currency_symbols=False。
  */
 
 import type { ImportFieldMapping } from '../schema';
 import { makeDefaultMapping } from '../schema';
 
-// 对齐上游 _HEADER_ALIASES（大小写不敏感；注意没有 currency / attachments 键）
+// 对齐上游 _HEADER_ALIASES（大小写不敏感；没有 currency 键，attachments 参与 sniff）
 const ALIASES: Record<string, string[]> = {
   type: ['type', '类型', '類型'],
   category: ['category', '分类', '分類'],
@@ -24,6 +24,7 @@ const ALIASES: Record<string, string[]> = {
   note: ['note', '备注', '備註'],
   time: ['time', '时间', '時間'],
   tags: ['tags', '标签', '標籤'],
+  attachments: ['attachments', '附件'],
 };
 
 function headerAliasHit(headers: string[], aliases: string[]): string | null {
@@ -49,12 +50,9 @@ export class BeeCountParser {
   }
 
   findHeaderRow(rows: string[][]): number {
-    // BeeCount 导出 header 一定在第 0 行（没有顶部说明文字）。
+    // BeeCount 导出 header 一定在第 0 行（没有顶部说明文字）；上游非空即返回 0。
     if (!rows.length) return -1;
-    const firstRow = rows[0].map(h => h.trim().toLowerCase());
-    const typeAliases = ALIASES.type.map(v => v.toLowerCase());
-    if (firstRow.some(h => typeAliases.includes(h))) return 0;
-    return -1;
+    return 0;
   }
 
   suggestMapping(headers: string[]): ImportFieldMapping {

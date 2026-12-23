@@ -39,7 +39,7 @@ describe('共享账本 v3 防回归（invites/members/join/transfer）', () => {
     const items = await list.json() as any[];
     expect(items.length).toBe(1);
     expect(items[0].code).toBe(created.code);
-    expect(items[0].id).toBe(created.code); // id 字段兼容（值=code）
+    expect('id' in items[0]).toBe(false);
   });
 
   it('成员列表 200（ledger_members 按 v3 结构查询）', async () => {
@@ -87,7 +87,7 @@ describe('共享账本 v3 防回归（invites/members/join/transfer）', () => {
 
     const transfer = await env.app.request(`/api/v1/ledgers/${ledgerId}/transfer`, {
       method: 'POST', headers: authHeaders(token),
-      body: JSON.stringify({ target_user_id: member.user_id }),
+      body: JSON.stringify({ new_owner_user_id: member.user_id }),
     });
     expect(transfer.status).toBe(200);
   });

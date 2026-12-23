@@ -50,8 +50,11 @@ describe('token claims(移植上游 test_security_scopes.py)', () => {
     }
   });
 
-  it('scopes 为空时不写 scopes claim(本地契约,2FA challenge token 无 scope)', async () => {
+  it('access token 空 scopes 仍写空数组；2FA challenge token 不写 scopes', async () => {
     const token = await createAccessToken('user-3', 'test-secret', []);
-    expect(decode(token).scopes).toBeUndefined();
+    expect(decode(token).scopes).toEqual([]);
+    const challenge = await createAccessToken('user-3', 'test-secret', [], 300, 'totp_challenge');
+    expect(decode(challenge).scopes).toBeUndefined();
+    expect(decode(challenge).client_type).toBe('app');
   });
 });

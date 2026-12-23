@@ -71,7 +71,7 @@ const DDL = `
 let sqlite: DatabaseSync;
 let db: D1Database;
 let app: Hono<{ Bindings: any; Variables: { userId: string } }>;
-let env: { DB: D1Database; JWT_SECRET: string; ALLOW_APP_RW_SCOPES: string };function makeD1(s: DatabaseSync): D1Database {
+let env: { DB: D1Database; JWT_SECRET: string; ALLOW_APP_RW_SCOPES: string; REGISTRATION_ENABLED: string };function makeD1(s: DatabaseSync): D1Database {
   return {
     prepare(sql: string) {
       const statement = s.prepare(sql);
@@ -110,7 +110,7 @@ beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   sqlite.exec(DDL);
   db = makeD1(sqlite);
-  env = { DB: db, JWT_SECRET: TEST_JWT_SECRET, ALLOW_APP_RW_SCOPES: 'false' };
+  env = { DB: db, JWT_SECRET: TEST_JWT_SECRET, ALLOW_APP_RW_SCOPES: 'false', REGISTRATION_ENABLED: 'true' };
   app = new Hono<{ Bindings: any; Variables: { userId: string } }>();
   app.use('/api/v1/*', authMiddleware as any);
   app.use('/api/v1/read/*', scopeGuard as any);

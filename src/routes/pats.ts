@@ -19,7 +19,8 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { httpError } from '../lib/http-error';
+import { httpError, validationError } from '../lib/http-error';
+import { requireAnyScopes } from '../middleware/scope';
 
 // ===========================
 // 辅助函数
@@ -38,8 +39,9 @@ function generatePatToken(): { prefix: string; token: string } {
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=/g, '');
-  const prefix = 'bcmcp_' + base64.slice(0, 16);
   const token = 'bcmcp_' + base64;
+  // 上游 PAT_DISPLAY_PREFIX_LEN = 14（含 bcmcp_ 前缀）
+  const prefix = token.slice(0, 14);
   return { prefix, token };
 }
 
@@ -70,6 +72,31 @@ const PatUpdateSchema = z.object({
   name: z.string().min(1).max(128).optional(),
   scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).optional(),
 });
+
+function patJsonValidator<T extends z.ZodTypeAny>(schema: T) {
+  return zValidator('json', schema, (result, c) => {
+    if (result.success) return;
+    return validationError(c, result.error.issues.map(issue => ({
+      type: 'value_error',
+      loc: ['body', ...issue.path.map(p => String(p))],
+      msg: issue.message,
+    })));
+  });
+}
+
+/** 对齐 Python json.dumps(list[str]) 的 scopes_json 存储格式。 */
+function dumpScopesJson(scopes: string[]): string {
+  return `[${scopes.map(s => JSON.stringify(s)).join(', ')}]`;
+}
+
+function parseScopesJson(raw: string | null | undefined): string[] {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 // ===========================
 // 类型定义
@@ -114,6 +141,8 @@ const patsRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
  * - 按创建时间倒序
  */
 patsRouter.get('/', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
 
@@ -141,7 +170,7 @@ patsRouter.get('/', async (c) => {
     id: row.id,
     name: row.name,
     prefix: row.prefix,
-    scopes: JSON.parse(row.scopes_json || '[]'),
+    scopes: parseScopesJson(row.scopes_json),
     expires_at: row.expires_at,
     last_used_at: row.last_used_at,
     last_used_ip: row.last_used_ip,
@@ -172,14 +201,20 @@ patsRouter.get('/', async (c) => {
  * 响应：
  * - 成功时返回 token（明文）和元数据
  */
-patsRouter.post('/', zValidator('json', PatCreateSchema), async (c) => {
+patsRouter.post('/', patJsonValidator(PatCreateSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
 
+  if (req.scopes.length === 0) {
+    return httpError(c, 422, 'At least one scope required');
+  }
   const { prefix, token } = generatePatToken();
   const tokenHash = await hashToken(token);
+  const name = req.name.trim();
 
   let expiresAt: string | null = null;
   if (req.expires_in_days) {
@@ -198,10 +233,10 @@ patsRouter.post('/', zValidator('json', PatCreateSchema), async (c) => {
     .bind(
       patId,
       userId,
-      req.name,
+      name,
       tokenHash,
       prefix,
-      JSON.stringify(req.scopes),
+      dumpScopesJson(req.scopes),
       expiresAt,
       serverNow,
     )
@@ -209,7 +244,7 @@ patsRouter.post('/', zValidator('json', PatCreateSchema), async (c) => {
 
   return c.json({
     id: patId,
-    name: req.name,
+    name,
     // ⚠️ 注意：明文 token 只有这一次返回机会
     token,
     prefix,
@@ -230,7 +265,9 @@ patsRouter.post('/', zValidator('json', PatCreateSchema), async (c) => {
  * - 支持更新名称、过期时间和授权范围
  * - 只有未撤销的 PAT 才能更新
  */
-patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
+patsRouter.patch('/:id', patJsonValidator(PatUpdateSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const patId = c.req.param('id');
@@ -254,35 +291,47 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
     return httpError(c, 409, 'Cannot edit a revoked token');
   }
 
-  // 构建更新语句
+  // 构建更新语句（对齐上游：trim 后为空或不变化则跳过）
+  const current = await db
+    .prepare('SELECT name, scopes_json FROM personal_access_tokens WHERE id = ? AND user_id = ?')
+    .bind(patId, userId)
+    .first<{ name: string; scopes_json: string }>();
   const updates: string[] = [];
   const bindings: (string | number | null)[] = [];
 
-  if (req.name !== undefined) {
-    updates.push('name = ?');
-    bindings.push(req.name);
+  if (req.name != null) {
+    const newName = req.name.trim();
+    if (newName && newName !== current?.name) {
+      updates.push('name = ?');
+      bindings.push(newName);
+    }
   }
 
   if (req.scopes !== undefined) {
-    updates.push('scopes_json = ?');
-    bindings.push(JSON.stringify(req.scopes));
+    if (req.scopes.length === 0) {
+      return httpError(c, 422, 'At least one scope required');
+    }
+    const scopesJson = dumpScopesJson(req.scopes);
+    if (scopesJson !== current?.scopes_json) {
+      updates.push('scopes_json = ?');
+      bindings.push(scopesJson);
+    }
   }
 
-  if (updates.length === 0) {
-    return httpError(c, 400, 'No updates provided');
+  if (updates.length > 0) {
+    bindings.push(patId);
+    await db
+      .prepare(`UPDATE personal_access_tokens SET ${updates.join(', ')} WHERE id = ?`)
+      .bind(...bindings)
+      .run();
   }
-
-  bindings.push(patId);
-
-  await db
-    .prepare(`UPDATE personal_access_tokens SET ${updates.join(', ')} WHERE id = ?`)
-    .bind(...bindings)
-    .run();
 
   // 返回更新后的 PAT
   const updatedPat = await db
     .prepare(
-      'SELECT id, name, prefix, scopes_json, expires_at, last_used_at, created_at FROM personal_access_tokens WHERE id = ?'
+      `SELECT id, name, prefix, scopes_json, expires_at, last_used_at, last_used_ip,
+              revoked_at, created_at
+       FROM personal_access_tokens WHERE id = ?`
     )
     .bind(patId)
     .first<{
@@ -292,6 +341,8 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
       scopes_json: string;
       expires_at: string | null;
       last_used_at: string | null;
+      last_used_ip: string | null;
+      revoked_at: string | null;
       created_at: string;
     }>();
 
@@ -303,10 +354,12 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
     id: updatedPat.id,
     name: updatedPat.name,
     prefix: updatedPat.prefix,
-    scopes: JSON.parse(updatedPat.scopes_json || '[]'),
+    scopes: parseScopesJson(updatedPat.scopes_json),
     expires_at: updatedPat.expires_at,
     last_used_at: updatedPat.last_used_at,
+    last_used_ip: updatedPat.last_used_ip,
     created_at: updatedPat.created_at,
+    revoked_at: updatedPat.revoked_at,
   });
 });
 
@@ -318,6 +371,8 @@ patsRouter.patch('/:id', zValidator('json', PatUpdateSchema), async (c) => {
  * 删除 PAT（物理删除，与原版 Python 一致）
  */
 patsRouter.delete('/:id', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const patId = c.req.param('id');

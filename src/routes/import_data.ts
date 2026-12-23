@@ -37,6 +37,7 @@ import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
+import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 
 function nowUtc(): string { return new Date().toISOString(); }
 
@@ -449,6 +450,8 @@ async function rollbackImportWrites(
 // ==================== POST /upload ====================
 
 importRouter.post('/upload', async (c) => {
+  const denied = requireAnyScopes(c, ['web_write'], allowAppRwScopes(c) ? ['app_write'] : []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
 
@@ -673,6 +676,8 @@ importRouter.post('/upload', async (c) => {
 // ==================== POST /{token}/preview ====================
 
 importRouter.post('/:token/preview', importJsonValidator(ImportPreviewSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['web_write'], allowAppRwScopes(c) ? ['app_write'] : []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const token = c.req.param('token');
@@ -769,6 +774,8 @@ importRouter.post('/:token/preview', importJsonValidator(ImportPreviewSchema), a
 // ==================== POST /{token}/execute ====================
 
 importRouter.post('/:token/execute', async (c) => {
+  const denied = requireAnyScopes(c, ['web_write'], allowAppRwScopes(c) ? ['app_write'] : []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const token = c.req.param('token');
@@ -1299,6 +1306,8 @@ importRouter.post('/:token/execute', async (c) => {
 // ==================== DELETE /{token} ====================
 
 importRouter.delete('/:token', async (c) => {
+  const denied = requireAnyScopes(c, ['web_write'], allowAppRwScopes(c) ? ['app_write'] : []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const token = c.req.param('token');
 

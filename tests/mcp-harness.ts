@@ -359,6 +359,7 @@ export function buildSyncApp(): TestApp {
   const a = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string } }>();
   a.use('/api/v1/sync/*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') || 'u1');
+    (c as any).set('scopes', ['web_read', 'web_write', 'ops_write', 'app_write']);
     await next();
   });
   a.route('/api/v1/sync', syncRouter as never);
@@ -370,6 +371,7 @@ export function buildDevicesApp(): TestApp {
   const a = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string } }>();
   a.use('/api/v1/devices/*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') || 'u1');
+    (c as any).set('scopes', ['web_read', 'web_write', 'ops_write', 'app_write']);
     await next();
   });
   a.route('/api/v1/devices', devicesRouter as never);
@@ -414,6 +416,7 @@ export function buildRouterApp(router: AnyRouter, prefix: string, db?: D1Databas
   const a = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; REGISTRATION_ENABLED?: string; R2?: R2Bucket; BEECOUNT_DO?: DurableObjectNamespace }; Variables: { userId: string } }>();
   a.use(`${prefix}/*`, async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') || 'u1');
+    (c as any).set('scopes', ['web_read', 'web_write', 'ops_write', 'app_write']);
     if (db) (c.env as { DB?: D1Database }).DB = db;
     await next();
   });

@@ -13,7 +13,7 @@ import { apiValidator } from '../lib/api-validator';
 import { z } from 'zod';
 import { httpError } from '../lib/http-error';
 
-import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
+import { requireAnyScopes } from '../middleware/scope';
 import { lastImportedDates } from '../services/recurring-handoff';
 import { changeRecurringRule, type RecurringRule } from '../mcp/rule-tools';
 import { recordOut } from '../mcp/workflow-tools';
@@ -51,9 +51,9 @@ const RuleChangeSchema = z.object({
   data: z.unknown().nullable().optional(),
   // 旧 MCP 写入的规则 ID 不是 UUID 格式 —— 上游 REST 路由也不校验 uuid，
   // 只要求非空；宽松为普通字符串
-  record_id: z.string().min(1).max(255).nullable().optional(),
+  record_id: z.string().uuid().nullable().optional(),
   expected_revision: z.number().int().min(1).nullable().optional(),
-  client_id: z.string().min(1).max(255).nullable().optional(),
+  client_id: z.string().uuid().nullable().optional(),
   confirm: z.boolean().default(false),
   migrate: z.boolean().default(false),
   automatic: z.boolean().default(false),
@@ -63,6 +63,56 @@ const RuleChangeSchema = z.object({
   local_transactions: z.array(LocalOccurrenceSchema).max(50000).default([]),
   reviewed_mapping: z.string().nullable().optional(),
 });
+
+function envBool(value: unknown, defaultValue: boolean): boolean {
+  if (value === undefined || value === null || value === '') return defaultValue;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  const s = String(value).trim().toLowerCase();
+  if (['false', '0', 'no', 'off', 'n', 'f'].includes(s)) return false;
+  if (['true', '1', 'yes', 'on', 'y', 't'].includes(s)) return true;
+  return defaultValue;
+}
+
+function parseUtcDate(raw: string): Date | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const normalized = hasTz ? trimmed.replace(' ', 'T') : `${trimmed.replace(' ', 'T')}Z`;
+  const d = new Date(normalized);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/** 对齐 Python datetime.astimezone(ZoneInfo(tz)).isoformat() 输出本地时间+偏移。 */
+function isoInTimeZone(raw: string, tz: string): string | null {
+  const d = parseUtcDate(raw);
+  if (!d) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(d);
+    const get = (type: string) => Number(parts.find(p => p.type === type)?.value ?? '0');
+    const y = get('year'), mo = get('month'), da = get('day');
+    let h = get('hour');
+    const mi = get('minute'), se = get('second');
+    if (h === 24) h = 0;
+    const localAsUtc = Date.UTC(y, mo - 1, da, h, mi, se, d.getUTCMilliseconds());
+    const offsetMin = Math.round((localAsUtc - d.getTime()) / 60000);
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const absMin = Math.abs(offsetMin);
+    const offH = String(Math.floor(absMin / 60)).padStart(2, '0');
+    const offM = String(absMin % 60).padStart(2, '0');
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const ms = d.getUTCMilliseconds();
+    const frac = ms > 0 ? `.${String(ms).padStart(3, '0')}000` : '';
+    return `${String(y).padStart(4, '0')}-${pad(mo)}-${pad(da)}T${pad(h)}:${pad(mi)}:${pad(se)}${frac}${sign}${offH}:${offM}`;
+  } catch {
+    return null;
+  }
+}
 
 /** 错误消息 → HTTP 状态码（对齐上游 routers/recurring.py except ValueError 映射）。 */
 function errorStatus(message: string): number {
@@ -88,7 +138,7 @@ function errorStatus(message: string): number {
 // ---------------------------------------------------------------------------
 
 recurringRouter.get('/ledgers/:ledgerId/recurring-rules', async (c) => {
-  const denied = requireAnyScopes(c, ['app_write', 'web_read'], allowAppRwScopes(c) ? ['app_write'] : []);
+  const denied = requireAnyScopes(c, ['app_write', 'web_read'], []);
   if (denied) return denied;
 
   const userId = c.get('userId');
@@ -125,8 +175,9 @@ recurringRouter.get('/ledgers/:ledgerId/recurring-rules', async (c) => {
   // 对齐上游 last_imported_dates + last_generated_local_date + next_local
   const imported = await lastImportedDates(db, ledger.id);
 
-  const schedulerEnabled = (c.env as Record<string, unknown>).MCP_RECURRING_ENABLED !== 'false';
-  const timeZone = (c.env as Record<string, unknown>).TZ ?? 'UTC';
+  const env = c.env as Record<string, unknown>;
+  const schedulerEnabled = envBool(env.MCP_RECURRING_ENABLED, true);
+  const timeZone = String(env.SCHEDULER_TIMEZONE || env.CLOUD_TIMEZONE || env.TZ || 'UTC');
 
   const items = (rows.results ?? []).map((row) => {
     const out = recordOut(row as never);
@@ -145,12 +196,9 @@ recurringRouter.get('/ledgers/:ledgerId/recurring-rules', async (c) => {
       } catch { /* invalid date */ }
     }
 
-    let nextLocal: string | null = null;
-    if (row.next_due_at && rule.time_zone) {
-      try {
-        nextLocal = new Date(row.next_due_at).toLocaleString('sv-SE', { timeZone: rule.time_zone as string });
-      } catch { /* invalid date */ }
-    }
+    const nextLocal = row.next_due_at && rule.time_zone
+      ? isoInTimeZone(row.next_due_at, String(rule.time_zone))
+      : null;
 
     return {
       ...out,
@@ -177,11 +225,7 @@ recurringRouter.post(
   '/ledgers/:ledgerId/recurring-rules',
   apiValidator('json', RuleChangeSchema),
   async (c) => {
-    const denied = requireAnyScopes(
-      c,
-      ['web_write'],
-      allowAppRwScopes(c) ? ['app_write'] : [],
-    );
+    const denied = requireAnyScopes(c, ['app_write', 'web_write'], []);
     if (denied) return denied;
 
     const userId = c.get('userId');
@@ -195,6 +239,9 @@ recurringRouter.post(
     if (args.action !== 'create' && !(args.record_id && args.expected_revision)) {
       return httpError(c, 422, 'record_id and expected_revision required');
     }
+    if (args.migrate && ((args.action !== 'create' && args.action !== 'update') || !args.client_id)) {
+      return httpError(c, 422, 'A migration requires a stable client_id');
+    }
 
     const ctx = mcpContext(c);
     try {
@@ -206,12 +253,12 @@ recurringRouter.post(
         expected_revision: args.expected_revision ?? null,
         confirm: args.confirm,
         client_id: args.client_id ?? null,
-        consumed_through: args.consumed_through ?? null,
-        last_generated_date: args.last_generated_date ?? null,
+        consumed_through: args.migrate ? (args.consumed_through ?? null) : null,
+        last_generated_date: args.migrate ? (args.last_generated_date ?? null) : null,
         migration: args.migrate,
         automatic: args.automatic,
         distinct: args.distinct,
-        local_transactions: args.local_transactions ?? [],
+        local_transactions: args.migrate ? (args.local_transactions ?? []) : [],
         reviewed_mapping: args.reviewed_mapping ?? null,
       });
       if ((result as Record<string, unknown>).status === 'operation_pending') {

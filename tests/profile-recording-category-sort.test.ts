@@ -79,8 +79,8 @@ describe('profile 记账分类排序偏好同步（#158）', () => {
       'SELECT appearance_json, ai_config_json FROM user_profiles WHERE user_id = ?',
     ).bind(userId).first<{ appearance_json: string; ai_config_json: string }>();
     expect(row?.appearance_json).toBe(
-      '{"compact_mode":false,"recording_category_sort":"count","sidebar_collapsed":true,"theme_primary_color":"#111111"}',
+      '{"compact_mode": false, "recording_category_sort": "count", "sidebar_collapsed": true, "theme_primary_color": "#111111"}',
     );
-    expect(row?.ai_config_json).toBe('{"api_key":"k","model":"m","provider":"x"}');
+    expect(row?.ai_config_json).toBe('{"api_key": "k", "model": "m", "provider": "x"}');
   });
 });

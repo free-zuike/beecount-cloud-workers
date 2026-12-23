@@ -16,6 +16,7 @@
 
 import { Hono } from 'hono';
 import { validationError } from '../lib/http-error';
+import { requireAnyScopes } from '../middleware/scope';
 
 type Bindings = {
   DB: D1Database;
@@ -43,16 +44,55 @@ const mcpCallsRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
  * - total: 总数
  */
 mcpCallsRouter.get('/', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
 
   const toolName = c.req.query('tool_name') ?? null;
   const status = c.req.query('status') ?? null;
   const patId = c.req.query('pat_id') ?? null;
-  // 对齐上游 Query(ge=1, le=200) / Query(ge=0)
-  const limitRaw = parseInt(c.req.query('limit') ?? '50', 10);
-  const offset = Math.max(parseInt(c.req.query('offset') ?? '0', 10), 0);
-  const limit = Math.min(Math.max(limitRaw, 1), 200);
+  const parseIntQuery = (name: string, def: number): number | Response => {
+    const raw = c.req.query(name);
+    if (raw === undefined) return def;
+    const trimmed = raw.trim();
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', name],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+        input: raw,
+      }]);
+    }
+    return parsed;
+  };
+  const limitParsed = parseIntQuery('limit', 50);
+  if (limitParsed instanceof Response) return limitParsed;
+  const offsetParsed = parseIntQuery('offset', 0);
+  if (offsetParsed instanceof Response) return offsetParsed;
+  if (limitParsed < 1) {
+    return validationError(c, [{
+      type: 'greater_than_equal', loc: ['query', 'limit'],
+      msg: 'Input should be greater than or equal to 1',
+      input: String(limitParsed),
+    }]);
+  }
+  if (limitParsed > 200) {
+    return validationError(c, [{
+      type: 'less_than_equal', loc: ['query', 'limit'],
+      msg: 'Input should be less than or equal to 200',
+      input: String(limitParsed),
+    }]);
+  }
+  if (offsetParsed < 0) {
+    return validationError(c, [{
+      type: 'greater_than_or_equal', loc: ['query', 'offset'],
+      msg: 'Input should be greater than or equal to 0',
+      input: String(offsetParsed),
+    }]);
+  }
+  const limit = limitParsed;
+  const offset = offsetParsed;
   if (status !== null && status !== 'ok' && status !== 'error') {
     // 对齐原版 Query(default=None, pattern=r"^(ok|error)$") → 422 验证 envelope
     return validationError(c, [{
@@ -116,12 +156,11 @@ mcpCallsRouter.get('/', async (c) => {
   // 对齐上游：client_active = JOIN 拿到当前名；label = current_name or pat_name or pat_prefix
   const items = rows.results.map((row) => {
     const clientActive = row.pat_current_name !== null;
-    const clientLabel = row.pat_current_name ?? row.pat_name ?? row.pat_prefix;
+    const clientLabel = row.pat_current_name || row.pat_name || row.pat_prefix;
     return {
       id: row.id,
       pat_id: row.pat_id,
       pat_prefix: row.pat_prefix,
-      pat_name: row.pat_name,
       tool_name: row.tool_name,
       status: row.status,
       error_message: row.error_message,

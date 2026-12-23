@@ -153,7 +153,7 @@ beforeEach(() => {
   sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('lg1', ?, 'owner', '2025-01-01T00:00:00Z')").run(USER);
 
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
-  app.use('*', async (c, next) => { c.set('userId', USER); await next(); });
+  app.use('*', async (c, next) => { c.set('userId', USER); (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']); await next(); });
   app.route('/api/v1/import', importRouter);
   app.route('/api/v1/write', writeRouter);
   app.route('/api/v1/sync', syncRouter);
@@ -173,6 +173,14 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     expect(data.sourceFormat).toBe('beecount');
     expect(data.suggestedMapping.txType).toBeTruthy();
     expect(data.suggestedMapping.amount).toBeTruthy();
+  });
+
+  it('beecount sniff 计入 attachments/附件 别名（上游 11 列表头）', () => {
+    const csv = 'Type,Category,Amount,Account,Note,Time,Tags,Attachments\n'
+      + 'Expense,餐饮,35,招行,午饭,2024-05-01 12:30,商务,\n';
+    const data = parseCsvText(csv);
+    expect(data.sourceFormat).toBe('beecount');
+    expect(data.suggestedMapping.tags).toEqual(['Tags']);
   });
 
   it('generic parser 模糊列识别', () => {

@@ -13,11 +13,10 @@
  */
 import { Context, Next } from 'hono';
 import { httpError } from '../lib/http-error';
+import { envBool } from '../lib/env';
 
 export function allowAppRwScopes(c: any): boolean {
-  const v = (c.env as any)?.ALLOW_APP_RW_SCOPES;
-  if (typeof v === 'string') return v === 'true';
-  return v !== false;
+  return envBool((c.env as any)?.ALLOW_APP_RW_SCOPES, true);
 }
 
 export function requireAnyScopes(c: any, required: string[], allowed: string[]): Response | null {

@@ -29,6 +29,11 @@ export const authMiddleware = async (c: any, next: Next) => {
 
   const token = authHeader.slice(7);
 
+  // 对齐上游 get_current_user：PAT 只能用于 MCP endpoint
+  if (token.startsWith('bcmcp_')) {
+    return httpError(c, 403, 'PAT can only be used for MCP endpoints');
+  }
+
   try {
     const parts = token.split('.');
     if (parts.length !== 3) {

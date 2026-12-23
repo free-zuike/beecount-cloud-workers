@@ -73,7 +73,7 @@ const DDL = `
 let sqlite: DatabaseSync;
 let db: D1Database;
 let app: Hono<{ Bindings: any }>;
-let env: { DB: D1Database; JWT_SECRET: string };
+let env: { DB: D1Database; JWT_SECRET: string; REGISTRATION_ENABLED?: string };
 
 function makeD1(s: DatabaseSync): D1Database {
   return {
@@ -114,7 +114,7 @@ beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   sqlite.exec(DDL);
   db = makeD1(sqlite);
-  env = { DB: db, JWT_SECRET: TEST_JWT_SECRET };
+  env = { DB: db, JWT_SECRET: TEST_JWT_SECRET, REGISTRATION_ENABLED: 'true' };
   app = new Hono<{ Bindings: any }>();
   app.use('/api/v1/*', authMiddleware as any);
   app.route('/api/v1/auth', authRouter);
@@ -142,7 +142,7 @@ async function registerApp(email: string): Promise<any> {
     body: {
       email,
       password: TEST_PASSWORD,
-      client_type: 'app',
+      client_type: 'web',
       device_name: 'pytest-app',
       platform: 'ios',
     },

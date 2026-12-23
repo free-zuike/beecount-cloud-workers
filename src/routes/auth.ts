@@ -105,6 +105,7 @@ import { hashPassword, verifyPassword, createAccessToken, createRefreshToken, va
 import { isRateLimitedDistributed } from '../lib/rate-limit';
 import twoFactorRouter from './two_factor';
 import { httpError } from '../lib/http-error';
+import { envBool } from '../lib/env';
 
 function nowUtc(): string { return new Date().toISOString(); }
 
@@ -124,19 +125,50 @@ type Bindings = {
   BEECOUNT_DO?: DurableObjectNamespace;
 };
 
+const NormalizedEmailSchema = z.string()
+  .transform(v => v.trim().toLowerCase())
+  .superRefine((v, ctx) => {
+    if (!v.includes('@') || !(v.split('@').pop() || '').includes('.')) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Value error, Invalid email format' });
+    }
+  });
+
+function authJsonValidator<T extends z.ZodTypeAny>(schema: T) {
+  return zValidator('json', schema, (result, c) => {
+    if (result.success) return;
+    return c.json({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Request validation failed',
+        request_id: c.req.header('cf-ray') || '',
+      },
+      detail: 'Request validation failed',
+      validation: result.error.issues.map(i => ({
+        loc: ['body', ...i.path.map(p => String(p))],
+        msg: i.message,
+        type: i.code,
+      })),
+    }, 422);
+  });
+}
+
+const AuthDeviceFields = {
+  device_id: z.string().nullable().optional(),
+  device_name: z.string().nullable().optional(),
+  platform: z.string().nullable().optional(),
+  app_version: z.string().nullable().optional(),
+  os_version: z.string().nullable().optional(),
+  device_model: z.string().nullable().optional(),
+  client_type: z.enum(['app', 'web']).default('app'),
+};
+
 const authRouter = new Hono<{ Bindings: Bindings; Variables: { userId: string } }>();
 
 // Register
 authRouter.post('/register', zValidator('json', z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
-  device_id: z.string().optional(),
-  device_name: z.string().optional().default('Unknown Device'),
-  platform: z.string().optional().default('unknown'),
-  client_type: z.string().optional(),
-  app_version: z.string().optional(),
-  os_version: z.string().optional(),
-  device_model: z.string().optional(),
+  email: NormalizedEmailSchema,
+  password: z.string().min(6),
+  ...AuthDeviceFields,
 }), (result, c) => {
   // 校验失败返回 422 + VALIDATION_ERROR 格式(对齐原版 Pydantic 空 email/弱密码 → 422)
   if (result.success) return;
@@ -154,15 +186,14 @@ authRouter.post('/register', zValidator('json', z.object({
     })),
   }, 422);
 }), async (c) => {
+  // 检查注册是否启用（对齐上游：先判注册开关，再做 rate limit）
+  // 对齐上游 config.Settings.registration_enabled：自托管默认关闭，需显式开启
+  if (!envBool(c.env.REGISTRATION_ENABLED, false)) {
+    return httpError(c, 403, 'Registration disabled');
+  }
   const clientIp = c.req.header('CF-Connecting-IP') || 'unknown';
   if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, 'register', clientIp)) {
     return httpError(c, 429, 'Too many requests');
-  }
-
-  // 检查注册是否启用（与原版对齐：wrangler.toml [vars] 中 REGISTRATION_ENABLED，默认为 "true"）
-  // Workers 无 process.env，必须读 c.env；字符串比较避免类型陷阱
-  if (c.env.REGISTRATION_ENABLED === 'false') {
-    return httpError(c, 403, 'Registration disabled');
   }
 
   const db = c.env.DB;
@@ -207,7 +238,7 @@ authRouter.post('/register', zValidator('json', z.object({
     db.prepare(
       `INSERT INTO devices (id, user_id, name, platform, app_version, os_version, device_model, last_ip, last_seen_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(finalDeviceId, userId, deviceName, platform, appVersion || null, osVersion || null, deviceModel || null, c.req.header('CF-Connecting-IP') || null, now),
+    ).bind(finalDeviceId, userId, deviceName || 'Unknown Device', platform || 'unknown', appVersion || null, osVersion || null, deviceModel || null, c.req.header('CF-Connecting-IP') || null, now),
     db.prepare(
       `INSERT INTO refresh_tokens (id, user_id, device_id, token_hash, expires_at)
        VALUES (?, ?, ?, ?, ?)`
@@ -229,15 +260,9 @@ authRouter.post('/register', zValidator('json', z.object({
 
 // Login
 authRouter.post('/login', zValidator('json', z.object({
-  email: z.string().min(1),
+  email: NormalizedEmailSchema,
   password: z.string(),
-  device_id: z.string().optional(),
-  device_name: z.string().optional().default('Unknown Device'),
-  platform: z.string().optional().default('unknown'),
-  client_type: z.string().optional(),
-  app_version: z.string().optional(),
-  os_version: z.string().optional(),
-  device_model: z.string().optional()
+  ...AuthDeviceFields,
 }), (result, c) => {
   // 校验失败返回 422 + VALIDATION_ERROR 格式(对齐原版 Pydantic 空 email → 422)
   if (result.success) return;
@@ -284,25 +309,21 @@ authRouter.post('/login', zValidator('json', z.object({
     const challengeToken = await createAccessToken(user.id, jwtSecret, [], 300, 'totp_challenge', clientType);
     return c.json({
       requires_2fa: true,
+      user: null,
+      access_token: null,
+      refresh_token: null,
+      expires_in: null,
+      device_id: null,
+      scopes: [],
       challenge_token: challengeToken,
       available_methods: ['totp', 'recovery_code'],
     });
   }
 
-  // 检查设备是否已被撤销（与原版对齐）
-  if (deviceId) {
-    const revokedDevice = await db
-      .prepare('SELECT id FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NOT NULL')
-      .bind(deviceId, user.id)
-      .first();
-    if (revokedDevice) {
-      return httpError(c, 401, 'Device revoked');
-    }
-  }
-
   // Create or update device（使用 upsert 处理跨用户冲突）
   const resolvedDeviceId = await upsertDevice(
-    db, user.id, deviceId || randomUUID(), deviceName, platform, appVersion, osVersion, deviceModel, clientIp
+    db, user.id, deviceId || randomUUID(), deviceName, platform,
+    appVersion ?? undefined, osVersion ?? undefined, deviceModel ?? undefined, clientIp
   );
 
   const accessToken = await createAccessToken(user.id, jwtSecret, tokenScopes, 3600, 'access', clientType);
@@ -338,11 +359,12 @@ authRouter.post('/login', zValidator('json', z.object({
     expires_in: 3600,
     device_id: resolvedDeviceId,
     scopes: tokenScopes,
+    challenge_token: null,
   });
 });
 
 // Refresh token
-authRouter.post('/refresh', zValidator('json', z.object({
+authRouter.post('/refresh', authJsonValidator(z.object({
   refresh_token: z.string()
 })), async (c) => {
   const { refresh_token: refreshToken } = c.req.valid('json');
@@ -360,13 +382,9 @@ authRouter.post('/refresh', zValidator('json', z.object({
 
     const { userId: tokenUserId, deviceId } = decoded;
     const tokenScopes = decoded.scopes;
-    // 对齐原版：刷新时延续旧 token 的 client_type claim(旧 token 无该 claim 则不带)
-    let refreshedClientType: string | undefined;
-    try {
-      const payload = JSON.parse(Buffer.from(refreshToken.split('.')[1], 'base64url').toString()) as Record<string, unknown>;
-      if (typeof payload.client_type === 'string') refreshedClientType = payload.client_type;
-    } catch { /* 旧 token 无 client_type 时保持不带 */ }
-    serverLogger.info('src.routers.auth', `[REFRESH] OK: user=${tokenUserId} device=${deviceId}`);
+    const refreshedClientType = decoded.clientType ?? 'app';
+    let resolvedDeviceId = deviceId || randomUUID();
+    serverLogger.info('src.routers.auth', `[REFRESH] OK: user=${tokenUserId} device=${resolvedDeviceId}`);
 
     // 与原版对齐：从 JWT claims 获取 user_id（不信任 DB）
     const user = await db.prepare('SELECT id, email, is_admin, is_enabled FROM users WHERE id = ?').bind(tokenUserId).first<{ id: string; email: string; is_admin: number; is_enabled: number }>();
@@ -380,27 +398,29 @@ authRouter.post('/refresh', zValidator('json', z.object({
     // 与原版对齐：检查设备状态 + 更新 last_seen_at
     const clientIp = c.req.header('CF-Connecting-IP') || 'unknown';
     const refreshStmts: any[] = [];
-    if (deviceId) {
-      const device = await db
-        .prepare('SELECT id, revoked_at FROM devices WHERE id = ? AND user_id = ?')
-        .bind(deviceId, tokenUserId)
-        .first<{ id: string; revoked_at: string | null }>();
-      if (device) {
-        if (device.revoked_at) {
-          return httpError(c, 401, 'Device revoked');
-        }
-        refreshStmts.push(
-          db.prepare('UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE id = ?')
-            .bind(nowUtc(), clientIp, deviceId),
-        );
+    const device = await db
+      .prepare('SELECT id, revoked_at FROM devices WHERE id = ? AND user_id = ?')
+      .bind(resolvedDeviceId, tokenUserId)
+      .first<{ id: string; revoked_at: string | null }>();
+    if (device) {
+      if (device.revoked_at) {
+        return httpError(c, 401, 'Device revoked');
       }
+      refreshStmts.push(
+        db.prepare('UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE id = ?')
+          .bind(nowUtc(), clientIp, resolvedDeviceId),
+      );
+    } else {
       // 设备不存在时创建（与原版对齐，单条写入，保持 batch 外）
-      if (!device) {
-        await upsertDevice(db, tokenUserId, deviceId, 'Unknown Device', 'unknown', undefined, undefined, undefined, clientIp);
-      }
+      resolvedDeviceId = await upsertDevice(
+        db, tokenUserId, resolvedDeviceId, 'Unknown Device', 'unknown',
+        undefined, undefined, undefined, clientIp,
+      );
     }
 
-    const tokenScopesFinal = tokenScopes && tokenScopes.length > 0 ? tokenScopes : ['app_write'];
+    const tokenScopesFinal = tokenScopes && tokenScopes.length > 0
+      ? tokenScopes
+      : resolveScopes(refreshedClientType);
 
     const accessToken = await createAccessToken(tokenUserId, jwtSecret, tokenScopesFinal, 3600, 'access', refreshedClientType);
 
@@ -417,7 +437,7 @@ authRouter.post('/refresh', zValidator('json', z.object({
       db.prepare(
         `INSERT INTO refresh_tokens (id, user_id, device_id, token_hash, expires_at)
          VALUES (?, ?, ?, ?, ?)`
-      ).bind(newRefreshTokenId, tokenUserId, deviceId, newRefreshTokenHash, refreshExpiresAt.toISOString()),
+      ).bind(newRefreshTokenId, tokenUserId, resolvedDeviceId, newRefreshTokenHash, refreshExpiresAt.toISOString()),
       db.prepare(
         `UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL`
       ).bind(nowIso, oldRefreshTokenHash),
@@ -430,7 +450,7 @@ authRouter.post('/refresh', zValidator('json', z.object({
       access_token: accessToken,
       refresh_token: newRefreshTokenValue,
       expires_in: 3600,
-      device_id: deviceId || 'unknown',
+      device_id: resolvedDeviceId,
       scopes: tokenScopesFinal,
     });
   } catch (error) {
@@ -442,7 +462,7 @@ authRouter.post('/refresh', zValidator('json', z.object({
 // Get current user (Web UI 使用) — 直接验证 token，因为 authMiddleware 跳过 auth 路由
 
 // POST /auth/logout — 吊销 refresh token（与原版对齐：需有效 token 鉴权）
-authRouter.post('/logout', zValidator('json', z.object({ refresh_token: z.string().optional() })), async (c) => {
+authRouter.post('/logout', authJsonValidator(z.object({ refresh_token: z.string().optional() })), async (c) => {
   const db = c.env.DB;
   const jwtSecret = c.env.JWT_SECRET;
   const body = c.req.valid('json');
@@ -450,16 +470,24 @@ authRouter.post('/logout', zValidator('json', z.object({ refresh_token: z.string
 
   // 手动验证 token（authMiddleware 跳过 /api/v1/auth 路由）
   const authHeader = c.req.header('Authorization');
-  let userId: string | undefined;
-  if (authHeader?.startsWith('Bearer ')) {
-    const result = await validateAccessToken(authHeader.slice(7), jwtSecret);
-    if (result && 'userId' in result) {
-      userId = result.userId;
-    }
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return httpError(c, 401, 'Not authenticated');
   }
-  if (!userId) {
-    return httpError(c, 401, 'Unauthorized');
+  const logoutToken = authHeader.slice(7);
+  if (logoutToken.startsWith('bcmcp_')) {
+    return httpError(c, 403, 'PAT can only be used for MCP endpoints');
   }
+  const result = await validateAccessToken(logoutToken, jwtSecret);
+  if (!result || !('userId' in result)) {
+    return httpError(c, 401, 'Invalid token');
+  }
+  const userId = result.userId;
+  const authUser = await db
+    .prepare('SELECT id, is_enabled FROM users WHERE id = ?')
+    .bind(userId)
+    .first<{ id: string; is_enabled: number }>();
+  if (!authUser) return httpError(c, 401, 'User not found');
+  if (!authUser.is_enabled) return httpError(c, 403, 'User disabled');
 
   let revoked = false;
   if (refreshToken) {

@@ -11,6 +11,7 @@ import {
 } from './shared';
 import { buildWinner, isoUtcOrOriginal, normalizeWinnerAccounts } from './winner';
 import { httpError, validationError } from '../../lib/http-error';
+import { requireAnyScopes } from '../../middleware/scope';
 
 export const snapshotRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -44,11 +45,50 @@ export function snapshotCachePut(ledgerId: string, changeId: number, snapshot: u
 // ---------------------------------------------------------------------------
 
 snapshotRouter.get('/pull', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   
-  const since = parseInt(c.req.query('since') ?? '0');
-  const limit = Math.min(parseInt(c.req.query('limit') ?? '1000', 10), 5000);
+  const parsePullInt = (name: string, def: number, min: number, max?: number): number | Response => {
+    const raw = c.req.query(name);
+    if (raw === undefined) return def;
+    const trimmed = String(raw).trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', name],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+        input: raw,
+      }]);
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', name],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+        input: raw,
+      }]);
+    }
+    if (parsed < min) {
+      return validationError(c, [{
+        type: 'greater_than_equal', loc: ['query', name],
+        msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
+      }]);
+    }
+    if (max !== undefined && parsed > max) {
+      return validationError(c, [{
+        type: 'less_than_equal', loc: ['query', name],
+        msg: `Input should be less than or equal to ${max}`, input: String(parsed),
+      }]);
+    }
+    return parsed;
+  };
+  const sinceParsed = parsePullInt('since', 0, 0);
+  if (sinceParsed instanceof Response) return sinceParsed;
+  const limitParsed = parsePullInt('limit', 1000, 1, 5000);
+  if (limitParsed instanceof Response) return limitParsed;
+  const since = sinceParsed;
+  const limit = limitParsed;
   const ledgerId = c.req.query('ledger_id');
   const rawDeviceId = c.req.query('device_id');
   const restoreDeviceId = c.req.query('restore_device_id');
@@ -233,6 +273,8 @@ snapshotRouter.get('/pull', async (c) => {
 // ---------------------------------------------------------------------------
 
 snapshotRouter.get('/ledgers', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
 
@@ -299,6 +341,8 @@ snapshotRouter.get('/ledgers', async (c) => {
 // ---------------------------------------------------------------------------
 
 snapshotRouter.get('/full', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   

@@ -93,6 +93,7 @@ beforeEach(() => {
   app = new Hono<{ Bindings: any; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
     c.set('userId', USER);
+    (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']);
     await next();
   });
   app.route('/api/v1/sync', syncRouter);

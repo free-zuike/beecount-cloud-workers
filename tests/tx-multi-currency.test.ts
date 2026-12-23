@@ -113,7 +113,7 @@ beforeEach(() => {
   sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('lg1', ?, 'owner', '2025-01-01T00:00:00Z')").run(USER);
 
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
-  app.use('*', async (c, next) => { c.set('userId', USER); await next(); });
+  app.use('*', async (c, next) => { c.set('userId', USER); (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']); await next(); });
   app.route('/api/v1/sync', syncRouter);
   app.route('/api/v1/read', readRouter);
   app.route('/api/v1/read/workspace', workspaceRouter);

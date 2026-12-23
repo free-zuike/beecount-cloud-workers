@@ -16,6 +16,7 @@ import { downloadFromStorage, deleteFromStorage } from './lib/storage-adapter';
 import { detectSafeImageMime } from './lib/image-mime';
 import { DEFAULT_API_PREFIX, resolveApiPrefix, publicApiUrl, rewriteApiPrefixRequest } from './lib/api-prefix';
 import { httpError, httpErrorPayload } from './lib/http-error';
+import { envBool } from './lib/env';
 
 import setupRouter from './routes/setup';
 import authRouter from './routes/auth';
@@ -287,7 +288,7 @@ app.get('/api/v1/version', (c) => {
 // 原版 Settings.project_partnerships_enabled 默认 True，由环境变量控制；
 // 这里同样读 vars（PROJECT_PARTNERSHIPS_ENABLED=false 关闭），fork 部署可控。
 app.get('/api/v1/web-config', (c) =>
-  c.json({ project_partnerships_enabled: c.env.PROJECT_PARTNERSHIPS_ENABLED !== 'false' })
+  c.json({ project_partnerships_enabled: envBool(c.env.PROJECT_PARTNERSHIPS_ENABLED, true) })
 );
 
 // 头像下载公开访问（与原版一致）

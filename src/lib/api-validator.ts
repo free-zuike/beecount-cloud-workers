@@ -10,6 +10,7 @@ export function apiValidator<T extends z.ZodTypeAny>(
 ) {
   return zValidator(target, schema, (result, c) => {
     if (result.success) return;
+    const locPrefix = target === 'query' ? 'query' : 'body';
     return c.json({
       error: {
         code: 'VALIDATION_ERROR',
@@ -18,7 +19,7 @@ export function apiValidator<T extends z.ZodTypeAny>(
       },
       detail: 'Request validation failed',
       validation: result.error.issues.map(i => ({
-        loc: ['body', ...i.path.map(p => String(p))],
+        loc: [locPrefix, ...i.path.map(p => String(p))],
         msg: i.message,
         type: 'value_error',
       })),

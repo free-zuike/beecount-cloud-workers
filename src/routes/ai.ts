@@ -40,10 +40,12 @@ import { EmbeddingNotConfiguredError, embedQuery, getRagService } from '../servi
 import type { RetrievedChunk } from '../services/rag-index';
 import { serverLogger } from '../lib/logger';
 import { httpErrorPayload, validationError } from '../lib/http-error';
+import { apiValidator } from '../lib/api-validator';
 import { parseSafeExternalHttpsUrl, readResponseBodyLimited } from '../lib/external-url';
 import { bytesToBase64 } from '../lib/base64';
 import { buildAskMessages, buildParseTxImageMessages, buildParseTxTextMessages, type CategoryHierarchyHint } from '../services/ai/prompts';
 import { buildOwnerHierarchy, type CategoryRow } from '../lib/category-hierarchy';
+import { requireAnyScopes } from '../middleware/scope';
 
 function nowUtc(): string {
   return new Date().toISOString();
@@ -579,7 +581,7 @@ export async function loadLedgerContext(
 // ===========================
 
 export const AiAskSchema = z.object({
-  query: z.string().min(1).max(4000),
+  query: z.string().min(1).max(1000),
   locale: z.string().regex(/^(zh|zh-CN|zh-TW|en)$/).default('zh'),
 });
 
@@ -587,7 +589,7 @@ export const AiAskSchema = z.object({
 export const AiParseTxTextSchema = z.object({
   text: z.string().min(1).max(5000),
   ledger_id: z.string().optional(),
-  locale: z.string().optional(),
+  locale: z.string().regex(/^(zh|zh-CN|zh-TW|en)$/).default('zh'),
 });
 
 export const AiTestProviderSchema = z.object({
@@ -642,6 +644,8 @@ const aiRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 // ---------------------------------------------------------------------------
 
 aiRouter.get('/docs-index/status', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const checkLatest = c.req.query('check_latest') === 'true';
   const service = getRagService(c.env);
   await service.init();
@@ -659,7 +663,9 @@ function sseEvent(eventType: string, data: unknown): string {
   return `data: ${JSON.stringify({ type: eventType, ...(typeof data === 'object' && data !== null ? data : { value: data }) })}\n\n`;
 }
 
-aiRouter.post('/ask', zValidator('json', AiAskSchema), async (c) => {
+aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
@@ -771,6 +777,8 @@ aiRouter.post('/ask', zValidator('json', AiAskSchema), async (c) => {
  *   AI_PARSE_FAILED (422) / AI_SCHEMA_INVALID (422)
  */
 aiRouter.post('/parse-tx-image', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
 
@@ -935,7 +943,9 @@ aiRouter.post('/parse-tx-image', async (c) => {
  * 错误码：AI_NO_CHAT_PROVIDER (400) / AI_PROVIDER_ERROR (502) /
  * AI_PARSE_FAILED (422) / AI_SCHEMA_INVALID (422)
  */
-aiRouter.post('/parse-tx-text', zValidator('json', AiParseTxTextSchema), async (c) => {
+aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
@@ -1197,7 +1207,7 @@ export function resetRateLimitsForTest(): void {
 /**
  * 测试 AI provider 是否可用
  */
-aiRouter.post('/test-provider', zValidator('json', AiTestProviderSchema), async (c) => {
+aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');

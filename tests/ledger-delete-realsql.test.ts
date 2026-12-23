@@ -104,6 +104,7 @@ beforeEach(() => {
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') ?? 'user-1');
+    (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']);
     await next();
   });
   app.route('/api/v1/write', writeRouter);

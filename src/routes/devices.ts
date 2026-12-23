@@ -17,7 +17,7 @@ import { Hono } from 'hono';
 
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { listSyncFailures } from '../services/sync-health';
-import { httpError } from '../lib/http-error';
+import { httpError, validationError } from '../lib/http-error';
 
 // ===========================
 // 辅助函数
@@ -83,10 +83,36 @@ const devicesRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
  * - session_count: session 数量（简化版始终为 1）
  */
 devicesRouter.get('/', async (c) => {
+  const denied = requireAnyScopes(c, ['ops_write'], allowAppRwScopes(c) ? ['app_write'] : []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
-  const view = c.req.query('view') ?? 'deduped';
-  const activeWithinDays = parseInt(c.req.query('active_within_days') ?? '30', 10);
+  const viewRaw = c.req.query('view');
+  if (viewRaw !== undefined && viewRaw !== 'deduped' && viewRaw !== 'sessions') {
+    return validationError(c, [{
+      type: 'literal_error', loc: ['query', 'view'],
+      msg: "Input should be 'deduped' or 'sessions'",
+    }]);
+  }
+  const view = viewRaw ?? 'deduped';
+  const daysRaw = c.req.query('active_within_days');
+  let activeWithinDays = 30;
+  if (daysRaw !== undefined) {
+    const parsed = Number(daysRaw.trim());
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'active_within_days'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+      }]);
+    }
+    if (parsed < 0) {
+      return validationError(c, [{
+        type: 'greater_than_equal', loc: ['query', 'active_within_days'],
+        msg: 'Input should be greater than or equal to 0',
+      }]);
+    }
+    activeWithinDays = parsed;
+  }
 
   // 计算活跃时间窗口（0 表示不过滤，与原版对齐）
   const cutoff = activeWithinDays > 0 ? new Date(Date.now() - activeWithinDays * 24 * 60 * 60 * 1000).toISOString() : null;
@@ -131,9 +157,10 @@ devicesRouter.get('/', async (c) => {
   if (view === 'deduped') {
     const grouped = new Map<string, { primary: typeof rows.results[0]; count: number }>();
     for (const row of rows.results) {
+      const norm = (v: string | null | undefined) => (v || '').trim().toLowerCase() || '__empty__';
       const key = [
-        (row.name || '').toLowerCase(), (row.platform || '').toLowerCase(), (row.device_model || '').toLowerCase(),
-        (row.os_version || '').toLowerCase(), (row.app_version || '').toLowerCase()
+        norm(row.name), norm(row.platform), norm(row.device_model),
+        norm(row.os_version), norm(row.app_version),
       ].join('|');
       const existing = grouped.get(key);
       if (existing) {
@@ -181,7 +208,7 @@ devicesRouter.get('/', async (c) => {
 
 // GET /devices/:id/sync-health - 设备同步失败连续计数（对齐上游 1.10.x devices.py）
 devicesRouter.get('/:id/sync-health', async (c) => {
-  const denied = requireAnyScopes(c, ['web_read'], allowAppRwScopes(c) ? ['app_write'] : []);
+  const denied = requireAnyScopes(c, ['web_read'], []);
   if (denied) return denied;
 
   const userId = c.get('userId');
@@ -205,6 +232,8 @@ devicesRouter.get('/:id/sync-health', async (c) => {
 
 // POST /devices/:id/revoke - 撤销设备（与原版对齐）
 devicesRouter.post('/:id/revoke', async (c) => {
+  const denied = requireAnyScopes(c, ['ops_write'], allowAppRwScopes(c) ? ['app_write'] : []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const deviceId = c.req.param('id');
@@ -220,7 +249,7 @@ devicesRouter.post('/:id/revoke', async (c) => {
   }
 
   await db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').bind(serverNow, deviceId).run();
-  await db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL').bind(serverNow, deviceId).run();
+  await db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL').bind(serverNow, userId, deviceId).run();
 
   return c.json({ ok: true, device_id: deviceId });
 });

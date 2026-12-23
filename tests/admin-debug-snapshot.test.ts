@@ -41,6 +41,7 @@ beforeEach(async () => {
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
     c.set('userId', currentUser);
+    (c as any).set('scopes', ['ops_write', 'app_write']);
     await next();
   });
   app.route('/api/v1/admin', adminRouter);

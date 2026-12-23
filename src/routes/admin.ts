@@ -29,6 +29,7 @@ import { insertAuditLog } from '../lib/audit';
 import { getRagService } from '../services/rag-refresh';
 import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { httpError } from '../lib/http-error';
+import { requireAnyScopes } from '../middleware/scope';
 
 // ===========================
 // 辅助函数
@@ -127,6 +128,12 @@ adminRouter.use('/*', async (c, next) => {
   if (!user || !user.is_admin) {
     return httpError(c, 403, 'Admin required');
   }
+  const path = c.req.path;
+  const backupScoped = /\/backups\/(?:upload-db|upload-snapshot|artifacts)$/.test(path);
+  const denied = backupScoped
+    ? requireAnyScopes(c, ['ops_write', 'app_write'], [])
+    : requireAnyScopes(c, ['ops_write'], []);
+  if (denied) return denied;
 
   await next();
 });

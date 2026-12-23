@@ -30,6 +30,8 @@ import {
 } from './category-integrity';
 import { ensureMaterialCategoryIcon } from '../../services/category_icon';
 import { httpError, httpErrorPayload, validationError } from '../../lib/http-error';
+import { requireAnyScopes } from '../../middleware/scope';
+import { apiValidator } from '../../lib/api-validator';
 
 export const pushRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -84,7 +86,10 @@ export type SyncPushResponse = {
 // POST /sync/push - 增量推送：客户端推送变更到服务端
 // ---------------------------------------------------------------------------
 
-pushRouter.post('/push', zValidator('json', SyncPushRequestSchema), async (c) => {
+pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) => {
+  // 上游 sync/push.py: require_scopes(SCOPE_APP_WRITE)
+  const denied = requireAnyScopes(c, ['app_write'], []);
+  if (denied) return denied;
   serverLogger.info('src.routers.sync', `[SYNC] ===== ${CODE_VERSION} START =====`);
   const userId = c.get('userId');
   const db = c.env.DB;

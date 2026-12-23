@@ -92,6 +92,7 @@ beforeEach(() => {
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') ?? 'user-1');
+    (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']);
     await next();
   });
   app.route('/api/v1/read/workspace', workspaceRouter);
@@ -124,7 +125,7 @@ async function createLedger(ownerId: string, ledgerId: string) {
 async function inviteAndAccept(ownerId: string, editorId: string, ledgerId: string, role = 'editor') {
   const inv = await req(ownerId, `/api/v1/ledgers/${ledgerId}/invites`, {
     method: 'POST',
-    body: JSON.stringify({ target_role: role, expires_in_hours: 24 }),
+    body: JSON.stringify({ role, expires_in_hours: 24 }),
   });
   expect(inv.status).toBe(201);
   const { code } = await inv.json() as any;

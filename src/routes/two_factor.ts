@@ -37,33 +37,99 @@ function nowUtc(): string {
 import * as OTPAuth from 'otpauth';
 import { httpError, validationError } from '../lib/http-error';
 
-async function deriveKey(secret: string): Promise<CryptoKey> {
-  const encoder = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(secret), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: encoder.encode('totp-encryption-salt'), iterations: 100000, hash: 'SHA-256' },
-    keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+function base64UrlDecode(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+async function deriveFernetKeys(jwtSecret: string): Promise<{ hmacKey: CryptoKey; aesKey: CryptoKey }> {
+  // 对齐上游 services/totp.py _derive_fernet_key：
+  // Fernet key = urlsafe_b64(sha256(jwt_secret))，前 16 字节 HMAC，后 16 字节 AES-128-CBC。
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jwtSecret));
+  const raw = new Uint8Array(digest);
+  const hmacKey = await crypto.subtle.importKey(
+    'raw', raw.slice(0, 16), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']
   );
+  const aesKey = await crypto.subtle.importKey(
+    'raw', raw.slice(16, 32), { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']
+  );
+  return { hmacKey, aesKey };
 }
 
 export async function encryptTotpSecret(plaintext: string, jwtSecret: string): Promise<string> {
-  const key = await deriveKey(jwtSecret);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(plaintext);
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
-  const combined = new Uint8Array(iv.length + encrypted.byteLength);
-  combined.set(iv);
-  combined.set(new Uint8Array(encrypted), iv.length);
-  return btoa(String.fromCharCode(...combined));
+  const { hmacKey, aesKey } = await deriveFernetKeys(jwtSecret);
+  const now = Math.floor(Date.now() / 1000);
+  const header = new Uint8Array(1 + 8 + 16);
+  header[0] = 0x80;
+  const dv = new DataView(header.buffer);
+  dv.setUint32(1, Math.floor(now / 0x100000000));
+  dv.setUint32(5, now >>> 0);
+  const iv = crypto.getRandomValues(new Uint8Array(16));
+  header.set(iv, 9);
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, aesKey, new TextEncoder().encode(plaintext))
+  );
+  const signed = new Uint8Array(header.length + encrypted.length);
+  signed.set(header);
+  signed.set(encrypted, header.length);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, signed));
+  const token = new Uint8Array(signed.length + signature.length);
+  token.set(signed);
+  token.set(signature, signed.length);
+  return base64UrlEncode(token);
 }
 
-export async function decryptTotpSecret(ciphertext: string, jwtSecret: string): Promise<string> {
-  const key = await deriveKey(jwtSecret);
+async function decryptFernetToken(ciphertext: string, jwtSecret: string): Promise<string> {
+  const token = base64UrlDecode(ciphertext);
+  if (token.length < 73 || token[0] !== 0x80) {
+    throw new Error('Invalid Fernet token');
+  }
+  const { hmacKey, aesKey } = await deriveFernetKeys(jwtSecret);
+  const signed = token.slice(0, token.length - 32);
+  const signature = token.slice(token.length - 32);
+  const valid = await crypto.subtle.verify('HMAC', hmacKey, signature, signed);
+  if (!valid) throw new Error('Invalid Fernet token signature');
+  const iv = signed.slice(9, 25);
+  const body = signed.slice(25);
+  const decrypted = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, aesKey, body);
+  return new TextDecoder().decode(decrypted);
+}
+
+// 旧版本本地实现（AES-GCM/PBKDF2）生成的密文，保留读取兼容。
+async function decryptLegacyGcmToken(ciphertext: string, jwtSecret: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey('raw', encoder.encode(jwtSecret), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: encoder.encode('totp-encryption-salt'), iterations: 100000, hash: 'SHA-256' },
+    keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+  );
   const combined = Uint8Array.from(atob(ciphertext), c => c.charCodeAt(0));
   const iv = combined.slice(0, 12);
   const encrypted = combined.slice(12);
   const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, encrypted);
   return new TextDecoder().decode(decrypted);
+}
+
+export async function decryptTotpSecret(ciphertext: string, jwtSecret: string): Promise<string> {
+  try {
+    return await decryptFernetToken(ciphertext, jwtSecret);
+  } catch (fernetError) {
+    try {
+      return await decryptLegacyGcmToken(ciphertext, jwtSecret);
+    } catch {
+      throw fernetError;
+    }
+  }
 }
 
 /** 获取解密后的 TOTP secret — 兼容旧明文和新加密格式 */
@@ -84,22 +150,31 @@ function generateTotpSecret(): string {
   return totp.secret.base32;
 }
 
-/**
- * 生成 10 个恢复码
- * 格式：XXXX-XXXX-XXXX (3组4位数字)
- */
+/** 生成 10 个恢复码（对齐上游 totp.py：5 字节 base32 小写，xxxx-xxxx）。 */
 function generateRecoveryCodes(): string[] {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
   const codes: string[] = [];
   for (let i = 0; i < 10; i++) {
-    let code = '';
-    for (let j = 0; j < 12; j++) {
-      if (j > 0 && j % 4 === 0) code += '-';
-      const randDigit = crypto.getRandomValues(new Uint8Array(1))[0] % 10;
-      code += randDigit.toString();
+    const raw = crypto.getRandomValues(new Uint8Array(5));
+    let bits = 0;
+    let value = 0;
+    let out = '';
+    for (const byte of raw) {
+      value = (value << 8) | byte;
+      bits += 8;
+      while (bits >= 5) {
+        out += alphabet[(value >>> (bits - 5)) & 31];
+        bits -= 5;
+      }
     }
-    codes.push(code);
+    codes.push(`${out.slice(0, 4)}-${out.slice(4, 8)}`);
   }
   return codes;
+}
+
+/** 对齐上游 _normalize_recovery_code：strip/lower/去 '-' 和空格后 hash。 */
+function normalizeRecoveryCode(code: string): string {
+  return code.trim().toLowerCase().replace(/-/g, '').replace(/ /g, '');
 }
 
 /**
@@ -118,9 +193,33 @@ async function sha256Hash(input: string): Promise<string> {
 /**
  * 生成 TOTP URI (用于二维码)
  */
-function buildOtpauthUri(secret: string, email: string): string {
-  const totp = new OTPAuth.TOTP({ issuer: 'BeeCount', label: email, secret: OTPAuth.Secret.fromBase32(secret) });
-  return totp.toString();
+function pyQuote(value: string, safe = ''): string {
+  let out = '';
+  for (const ch of value) {
+    if (/^[A-Za-z0-9_.~-]$/.test(ch) || safe.includes(ch)) {
+      out += ch;
+    } else {
+      for (const b of new TextEncoder().encode(ch)) {
+        out += `%${b.toString(16).toUpperCase().padStart(2, '0')}`;
+      }
+    }
+  }
+  return out;
+}
+
+function buildOtpauthUri(secret: string, email: string, issuerName = 'BeeCount', imageUrl = ''): string {
+  const issuer = pyQuote(issuerName || 'BeeCount');
+  const label = pyQuote(`${issuerName || 'BeeCount'}:${email}`);
+  const params = [
+    `secret=${secret}`,
+    `issuer=${issuer}`,
+    'algorithm=SHA1',
+    'digits=6',
+    'period=30',
+  ];
+  const image = (imageUrl || '').trim();
+  if (image) params.push(`image=${pyQuote(image, ':/?&=._-')}`);
+  return `otpauth://totp/${label}?${params.join('&')}`;
 }
 
 /**
@@ -132,10 +231,12 @@ function buildOtpauthUri(secret: string, email: string): string {
  * @returns 是否验证通过
  */
 async function verifyTotpCode(secret: string, code: string, window: number = 1): Promise<boolean> {
-  if (!/^\d{6}$/.test(code)) return false;
+  if (!secret) return false;
+  const cleaned = (code || '').trim().replace(/ /g, '');
+  if (!/^\d{6}$/.test(cleaned)) return false;
   try {
     const totp = new OTPAuth.TOTP({ issuer: 'BeeCount', secret: OTPAuth.Secret.fromBase32(secret) });
-    const delta = totp.validate({ token: code, window });
+    const delta = totp.validate({ token: cleaned, window });
     return delta !== null;
   } catch {
     return false;
@@ -154,22 +255,34 @@ const TwoFAVerifySchema = z.object({
   challenge_token: z.string(),
   code: z.string(),
   method: z.enum(['totp', 'recovery_code']).default('totp'),
-  device_id: z.string().optional(),
-  device_name: z.string().optional().default('Unknown Device'),
-  platform: z.string().optional().default('unknown'),
-  app_version: z.string().optional(),
-  os_version: z.string().optional(),
-  device_model: z.string().optional(),
+  device_id: z.string().nullable().optional(),
+  device_name: z.string().nullable().optional(),
+  platform: z.string().nullable().optional(),
+  app_version: z.string().nullable().optional(),
+  os_version: z.string().nullable().optional(),
+  device_model: z.string().nullable().optional(),
+  client_type: z.enum(['app', 'web']).default('app'),
 });
 
 const TwoFADisableSchema = z.object({
   password: z.string(),
-  code: z.string().min(6).max(8),
+  code: z.string(),
 });
 
 const TwoFARegenerateSchema = z.object({
-  code: z.string().min(6).max(8),
+  code: z.string(),
 });
+
+function twoFAJsonValidator<T extends z.ZodTypeAny>(schema: T) {
+  return zValidator('json', schema, (result, c) => {
+    if (result.success) return;
+    return validationError(c, result.error.issues.map(issue => ({
+      type: 'value_error',
+      loc: ['body', ...issue.path.map(p => String(p))],
+      msg: issue.message,
+    })));
+  });
+}
 
 /** 导出 2FA 写请求 schema 供契约差分测试内省（与上游 pydantic 模型比对必填性/类型）。 */
 export const twoFactorRequestSchemas = {
@@ -206,11 +319,20 @@ twoFactorRouter.use('*', async (c, next) => {
     return httpError(c, 401, 'Not authenticated');
   }
   const token = authHeader.slice(7);
+  if (token.startsWith('bcmcp_')) {
+    return httpError(c, 403, 'PAT can only be used for MCP endpoints');
+  }
   const jwtSecret = c.env.JWT_SECRET;
   const validationResult = await validateAccessToken(token, jwtSecret);
   if (!validationResult || !('userId' in validationResult)) {
     return httpError(c, 401, 'Invalid token');
   }
+  const authUser = await c.env.DB
+    .prepare('SELECT id, is_enabled FROM users WHERE id = ?')
+    .bind(validationResult.userId)
+    .first<{ id: string; is_enabled: number }>();
+  if (!authUser) return httpError(c, 401, 'User not found');
+  if (!authUser.is_enabled) return httpError(c, 403, 'User disabled');
   c.set('userId', validationResult.userId);
   return next();
 });
@@ -270,7 +392,9 @@ twoFactorRouter.post('/setup', async (c) => {
     .bind(encryptedSecret, userId)
     .run();
 
-  const qrUri = buildOtpauthUri(secret, user.email);
+  const issuerName = String((c.env as Record<string, unknown>).TOTP_ISSUER_NAME ?? 'BeeCount');
+  const imageUrl = String((c.env as Record<string, unknown>).TOTP_IMAGE_URL ?? '');
+  const qrUri = buildOtpauthUri(secret, user.email, issuerName, imageUrl);
 
   return c.json({
     secret,
@@ -279,7 +403,7 @@ twoFactorRouter.post('/setup', async (c) => {
   });
 });
 
-twoFactorRouter.post('/confirm', zValidator('json', TwoFAConfirmSchema), async (c) => {
+twoFactorRouter.post('/confirm', twoFAJsonValidator(TwoFAConfirmSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const jwtSecret = c.env.JWT_SECRET;
@@ -320,7 +444,7 @@ twoFactorRouter.post('/confirm', zValidator('json', TwoFAConfirmSchema), async (
   await db.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(userId).run();
 
   for (const plainCode of recoveryCodes) {
-    const codeHash = await sha256Hash(plainCode);
+    const codeHash = await sha256Hash(normalizeRecoveryCode(plainCode));
     await db
       .prepare('INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)')
       .bind(userId, codeHash, serverNow)
@@ -333,31 +457,18 @@ twoFactorRouter.post('/confirm', zValidator('json', TwoFAConfirmSchema), async (
   });
 });
 
-twoFactorRouter.post('/verify', zValidator('json', TwoFAVerifySchema), async (c) => {
+twoFactorRouter.post('/verify', twoFAJsonValidator(TwoFAVerifySchema), async (c) => {
   const clientIp = c.req.header('CF-Connecting-IP') || 'unknown';
   serverLogger.info('app', `[2FA-VERIFY] called from ${clientIp}`);
-  if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, '2fa-verify', clientIp, 60, 5)) {
+  const body = c.req.valid('json');
+  const challenge_token = body.challenge_token;
+  if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, '2fa-verify', `${clientIp}:${challenge_token.slice(-32)}`, 60, 5)) {
     return httpError(c, 429, 'Too many 2FA verification attempts, please re-login.');
   }
   const db = c.env.DB;
   const jwtSecret = c.env.JWT_SECRET;
-  const body = c.req.valid('json');
-  // challenge_token 可能在请求体中，也可能在 Authorization header 中
-  const authHeader = c.req.header('Authorization');
-  const challenge_token = body.challenge_token
-    || (authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined);
   const { code, method, device_id, device_name, platform, app_version, os_version, device_model } = body;
   const serverNow = nowUtc();
-
-  if (!challenge_token) {
-    // 对齐原版 schemas: challenge_token 必填 body 字段 → 422 验证 envelope
-    return validationError(c, [{
-      type: 'missing',
-      loc: ['body', 'challenge_token'],
-      msg: 'Field required',
-      input: null,
-    }]);
-  }
 
   // 验证 challenge_token 签名 + 类型必须是 totp_challenge
   // （不能用 validateAccessToken——它只认 type=access，#16 加固后会误拒 challenge token）
@@ -366,17 +477,11 @@ twoFactorRouter.post('/verify', zValidator('json', TwoFAVerifySchema), async (c)
     return httpError(c, 401, 'Invalid or expired challenge token.');
   }
   const userId = challengeResult.userId;
-  // 对齐原版：继续 challenge token 里的 client_type claim
-  let challengeClientType: string | undefined;
-  try {
-    const payload = JSON.parse(Buffer.from(challenge_token.split('.')[1], 'base64url').toString()) as Record<string, unknown>;
-    if (typeof payload.client_type === 'string') challengeClientType = payload.client_type;
-  } catch { /* 旧 challenge 无 client_type 时保持不带 */ }
 
   const user = await db
-    .prepare('SELECT id, is_enabled, totp_enabled, totp_secret_encrypted, email FROM users WHERE id = ?')
+    .prepare('SELECT id, is_enabled, is_admin, totp_enabled, totp_secret_encrypted, email FROM users WHERE id = ?')
     .bind(userId)
-    .first<{ id: string; is_enabled: number; totp_enabled: number; totp_secret_encrypted: string | null; email: string }>();
+    .first<{ id: string; is_enabled: number; is_admin: number; totp_enabled: number; totp_secret_encrypted: string | null; email: string }>();
 
   if (!user) {
     return httpError(c, 401, 'User not found');
@@ -396,7 +501,7 @@ twoFactorRouter.post('/verify', zValidator('json', TwoFAVerifySchema), async (c)
     const decryptedSecret = await getDecryptedTotpSecret(user.totp_secret_encrypted, jwtSecret);
     isValid = await verifyTotpCode(decryptedSecret, code);
   } else if (method === 'recovery_code') {
-    const codeHash = await sha256Hash(code);
+    const codeHash = await sha256Hash(normalizeRecoveryCode(code));
     const recoveryCodes = await db
       .prepare('SELECT id, code_hash FROM recovery_codes WHERE user_id = ? AND used_at IS NULL')
       .bind(userId)
@@ -424,19 +529,22 @@ twoFactorRouter.post('/verify', zValidator('json', TwoFAVerifySchema), async (c)
     return httpError(c, 401, 'Invalid 2FA code.');
   }
 
-  // 生成真正的签名 JWT access token
-  const tokenScopes = ['app_write'];
-  const accessToken = await createAccessToken(user.id, jwtSecret, tokenScopes, 3600, 'access', challengeClientType);
+  // 生成真正的签名 JWT access token（对齐上游 verify 使用请求体 client_type）
+  const clientType = body.client_type ?? 'app';
+  const tokenScopes = clientType === 'web'
+    ? ['web_read', 'web_write', 'ops_write']
+    : ['app_write'];
+  const accessToken = await createAccessToken(user.id, jwtSecret, tokenScopes, 3600, 'access', clientType);
 
   // 使用与 login 相同的 upsertDevice 逻辑，避免重复创建设备记录
   const resolvedDeviceId = await upsertDevice(
     db, user.id, device_id || randomUUID(), device_name || 'Unknown Device', platform || 'unknown',
-    app_version, os_version, device_model, c.req.header('CF-Connecting-IP')
+    app_version ?? undefined, os_version ?? undefined, device_model ?? undefined, c.req.header('CF-Connecting-IP')
   );
 
   // 创建 refresh token + 清理旧 token 同事务原子写入（对齐原版单 commit）
   const refreshExpiresIn = 30 * 24 * 60 * 60;
-  const refreshTokenValue = await createAccessToken(user.id, jwtSecret, tokenScopes, refreshExpiresIn, 'refresh', challengeClientType);
+  const refreshTokenValue = await createAccessToken(user.id, jwtSecret, tokenScopes, refreshExpiresIn, 'refresh', clientType);
   const refreshTokenHash = Array.from(new Uint8Array(await sha256(new TextEncoder().encode(refreshTokenValue)))).map(b => b.toString(16).padStart(2, '0')).join('');
   const refreshExpiresAt = new Date(Date.now() + refreshExpiresIn * 1000);
   const refreshTokenId = randomUUID();
@@ -453,16 +561,18 @@ twoFactorRouter.post('/verify', zValidator('json', TwoFAVerifySchema), async (c)
 
   return c.json({
     requires_2fa: false,
-    user: { id: user.id, email: user.email, is_admin: Boolean((user as any).is_admin) },
+    user: { id: user.id, email: user.email, is_admin: Boolean(user.is_admin) },
     access_token: accessToken,
     refresh_token: refreshTokenValue,
     expires_in: 3600,
     device_id: resolvedDeviceId,
     scopes: tokenScopes,
+    challenge_token: null,
+    available_methods: [],
   });
 });
 
-twoFactorRouter.post('/disable', zValidator('json', TwoFADisableSchema), async (c) => {
+twoFactorRouter.post('/disable', twoFAJsonValidator(TwoFADisableSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const jwtSecret = c.env.JWT_SECRET;
@@ -507,7 +617,7 @@ twoFactorRouter.post('/disable', zValidator('json', TwoFADisableSchema), async (
   return c.json({ disabled: true });
 });
 
-twoFactorRouter.post('/recovery-codes/regenerate', zValidator('json', TwoFARegenerateSchema), async (c) => {
+twoFactorRouter.post('/recovery-codes/regenerate', twoFAJsonValidator(TwoFARegenerateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const jwtSecret = c.env.JWT_SECRET;
@@ -538,7 +648,7 @@ twoFactorRouter.post('/recovery-codes/regenerate', zValidator('json', TwoFARegen
   const newCodes = generateRecoveryCodes();
 
   for (const plainCode of newCodes) {
-    const codeHash = await sha256Hash(plainCode);
+    const codeHash = await sha256Hash(normalizeRecoveryCode(plainCode));
     await db
       .prepare('INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)')
       .bind(userId, codeHash, serverNow)

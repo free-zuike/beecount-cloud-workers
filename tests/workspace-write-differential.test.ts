@@ -15,8 +15,6 @@
  *  - code/formatted_code/expires_at/created_at/share_url/id/joined_at（随机/时间/环境派生）
  *  - 时间戳 +00:00 ↔ Z 归一
  *
- * 注：本地 transfer 请求体字段为 target_user_id（上游为 new_owner_user_id），属请求契约分歧，
- *     本测试按本地契约发 body，仅对响应做差分。
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
@@ -72,13 +70,13 @@ interface CaseDef {
 }
 
 const CASES: CaseDef[] = [
-  { name: 'create_invite', method: 'POST', path: '/api/v1/ledgers/L1/invites', body: { target_role: 'editor', expires_in_hours: 24 }, user: 'u1' },
+  { name: 'create_invite', method: 'POST', path: '/api/v1/ledgers/L1/invites', body: { role: 'editor', expires_in_hours: 24 }, user: 'u1' },
   { name: 'preview_invite', method: 'POST', path: '/api/v1/invites/ABC234/preview', user: 'u2' },
   { name: 'accept_invite', method: 'POST', path: '/api/v1/invites/ABC234/accept', user: 'u2' },
   { name: 'revoke_invite', method: 'DELETE', path: '/api/v1/ledgers/L1/invites/ABC234', user: 'u1' },
   { name: 'change_member_role', method: 'PATCH', path: '/api/v1/ledgers/L1/members/u2', body: { role: 'editor' }, user: 'u1', prepAccept: true },
   { name: 'remove_member', method: 'DELETE', path: '/api/v1/ledgers/L1/members/u2', user: 'u1', prepAccept: true },
-  { name: 'transfer_ownership', method: 'POST', path: '/api/v1/ledgers/L1/transfer', body: { target_user_id: 'u2' }, user: 'u1', prepAccept: true },
+  { name: 'transfer_ownership', method: 'POST', path: '/api/v1/ledgers/L1/transfer', body: { new_owner_user_id: 'u2' }, user: 'u1', prepAccept: true },
 ];
 
 describe.skipIf(!hasGolden)('workspace write differential vs upstream', () => {

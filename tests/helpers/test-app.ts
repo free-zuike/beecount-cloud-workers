@@ -27,7 +27,7 @@ export function createTestApp(db: D1Database, jwtSecret: string = 'test-secret-k
   const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
   app.use('*', async (c, next) => {
-    c.env = { DB: db, JWT_SECRET: jwtSecret, CORS_ORIGINS: '*' } as any;
+    c.env = { DB: db, JWT_SECRET: jwtSecret, CORS_ORIGINS: '*', REGISTRATION_ENABLED: 'true' } as any;
     return next();
   });
 
@@ -78,6 +78,7 @@ export function createTestApp(db: D1Database, jwtSecret: string = 'test-secret-k
     }
 
     c.set('userId', validationResult.userId);
+    c.set('scopes', validationResult.scopes ?? ['app_write']);
     c.set('deviceId', c.req.header('X-Device-ID') || null);
     return next();
   };

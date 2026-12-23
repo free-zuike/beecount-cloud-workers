@@ -48,7 +48,7 @@ const DDL = `
 let sqlite: DatabaseSync;
 let db: D1Database;
 let app: Hono<{ Bindings: any }>;
-let env: { DB: D1Database; JWT_SECRET: string };
+let env: { DB: D1Database; JWT_SECRET: string; REGISTRATION_ENABLED?: string };
 
 function makeD1(s: DatabaseSync): D1Database {
   return {
@@ -89,7 +89,7 @@ beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   sqlite.exec(DDL);
   db = makeD1(sqlite);
-  env = { DB: db, JWT_SECRET: TEST_JWT_SECRET };
+  env = { DB: db, JWT_SECRET: TEST_JWT_SECRET, REGISTRATION_ENABLED: 'true' };
   app = new Hono<{ Bindings: any }>();
   app.use('/api/v1/*', authMiddleware as any);
   app.route('/api/v1/auth', authRouter);
@@ -145,7 +145,8 @@ describe('PAT 生命周期', () => {
     const items = await listed.json() as any[];
     expect(items.length).toBe(1);
     expect(items[0].id).toBe(body.id);
-    expect(items[0].prefix).toBe('bcmcp_' + body.token.slice('bcmcp_'.length, 'bcmcp_'.length + 16));
+    expect(body.prefix).toHaveLength(14);
+    expect(items[0].prefix).toBe('bcmcp_' + body.token.slice('bcmcp_'.length, 'bcmcp_'.length + 8));
     expect('token' in items[0]).toBe(false);
   });
 
@@ -162,15 +163,25 @@ describe('PAT 生命周期', () => {
     expect(body.expires_at).toBeNull();
   });
 
-  it('非法 scope 创建被拒 400', async () => {
+  it('非法 scope 创建被拒 422', async () => {
     const user = await register();
     const token = user.access_token as string;
     const res = await api('POST', '/api/v1/profile/pats', {
       name: 'Bad',
       scopes: ['app_write'],
     }, token);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     await res.json();
+  });
+
+  it('空 scopes → 422 At least one scope required', async () => {
+    const user = await register();
+    const token = user.access_token as string;
+    const res = await api('POST', '/api/v1/profile/pats', {
+      name: 'Empty', scopes: [],
+    }, token);
+    expect(res.status).toBe(422);
+    expect((await res.json() as any).detail).toBe('At least one scope required');
   });
 
   it('DELETE 一击硬删:PAT 消失、列表为空、二次删除 404', async () => {
@@ -277,8 +288,9 @@ describe('PAT 生命周期', () => {
     const patPlaintext = body.token as string;
 
     const res = await api('GET', '/api/v1/profile/me', undefined, patPlaintext);
-    expect(res.status).toBe(401);
-    await res.json();
+    expect(res.status).toBe(403);
+    const rejected = await res.json() as any;
+    expect(rejected.error.message).toBe('PAT can only be used for MCP endpoints');
   });
 
   it('PAT 不能创建新 PAT', async () => {
@@ -295,8 +307,7 @@ describe('PAT 生命周期', () => {
       name: 'Escalated',
       scopes: ['mcp:read', 'mcp:write'],
     }, patPlaintext);
-    expect(res.status).toBe(401);
-    await res.json();
+    expect(res.status).toBe(403);
   });
 });
 

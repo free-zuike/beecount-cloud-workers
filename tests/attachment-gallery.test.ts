@@ -32,6 +32,16 @@ const TABLES = `
     size_bytes INTEGER, mime_type TEXT, file_name TEXT, storage_path TEXT,
     attachment_kind TEXT, created_at TEXT
   );
+  CREATE TABLE user_category_projection (
+    sync_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, kind TEXT, level INTEGER,
+    sort_order INTEGER, icon TEXT, icon_type TEXT, parent_name TEXT, parent_sync_id TEXT,
+    PRIMARY KEY (user_id, sync_id)
+  );
+  CREATE TABLE sync_changes (
+    change_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, entity_type TEXT,
+    entity_sync_id TEXT, action TEXT, payload_json TEXT, updated_at TEXT,
+    updated_by_user_id TEXT, updated_by_device_id TEXT, scope TEXT
+  );
 `;
 
 const SECRET = 'test-secret';
@@ -111,7 +121,7 @@ describe('票据墙 GET /read/workspace/attachments（对齐 #129）', () => {
     expect(byKey['f3'].status).toBe('missing');
   });
 
-  it('账本无权限返回空且不报错', async () => {
+  it('账本无权限返回 404（对齐上游 _require_ledger）', async () => {
     const { sqlite, db } = createRealDb();
     sqlite.exec(TABLES);
     sqlite.exec(`
@@ -126,9 +136,38 @@ describe('票据墙 GET /read/workspace/attachments（对齐 #129）', () => {
     const res = await app.request('/read/workspace/attachments?ledger_id=lg1', {
       headers: { Authorization: `Bearer ${token}` },
     }, { DB: db, JWT_SECRET: SECRET } as any);
+    expect(res.status).toBe(404);
+    const body = await res.json() as { detail: string };
+    expect(body.detail).toBe('Ledger not found');
+  });
+
+  it('date/category 只筛入选文件，同页文件的关联交易返回全量（对齐上游）', async () => {
+    const { sqlite, db } = createRealDb();
+    sqlite.exec(TABLES);
+    sqlite.exec(`
+      INSERT INTO users (id, email, password_hash, is_admin, is_enabled, created_at)
+      VALUES ('u1', 'gal3@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
+      INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
+      VALUES ('lg1', 'lg1', 'u1', '票据账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at)
+      VALUES ('f1', 'lg1', 'u1', 'sha1', 100, 'image/jpeg', 'receipt.jpg', 'attachments/lg1/f1_receipt.jpg', 'transaction', '2026-01-01T00:00:00Z');
+      INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note, category_sync_id, category_name, account_sync_id, attachments_json)
+      VALUES
+        ('lg1', 'tx-1', 'u1', 'expense', 50, '2026-01-01T00:00:00Z', '午餐', 'food', '餐饮', 'acc-cash',
+         '${JSON.stringify([ref('f1', 'receipt.jpg')])}'),
+        ('lg1', 'tx-2', 'u1', 'expense', 30, '2026-02-01T00:00:00Z', '咖啡', 'travel', '交通', 'acc-cash',
+         '${JSON.stringify([ref('f1', 'receipt.jpg')])}');
+    `);
+    const token = await createAccessToken('u1', SECRET, ['app_write']);
+    const app = buildApp(db);
+    // 只筛 tx-2（2 月 + travel）：total=1，transaction_total=1，但同页 f1 仍返回两条关联交易
+    const res = await app.request('/read/workspace/attachments?ledger_id=lg1&date_from=2026-02-01T00:00:00Z&category_sync_id=travel', {
+      headers: { Authorization: `Bearer ${token}` },
+    }, { DB: db, JWT_SECRET: SECRET } as any);
     expect(res.status).toBe(200);
-    const body = await res.json() as { items: unknown[]; total: number };
-    expect(body.items).toEqual([]);
-    expect(body.total).toBe(0);
+    const body = await res.json() as any;
+    expect(body.total).toBe(1);
+    expect(body.transaction_total).toBe(1);
+    expect(body.items[0].transactions).toHaveLength(2);
   });
 });

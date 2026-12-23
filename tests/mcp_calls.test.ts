@@ -105,11 +105,11 @@ describe('mcp_calls 路由（本地覆盖）', () => {
     expect(res.status).toBe(422);
   });
 
-  it('limit 超出上限被夹紧为 200 且不报错', async () => {
+  it('limit 超出上限 → 422（对齐上游 Query le=200）', async () => {
     const { sqlite, db } = createRouteDb();
     insertUser(sqlite, 'u1');
     const app = makeApp(db);
     const res = await app.request('/api/v1/mcp-calls?limit=9999', { headers: await auth() }, envOf(db));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(422);
   });
 });

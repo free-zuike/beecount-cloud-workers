@@ -61,6 +61,74 @@ function nowUtc(): string {
   return new Date().toISOString();
 }
 
+/** 严格解析 query integer（对齐 FastAPI/Pydantic 422 验证 envelope）。 */
+function parseQueryInt(c: any, name: string, def: number, min?: number, max?: number): number | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return def;
+  const trimmed = String(raw).trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['query', name],
+      msg: 'Input should be a valid integer, unable to parse string as an integer',
+      input: raw,
+    }]);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['query', name],
+      msg: 'Input should be a valid integer, unable to parse string as an integer',
+      input: raw,
+    }]);
+  }
+  if (min !== undefined && parsed < min) {
+    return validationError(c, [{
+      type: 'greater_than_equal', loc: ['query', name],
+      msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
+    }]);
+  }
+  if (max !== undefined && parsed > max) {
+    return validationError(c, [{
+      type: 'less_than_equal', loc: ['query', name],
+      msg: `Input should be less than or equal to ${max}`, input: String(parsed),
+    }]);
+  }
+  return parsed;
+}
+
+function parseQueryFloat(c: any, name: string): number | null | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  const parsed = Number(trimmed);
+  if (!trimmed || !Number.isFinite(parsed)) {
+    return validationError(c, [{
+      type: 'float_parsing', loc: ['query', name],
+      msg: 'Input should be a valid number, unable to parse string as a number',
+      input: raw,
+    }]);
+  }
+  return parsed;
+}
+
+function parseQueryDateTime(c: any, name: string): string | null | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  let text = trimmed;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
+  const ok = /^\d{4}-\d{2}-\d{2}/.test(trimmed) && !Number.isNaN(new Date(text).getTime());
+  if (!ok) {
+    return validationError(c, [{
+      type: 'datetime_parsing', loc: ['query', name],
+      msg: 'Input should be a valid datetime, input is too short',
+      input: raw,
+    }]);
+  }
+  return trimmed;
+}
+
 /**
  * 解析 JSON 字符串（安全处理失败情况）
  */
@@ -504,12 +572,24 @@ readRouter.get('/workspace/transactions', async (c) => {
   const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
   const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
   const accountSyncId = c.req.query('account_sync_id') ?? null;
-  const amountMin = c.req.query('amount_min') ? Number(c.req.query('amount_min')) : null;
-  const amountMax = c.req.query('amount_max') ? Number(c.req.query('amount_max')) : null;
-  const dateFrom = c.req.query('date_from') ?? null;
-  const dateTo = c.req.query('date_to') ?? null;
-  const limit = Math.min(parseInt(c.req.query('limit') ?? '20', 10), 2000); // 对齐上游默认 20
-  const offset = parseInt(c.req.query('offset') ?? '0', 10);
+  const amountMinParsed = parseQueryFloat(c, 'amount_min');
+  if (amountMinParsed instanceof Response) return amountMinParsed;
+  const amountMin = amountMinParsed;
+  const amountMaxParsed = parseQueryFloat(c, 'amount_max');
+  if (amountMaxParsed instanceof Response) return amountMaxParsed;
+  const amountMax = amountMaxParsed;
+  const dateFromParsed = parseQueryDateTime(c, 'date_from');
+  if (dateFromParsed instanceof Response) return dateFromParsed;
+  const dateFrom = dateFromParsed;
+  const dateToParsed = parseQueryDateTime(c, 'date_to');
+  if (dateToParsed instanceof Response) return dateToParsed;
+  const dateTo = dateToParsed;
+  const limitParsed = parseQueryInt(c, 'limit', 20, 1, 2000);
+  if (limitParsed instanceof Response) return limitParsed;
+  const offsetParsed = parseQueryInt(c, 'offset', 0, 0);
+  if (offsetParsed instanceof Response) return offsetParsed;
+  const limit = limitParsed;
+  const offset = offsetParsed;
 
   serverLogger.info('src.routers.read', '[READ] /workspace/transactions called, ledgerId:', ledgerId, 'dateFrom:', dateFrom, 'dateTo:', dateTo, 'limit:', limit, 'offset:', offset);
 
@@ -1134,10 +1214,18 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
 
   const txType = c.req.query('tx_type') ?? null;
   const q = c.req.query('q') ?? null;
-  const startAt = c.req.query('start_at') ?? null;
-  const endAt = c.req.query('end_at') ?? null;
-  const limit = Math.min(parseInt(c.req.query('limit') ?? '20', 10), 2000);
-  const offset = parseInt(c.req.query('offset') ?? '0', 10);
+  const startAtParsed = parseQueryDateTime(c, 'start_at');
+  if (startAtParsed instanceof Response) return startAtParsed;
+  const startAt = startAtParsed;
+  const endAtParsed = parseQueryDateTime(c, 'end_at');
+  if (endAtParsed instanceof Response) return endAtParsed;
+  const endAt = endAtParsed;
+  const limitParsed = parseQueryInt(c, 'limit', 20, 1, 2000);
+  if (limitParsed instanceof Response) return limitParsed;
+  const offsetParsed = parseQueryInt(c, 'offset', 0, 0);
+  if (offsetParsed instanceof Response) return offsetParsed;
+  const limit = limitParsed;
+  const offset = offsetParsed;
 
   // 查询账本（先 external_id，再内部 id，再共享账本）
   let ledger = await db
@@ -1936,66 +2024,112 @@ readRouter.get('/workspace/attachments', async (c) => {
   const db = injectedDb ?? c.env.DB;
 
   const ledgerExternalId = c.req.query('ledger_id') ?? null;
+  if (ledgerExternalId === null) {
+    return validationError(c, [{ type: 'missing', loc: ['query', 'ledger_id'], msg: 'Field required' }]);
+  }
+  if (ledgerExternalId.length < 1) {
+    return validationError(c, [{
+      type: 'string_too_short', loc: ['query', 'ledger_id'],
+      msg: 'String should have at least 1 character', input: ledgerExternalId,
+    }]);
+  }
   const q = c.req.query('q') ?? null;
+  if (q !== null && q.length > 200) {
+    return validationError(c, [{
+      type: 'string_too_long', loc: ['query', 'q'],
+      msg: 'String should have at most 200 characters', input: q,
+    }]);
+  }
   const categorySyncId = c.req.query('category_sync_id') ?? null;
-  // #157：分类过滤默认展开二级子分类；direct_only 只看直属交易
   const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
   const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
-  const dateFrom = c.req.query('date_from') ?? null;
-  const dateTo = c.req.query('date_to') ?? null;
-  const limit = Math.min(parseInt(c.req.query('limit') ?? '40', 10), 100);
-  const offset = Math.max(parseInt(c.req.query('offset') ?? '0', 10), 0);
+  const dateFromParsed = parseQueryDateTime(c, 'date_from');
+  if (dateFromParsed instanceof Response) return dateFromParsed;
+  const dateFrom = dateFromParsed;
+  const dateToParsed = parseQueryDateTime(c, 'date_to');
+  if (dateToParsed instanceof Response) return dateToParsed;
+  const dateTo = dateToParsed;
 
-  if (!ledgerExternalId) {
-    return c.json({ items: [], total: 0, transaction_total: 0, limit, offset });
+  const parseIntQuery = (name: string, def: number): number | Response => {
+    const raw = c.req.query(name);
+    if (raw === undefined) return def;
+    const trimmed = raw.trim();
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', name],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+        input: raw,
+      }]);
+    }
+    return parsed;
+  };
+  const limitParsed = parseIntQuery('limit', 40);
+  if (limitParsed instanceof Response) return limitParsed;
+  const offsetParsed = parseIntQuery('offset', 0);
+  if (offsetParsed instanceof Response) return offsetParsed;
+  if (limitParsed < 1 || limitParsed > 100) {
+    return validationError(c, [{
+      type: limitParsed < 1 ? 'greater_than_equal' : 'less_than_equal',
+      loc: ['query', 'limit'],
+      msg: limitParsed < 1 ? 'Input should be greater than or equal to 1' : 'Input should be less than or equal to 100',
+      input: String(limitParsed),
+    }]);
   }
+  if (offsetParsed < 0) {
+    return validationError(c, [{
+      type: 'greater_than_or_equal', loc: ['query', 'offset'],
+      msg: 'Input should be greater than or equal to 0', input: String(offsetParsed),
+    }]);
+  }
+  const limit = limitParsed;
+  const offset = offsetParsed;
 
-  // 账本访问校验（支持共享账本，与 /workspace/transactions 同口径）
+  // 对齐上游 _require_ledger：通过成员关系解析账本（不存在/无权/软删 → 404）
+  const softDeleteCond = `NOT EXISTS (
+    SELECT 1 FROM sync_changes sc
+    WHERE sc.ledger_id = ledgers.id AND sc.entity_type = 'ledger_snapshot'
+      AND sc.action = 'delete'
+      AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
+                          WHERE sc2.ledger_id = ledgers.id AND sc2.entity_type = 'ledger_snapshot')
+  )`;
   let ledger = await db
-    .prepare('SELECT id, external_id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
+    .prepare(`SELECT id, external_id, user_id FROM ledgers WHERE user_id = ? AND external_id = ? AND ${softDeleteCond}`)
     .bind(userId, ledgerExternalId)
     .first<{ id: string; external_id: string; user_id: string }>();
   if (!ledger) {
     ledger = await db
-      .prepare('SELECT l.id, l.external_id, l.user_id FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE lm.user_id = ? AND l.external_id = ?')
+      .prepare(`SELECT l.id, l.external_id, l.user_id FROM ledgers l
+                JOIN ledger_members lm ON l.id = lm.ledger_id
+                WHERE lm.user_id = ? AND l.external_id = ? AND NOT EXISTS (
+                  SELECT 1 FROM sync_changes sc
+                  WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
+                    AND sc.action = 'delete'
+                    AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
+                                        WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
+                )`)
       .bind(userId, ledgerExternalId)
       .first<{ id: string; external_id: string; user_id: string }>();
   }
   if (!ledger) {
-    return c.json({ items: [], total: 0, transaction_total: 0, limit, offset });
+    return httpError(c, 404, 'Ledger not found');
   }
 
-  // 拉取该账本全部带附件的交易（票据墙默认全量，账本级数据量可控）
-  let query = `SELECT sync_id, happened_at, note, category_name, category_sync_id, amount, tx_type,
-                      currency_code, native_amount, account_name, attachments_json
-               FROM read_tx_projection
-               WHERE ledger_id = ? AND attachments_json IS NOT NULL AND attachments_json != ''`;
-  const bindings: (string | number)[] = [ledger.id];
-  if (dateFrom) { query += ' AND happened_at >= ?'; bindings.push(dateFrom); }
-  if (dateTo) { query += ' AND happened_at < ?'; bindings.push(dateTo); }
-  if (categorySyncId) {
-    const hierarchies = await loadOwnerHierarchies(db, [ledger.user_id]);
-    const { matchedSyncIds, legacyPairs } = expandCategorySyncIds(
-      hierarchies.values(),
-      [categorySyncId],
-      { includeChildren, directOnly },
-    );
-    const filter = buildCategoryFilterSql({
-      syncIdCol: 'category_sync_id',
-      nameCol: 'category_name',
-      kindCol: 'tx_type',
-      matchedSyncIds,
-      legacyPairs,
-    });
-    query += ' AND ' + filter.sql;
-    bindings.push(...(filter.params as (string | number)[]));
-  }
-  query += ' ORDER BY happened_at DESC';
-  const txs = await db.prepare(query).bind(...bindings).all<{
-    sync_id: string; happened_at: string; note: string | null; category_name: string | null;
-    category_sync_id: string | null; amount: number; tx_type: string; currency_code: string | null;
-    native_amount: number | null; account_name: string | null; attachments_json: string;
-  }>();
+  // 拉取该账本全部带附件的交易（上游 refs 子查询展开整个账本，再对引用做过滤）
+  const txs = await db
+    .prepare(
+      `SELECT sync_id, happened_at, note, category_name, category_sync_id, amount, tx_type,
+              currency_code, native_amount, account_name, attachments_json
+       FROM read_tx_projection
+       WHERE ledger_id = ? AND attachments_json IS NOT NULL AND attachments_json != ''
+       ORDER BY happened_at DESC, sync_id ASC`
+    )
+    .bind(ledger.id)
+    .all<{
+      sync_id: string; happened_at: string; note: string | null; category_name: string | null;
+      category_sync_id: string | null; amount: number; tx_type: string; currency_code: string | null;
+      native_amount: number | null; account_name: string | null; attachments_json: string;
+    }>();
 
   // 在应用层展开 attachments_json 数组（对齐上游 json_each 展开语义）
   const refs: GalleryRef[] = [];
@@ -2031,17 +2165,52 @@ readRouter.get('/workspace/attachments', async (c) => {
     });
   }
 
-  // q 搜索：对齐上游对 original_name/file_name/note/category_name/account_name/amount 的 ilike
-  let filtered = refs;
-  if (q && q.trim()) {
-    const pattern = q.trim().toLowerCase();
-    filtered = filtered.filter((r) => {
-      const amountStr = String(r.amount);
-      return [r.original_name, r.file_name, r.note, r.category_name, r.account_name]
-        .concat(amountStr)
-        .some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(pattern));
-    });
+  // 过滤条件只用于决定入选文件 / 分组日期；同页文件的关联交易后续取全量
+  let matchedSyncIds: Set<string> | null = null;
+  let legacyPairs: Set<string> | null = null;
+  if (categorySyncId) {
+    const hierarchies = await loadOwnerHierarchies(db, [ledger.user_id]);
+    const expanded = expandCategorySyncIds(
+      hierarchies.values(),
+      [categorySyncId],
+      { includeChildren, directOnly },
+    );
+    matchedSyncIds = expanded.matchedSyncIds;
+    legacyPairs = new Set(expanded.legacyPairs.map(([name, kind]) => `${name}\u0000${kind}`));
   }
+
+  const parseFilterTime = (value: string | null): number | null => {
+    if (!value) return null;
+    let text = value.trim();
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
+    if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
+    const ms = new Date(text).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  };
+  const dateFromMs = parseFilterTime(dateFrom);
+  const dateToMs = parseFilterTime(dateTo);
+  const pattern = q && q.trim() ? q.trim().toLowerCase() : null;
+
+  const filtered = refs.filter((r) => {
+    const rowMs = parseFilterTime(r.happened_at);
+    if (dateFrom && dateFromMs !== null && (rowMs === null || rowMs < dateFromMs)) return false;
+    if (dateTo && dateToMs !== null && (rowMs === null || rowMs >= dateToMs)) return false;
+    if (matchedSyncIds && legacyPairs) {
+      if (r.category_sync_id !== null) {
+        if (!matchedSyncIds.has(r.category_sync_id)) return false;
+      } else {
+        const pair = r.category_name !== null ? `${r.category_name}\u0000${r.tx_type}` : null;
+        if (!pair || !legacyPairs.has(pair)) return false;
+      }
+    }
+    if (pattern) {
+      const amountStr = String(r.amount);
+      const hit = [r.original_name, r.file_name, r.note, r.category_name, r.account_name, amountStr]
+        .some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(pattern));
+      if (!hit) return false;
+    }
+    return true;
+  });
 
   // 按 file_key 去重分组，取最近 happened_at
   const byKey = new Map<string, GalleryRef>();
@@ -2061,8 +2230,9 @@ readRouter.get('/workspace/attachments', async (c) => {
     return c.json({ items: [], total, transaction_total: transactionTotal, limit, offset });
   }
 
-  // 页面内全部关联交易（一次查询）
-  const pageRefs = filtered.filter((r) => pageKeys.includes(r.file_key));
+  // 同页文件的全部关联交易（不受筛选条件影响；对齐上游 refs 全量查询）
+  const pageKeySet = new Set(pageKeys);
+  const pageRefs = refs.filter((r) => pageKeySet.has(r.file_key));
   const cloudIds = [...new Set(pageRefs.map((r) => r.cloud_file_id).filter((v): v is string => Boolean(v)))];
   const stored = new Map<string, { mime_type: string | null }>();
   if (cloudIds.length > 0) {
@@ -2072,13 +2242,6 @@ readRouter.get('/workspace/attachments', async (c) => {
        WHERE id IN (${placeholders}) AND ledger_id = ? AND attachment_kind = 'transaction'`
     ).bind(...cloudIds, ledger.id).all<{ id: string; mime_type: string | null }>();
     for (const row of rows.results) stored.set(row.id, row);
-  }
-
-  const seen = new Set<string>();
-  const pageTxSyncIds = new Set<string>();
-  for (const r of pageRefs) {
-    const key = `${r.file_key}:${r.sync_id}`;
-    if (!seen.has(key)) { seen.add(key); pageTxSyncIds.add(r.sync_id); }
   }
 
   const items = pageKeys.map((key) => {

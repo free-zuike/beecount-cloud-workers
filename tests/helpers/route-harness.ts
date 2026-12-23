@@ -66,6 +66,7 @@ export function withAuth(app: Hono): void {
       return c.json({ error: 'Unauthorized' }, 401);
     }
     (c as any).set('userId', res.userId);
+    (c as any).set('scopes', res.scopes ?? ['app_write']);
     await next();
   });
 }

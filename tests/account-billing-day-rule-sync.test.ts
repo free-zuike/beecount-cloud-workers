@@ -58,7 +58,7 @@ beforeEach(async () => {
   app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string; scopes?: string[] } }>();
   app.use('*', async (c, next) => {
     c.set('userId', USER);
-    c.set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']);
+    (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']);
     await next();
   });
   app.route('/api/v1/sync', syncRouter);

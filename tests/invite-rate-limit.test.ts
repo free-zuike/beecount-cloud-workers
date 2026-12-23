@@ -26,6 +26,7 @@ async function setupApp(extraEnv: Record<string, unknown> = {}) {
   app = new Hono<{ Bindings: Record<string, any>; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') ?? OWNER);
+    (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']);
     await next();
   });
   app.route('/api/v1', workspaceLedgerRouter as never);

@@ -176,21 +176,24 @@ export async function createAccessToken(
   clientType?: string
 ): Promise<string> {
   const header = JSON.stringify({ alg: JWT_ALG, typ: 'JWT' });
+  const normalizedScopes: string[] = [];
+  for (const scope of scopes ?? []) {
+    if (typeof scope === 'string' && scope && !normalizedScopes.includes(scope)) {
+      normalizedScopes.push(scope);
+    }
+  }
   const payload: Record<string, unknown> = {
     sub: userId,
     type: tokenType,
-    jti: randomUUID().replace(/-/g, ''),
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + expiresIn,
+    client_type: clientType || 'app',
   };
-  // 对齐原版：只有 scopes 非空时才写入 payload（2FA challenge token 不含 scopes）
-  if (scopes.length > 0) {
-    payload.scopes = scopes;
+  // 2FA challenge token（上游单独 builder）不含 scopes；access/refresh 恒带 scopes 数组
+  if (tokenType !== 'totp_challenge') {
+    payload.scopes = normalizedScopes;
   }
-  // 对齐原版：client_type claim（app / web）
-  if (clientType) {
-    payload.client_type = clientType;
-  }
+  payload.jti = randomUUID().replace(/-/g, '');
+  payload.iat = Math.floor(Date.now() / 1000);
+  payload.exp = Math.floor(Date.now() / 1000) + expiresIn;
   const payloadStr = JSON.stringify(payload);
   const headerB64 = base64urlEncode(header);
   const payloadB64 = base64urlEncode(payloadStr);
@@ -226,77 +229,54 @@ export async function decodeRefreshToken(
   token: string,
   db: D1Database,
   jwtSecret?: string
-): Promise<{ valid: true; userId: string; deviceId: string; scopes: string[] } | { valid: false; reason: string }> {
+): Promise<{ valid: true; userId: string; deviceId: string | null; scopes: string[]; clientType?: string } | { valid: false; reason: string }> {
   try {
-    // 与原版对齐：先解码 JWT 获取 claims，再查 DB 做吊销检查
     const secret = jwtSecret || '';
     if (!secret) {
       return { valid: false, reason: 'JWT secret not configured' };
     }
 
-    // 尝试解码 JWT，失败时仍然通过 DB 查找（兼容旧版空 payload）
-    let payload: Record<string, unknown> | null = null;
-    let userIdFromJwt: string | null = null;
-    let scopesFromJwt: string[] | null = null;
-
-    try {
-      const decoded = await decodeJwtPayload(token, secret);
-      if (decoded) {
-        payload = decoded;
-        // 只取标准 JWT 的 sub 字段
-        if (payload.sub) {
-          userIdFromJwt = String(payload.sub);
-        }
-        if (payload.type && payload.type === 'access') {
-          return { valid: false, reason: 'Invalid token type' };
-        }
-        if (payload.scopes && Array.isArray(payload.scopes)) {
-          scopesFromJwt = payload.scopes as string[];
-        }
+    // 对齐上游 decode_token：JWT 必须签名有效/未过期，否则统一 Invalid refresh token
+    const payload = await decodeJwtPayload(token, secret);
+    if (!payload) {
+      return { valid: false, reason: 'Invalid refresh token' };
+    }
+    if (payload.type !== 'refresh') {
+      return { valid: false, reason: 'Invalid token type' };
+    }
+    if (typeof payload.sub !== 'string' || !payload.sub) {
+      return { valid: false, reason: 'Refresh token expired' };
+    }
+    const userId = payload.sub;
+    const clientType = typeof payload.client_type === 'string' && ['app', 'web'].includes(payload.client_type)
+      ? payload.client_type : undefined;
+    const scopesFromJwt: string[] = [];
+    if (Array.isArray(payload.scopes)) {
+      for (const scope of payload.scopes) {
+        if (typeof scope === 'string' && scope) scopesFromJwt.push(scope);
       }
-    } catch {
-      // JWT 解码失败，继续通过 DB 查找
     }
 
     const tokenHash = uint8ArrayToHex(await sha256(new TextEncoder().encode(token)));
     const now = new Date().toISOString();
-    const gracePeriodMs = 60 * 1000;
-    const graceCutoff = new Date(Date.now() - gracePeriodMs).toISOString();
-
-    // 查 DB 检查吊销和过期（与原版对齐：JWT + DB 混合验证）
-    let result = await db.prepare(`
+    const result = await db.prepare(`
       SELECT user_id, device_id, expires_at
       FROM refresh_tokens
-      WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
-    `).bind(tokenHash, now).first<{ user_id: string; device_id: string; expires_at: string }>();
-
-    if (!result) {
-      const graceResult = await db.prepare(`
-        SELECT user_id, device_id, expires_at
-        FROM refresh_tokens
-        WHERE token_hash = ? AND revoked_at IS NOT NULL AND revoked_at > ? AND expires_at > ?
-      `).bind(tokenHash, graceCutoff, now).first<{ user_id: string; device_id: string; expires_at: string }>();
-      if (graceResult) {
-        result = graceResult;
-      }
-    }
+      WHERE token_hash = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
+    `).bind(tokenHash, userId, now).first<{ user_id: string; device_id: string | null; expires_at: string }>();
 
     if (!result) {
       return { valid: false, reason: 'Refresh token expired' };
     }
 
-    // 用 DB 记录的 user_id 兜底（兼容 JWT payload 为空的情况）
-    const userId = userIdFromJwt || result.user_id;
-    const scopes = scopesFromJwt || ['app_write'];
-
     return {
       valid: true,
-      userId: userId,
+      userId,
       deviceId: result.device_id,
-      scopes,
+      scopes: scopesFromJwt,
+      clientType,
     };
   } catch {
-    // 对齐原版 refresh：decode 任意异常 → 401 "Invalid refresh token"（不外泄原始错误文本）
     return { valid: false, reason: 'Invalid refresh token' };
   }
 }
@@ -351,7 +331,9 @@ export async function validateAccessToken(
 ): Promise<{ userId: string; scopes: string[]; clientType?: string } | { expired: true } | null> {
   const result = await validateSignedToken(token, secret, 'access');
   if (!result || 'expired' in result) return result;
-  // scopes 缺省(无 scopes claim)按客户端默认回退:app_write(对齐上游 get_current_scopes 缺省)
-  const scopes = Array.isArray(result.scopes) && result.scopes.length > 0 ? result.scopes : ['app_write'];
+  // 对齐上游 get_current_scopes：scopes 缺失/为空即空集合，不默认给 app_write
+  const scopes = Array.isArray(result.scopes)
+    ? result.scopes.map(String).filter(s => s)
+    : [];
   return { userId: result.userId, scopes };
 }

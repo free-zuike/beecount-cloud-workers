@@ -97,7 +97,7 @@ beforeEach(() => {
   sqlite.prepare("INSERT INTO user_account_projection (sync_id, user_id, name, account_type, currency) VALUES ('acc-wx', ?, '微信', 'debit', 'CNY')").run(USER);
 
   app = new Hono<{ Bindings: { DB: D1Database; R2?: unknown }; Variables: { userId: string } }>();
-  app.use('*', async (c, next) => { c.set('userId', USER); await next(); });
+  app.use('*', async (c, next) => { c.set('userId', USER); (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']); await next(); });
   app.route('/api/v1/ai', aiRouter);
 });
 

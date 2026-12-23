@@ -8,7 +8,8 @@ import { zValidator } from '@hono/zod-validator';
 import { DEFAULT_AI_CONFIG } from '../lib/defaults';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { resolveApiPrefix } from '../lib/api-prefix';
-import { httpError } from '../lib/http-error';
+import { httpError, validationError } from '../lib/http-error';
+import { requireAnyScopes } from '../middleware/scope';
 
 type Bindings = {
   DB: D1Database;
@@ -35,25 +36,43 @@ const APPEARANCE_KEYS = ['theme_primary_color', 'income_is_red', 'sidebar_collap
 // #158：记账分类排序偏好独立同步（存放在 appearance.recording_category_sort）
 const RECORDING_CATEGORY_SORT_KEY = 'recording_category_sort';
 
-function parseAppearance(savedJson: string | null | undefined): Record<string, unknown> {
-  if (!savedJson) return {};
+function parseJsonObjectOrNull(savedJson: string | null | undefined): Record<string, unknown> | null {
+  if (!savedJson) return null;
   try {
     const parsed = JSON.parse(savedJson);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? parsed as Record<string, unknown>
-      : {};
+      : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+function parseAppearance(savedJson: string | null | undefined): Record<string, unknown> {
+  return parseJsonObjectOrNull(savedJson) ?? {};
+}
+
+// Python json.dumps(value, ensure_ascii=False, sort_keys=True) 的等价序列化
+// （默认分隔符带空格、递归排序对象 key）
+function pythonJsonDumps(value: unknown): string {
+  if (value === null) return 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') return Number.isFinite(value) ? JSON.stringify(value) : String(value);
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(pythonJsonDumps).join(', ')}]`;
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map(k => `${JSON.stringify(k)}: ${pythonJsonDumps(obj[k])}`).join(', ')}}`;
+  }
+  return 'null';
 }
 
 // 对齐上游 _dump_appearance_json：None / 空 dict 存 NULL；否则按 key 排序序列化
 // （与 Python json.dumps(sort_keys=True) 的落库字符串一致）
 function dumpAppearanceJson(value: Record<string, unknown> | null | undefined): string | null {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) return null;
-  const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) sorted[key] = value[key];
-  return JSON.stringify(sorted);
+  return pythonJsonDumps(value);
 }
 
 /**
@@ -84,10 +103,27 @@ function patchedAppearance(
   return dumpAppearanceJson(appearance);
 }
 
+const DisplayNameSchema = z.string().nullable().optional()
+  .transform(v => (typeof v === 'string' ? v.trim() : v))
+  .superRefine((v, ctx) => {
+    if (v == null) return;
+    if (!v) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Value error, Display name cannot be empty' });
+    else if ([...v].length > 32) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Value error, Display name too long' });
+  });
+
+const ThemeColorSchema = z.string().nullable().optional()
+  .transform(v => (typeof v === 'string' ? v.trim().toUpperCase() : v))
+  .superRefine((v, ctx) => {
+    if (v == null) return;
+    if (!/^#[0-9A-F]{6}$/.test(v)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Value error, theme_primary_color must be #RRGGBB hex' });
+    }
+  });
+
 const ProfilePatchSchema = z.object({
-  display_name: z.string().nullable().optional(),
+  display_name: DisplayNameSchema,
   income_is_red: z.boolean().nullable().optional(),
-  theme_primary_color: z.string().nullable().optional(),
+  theme_primary_color: ThemeColorSchema,
   appearance: z.record(z.unknown()).nullable().optional(),
   recording_category_sort: z.enum(['custom', 'count', 'recent']).nullable().optional(),
   ai_config: z.record(z.unknown()).nullable().optional(),
@@ -95,6 +131,8 @@ const ProfilePatchSchema = z.object({
 });
 
 profileRouter.get('/me', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write', 'ops_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first<{ email: string }>();
@@ -104,12 +142,12 @@ profileRouter.get('/me', async (c) => {
     user_id: userId,
     email: user?.email || '',
     display_name: profile?.display_name || null,
-    avatar_url: profile?.avatar_file_id ? `${new URL(c.req.url).origin}${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${profile.avatar_version}` : null,
+    avatar_url: profile?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${profile.avatar_version}` : null,
     avatar_version: profile?.avatar_version || 0,
     income_is_red: profile?.income_is_red != null ? Boolean(profile.income_is_red) : null,
     theme_primary_color: profile?.theme_primary_color ?? null,
-    appearance: profile?.appearance_json ? JSON.parse(profile.appearance_json) : null,
-    ai_config: profile?.ai_config_json ? JSON.parse(profile.ai_config_json) : null,
+    appearance: parseJsonObjectOrNull(profile?.appearance_json),
+    ai_config: parseJsonObjectOrNull(profile?.ai_config_json),
     primary_currency: profile?.primary_currency || null,
   });
 });
@@ -132,6 +170,8 @@ profileRouter.patch('/me', zValidator('json', ProfilePatchSchema, (result, c) =>
     })),
   }, 422);
 }), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_write', 'ops_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   const body = c.req.valid('json');
@@ -146,61 +186,62 @@ profileRouter.patch('/me', zValidator('json', ProfilePatchSchema, (result, c) =>
   const updates: string[] = [];
   const values: unknown[] = [];
 
-  if (body.display_name !== undefined) { updates.push('display_name = ?'); values.push(body.display_name); }
-  if (body.income_is_red !== undefined) { updates.push('income_is_red = ?'); values.push(body.income_is_red ? 1 : 0); }
-  if (body.theme_primary_color !== undefined) { updates.push('theme_primary_color = ?'); values.push(body.theme_primary_color); }
+  // 对齐上游 PATCH：仅非 None 字段更新（显式 null 视为未提供，不清空旧值）
+  if (body.display_name != null) { updates.push('display_name = ?'); values.push(body.display_name); }
+  if (body.income_is_red != null) { updates.push('income_is_red = ?'); values.push(body.income_is_red ? 1 : 0); }
+  if (body.theme_primary_color != null) { updates.push('theme_primary_color = ?'); values.push(body.theme_primary_color); }
   if (body.appearance != null || body.recording_category_sort != null) {
     updates.push('appearance_json = ?');
     values.push(patchedAppearance(profile?.appearance_json ?? null, body));
   }
-  if (body.ai_config !== undefined) { updates.push('ai_config_json = ?'); values.push(dumpAppearanceJson(body.ai_config as Record<string, unknown> | null)); }
-  if (body.primary_currency !== undefined) { updates.push('primary_currency = ?'); values.push(body.primary_currency?.toUpperCase() || null); }
-
-  if (updates.length > 0) {
-    updates.push('updated_at = ?');
-    values.push(serverNow);
-    values.push(userId);
-    await db.prepare(`UPDATE user_profiles SET ${updates.join(', ')} WHERE user_id = ?`).bind(...values).run();
+  if (body.ai_config != null) {
+    updates.push('ai_config_json = ?');
+    values.push(dumpAppearanceJson(body.ai_config as Record<string, unknown>));
   }
+  if (body.primary_currency != null) { updates.push('primary_currency = ?'); values.push(body.primary_currency.toUpperCase()); }
+
+  // 上游每次 PATCH 都刷新 updated_at（即使只传 {}），并广播 profile_change
+  updates.push('updated_at = ?');
+  values.push(serverNow);
+  values.push(userId);
+  await db.prepare(`UPDATE user_profiles SET ${updates.join(', ')} WHERE user_id = ?`).bind(...values).run();
 
   const updated = await db.prepare('SELECT * FROM user_profiles WHERE user_id = ?').bind(userId).first() as any;
   const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first<{ email: string }>();
 
   // 广播 profile_change 给其他端实时同步（与原版对齐：发送完整 payload）
-  if (updates.length > 0) {
-    const profilePayload = {
-      avatar_version: updated?.avatar_version ?? 0,
-      display_name: updated?.display_name ?? null,
-      income_is_red: updated?.income_is_red ?? null,
-      theme_primary_color: updated?.theme_primary_color ?? null,
-      appearance: (() => { try { return updated?.appearance_json ? JSON.parse(updated.appearance_json) : null; } catch { return null; } })(),
-      primary_currency: updated?.primary_currency ?? null,
-    };
-    try {
-      const { getWsManager } = await import('../lib/ws-manager');
-      await getWsManager().broadcastToUser(userId, { type: 'profile_change', ...profilePayload });
-    } catch {}
-    try {
-      const doId = c.env.BEECOUNT_DO.idFromName(`ws-${userId}`);
-      const doStub = c.env.BEECOUNT_DO.get(doId);
-      await doStub.fetch(new Request('https://dummy/broadcast', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: JSON.stringify({ type: 'profile_change', ...profilePayload }) }),
-      }));
-    } catch {}
-  }
+  const profilePayload = {
+    avatar_version: updated?.avatar_version ?? 0,
+    display_name: updated?.display_name ?? null,
+    income_is_red: updated?.income_is_red ?? null,
+    theme_primary_color: updated?.theme_primary_color ?? null,
+    appearance: parseJsonObjectOrNull(updated?.appearance_json),
+    primary_currency: updated?.primary_currency ?? null,
+  };
+  try {
+    const { getWsManager } = await import('../lib/ws-manager');
+    await getWsManager().broadcastToUser(userId, { type: 'profile_change', ...profilePayload });
+  } catch {}
+  try {
+    const doId = c.env.BEECOUNT_DO.idFromName(`ws-${userId}`);
+    const doStub = c.env.BEECOUNT_DO.get(doId);
+    await doStub.fetch(new Request('https://dummy/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: JSON.stringify({ type: 'profile_change', ...profilePayload }) }),
+    }));
+  } catch {}
 
   return c.json({
     user_id: userId,
     email: user?.email || '',
     display_name: updated?.display_name || null,
-    avatar_url: updated?.avatar_file_id ? `${new URL(c.req.url).origin}${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${updated.avatar_version}` : null,
+    avatar_url: updated?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${updated.avatar_version}` : null,
     avatar_version: updated?.avatar_version || 0,
     income_is_red: updated?.income_is_red != null ? Boolean(updated.income_is_red) : null,
     theme_primary_color: updated?.theme_primary_color,
-    appearance: updated?.appearance_json ? JSON.parse(updated.appearance_json) : null,
-    ai_config: updated?.ai_config_json ? JSON.parse(updated.ai_config_json) : null,
+    appearance: parseJsonObjectOrNull(updated?.appearance_json),
+    ai_config: parseJsonObjectOrNull(updated?.ai_config_json),
     primary_currency: updated?.primary_currency || null,
   });
 });
@@ -213,6 +254,8 @@ const MAX_AVATAR_BYTES = 1 * 1024 * 1024;
 
 // POST /avatar - 上传头像（支持 R2 + 所有备份远端）
 profileRouter.post('/avatar', async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_write', 'ops_write'], []);
+  if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
   if (!userId) return httpError(c, 401, 'Not authenticated');
@@ -220,7 +263,9 @@ profileRouter.post('/avatar', async (c) => {
   try {
     const formData = await c.req.formData();
     const file = formData.get('file') as File | null;
-    if (!file) return httpError(c, 400, 'Profile avatar file is empty');
+    if (!file) return validationError(c, [{
+      type: 'missing', loc: ['body', 'file'], msg: 'Field required',
+    }]);
 
     const mimeLower = (file.type || '').toLowerCase();
     const fileName = (file.name || '').toLowerCase();
@@ -229,6 +274,7 @@ profileRouter.post('/avatar', async (c) => {
     if (!ext) return httpError(c, 400, 'Profile avatar format invalid');
 
     const fileBuffer = await file.arrayBuffer();
+    if (fileBuffer.byteLength === 0) return httpError(c, 400, 'Profile avatar file is empty');
     if (fileBuffer.byteLength > MAX_AVATAR_BYTES) {
       return httpError(c, 413, 'Profile avatar upload too large');
     }
@@ -236,8 +282,12 @@ profileRouter.post('/avatar', async (c) => {
     const fileId = crypto.randomUUID();
     const storagePath = `avatars/${userId}/${fileId}`;
 
-    // 删除旧头像
+    // 上游在上传头像时会懒创建 profile 行
     const oldProfile = await db.prepare('SELECT avatar_file_id FROM user_profiles WHERE user_id = ?').bind(userId).first<{ avatar_file_id: string }>();
+    if (!oldProfile) {
+      await db.prepare('INSERT INTO user_profiles (user_id, avatar_version) VALUES (?, 0)').bind(userId).run();
+    }
+    // 删除旧头像
     if (oldProfile?.avatar_file_id) {
       // 兼容旧路径格式（可能是纯 fileId 或完整路径）
       const oldKey = oldProfile.avatar_file_id.startsWith('avatars/') ? oldProfile.avatar_file_id : `avatars/${userId}/${oldProfile.avatar_file_id}`;
@@ -276,7 +326,7 @@ profileRouter.post('/avatar', async (c) => {
       }));
     } catch {}
 
-    return c.json({ avatar_url: `${new URL(c.req.url).origin}${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${ver}`, avatar_version: ver });
+    return c.json({ avatar_url: `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${ver}`, avatar_version: ver });
   } catch (error) {
     serverLogger.error('src.routers.profile', '[Avatar] Upload error:', error);
     return httpError(c, 500, 'Avatar upload failed');
