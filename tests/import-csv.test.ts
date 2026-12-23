@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { parseCsvText } from '../src/services/import_data/parser';
-import { applyMapping } from '../src/services/import_data/transformer';
+import { applyMapping, applyMappingDetailed } from '../src/services/import_data/transformer';
 import { makeDefaultMapping } from '../src/services/import_data/schema';
 import importRouter from '../src/routes/import_data';
 import writeRouter from '../src/routes/write';
@@ -273,6 +273,20 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     const txs = applyMapping(data.rows, m);
     expect(txs).toHaveLength(1);
     expect(txs[0].happenedAt).toBe('2024-01-02T04:30:00.000Z');
+  });
+
+  it('金额支持 Decimal 下划线；非法时分秒/公元 0024 年边界与上游一致', () => {
+    const csv = '类型,金额,时间,分类\n支出,1_000,0024-05-01,餐饮\n';
+    const data = parseCsvText(csv);
+    const txs = applyMapping(data.rows, mapping({ txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类' }));
+    expect(txs).toHaveLength(1);
+    expect(txs[0].amount).toBe(1000);
+    expect(txs[0].happenedAt).toBe('0024-05-01T00:00:00.000Z');
+
+    const bad = parseCsvText('类型,金额,时间,分类\n支出,10,2024-05-01 12:30:60,餐饮\n');
+    const got = applyMappingDetailed(bad.rows, mapping({ txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类' }));
+    expect(got.txs).toHaveLength(0);
+    expect(got.errors[0]).toMatchObject({ code: 'PARSE_INVALID_FIELD', fieldName: 'happened_at' });
   });
 
   it('transformer 保留原始账户字段；自动格式字面量 Z 仍按客户端 offset 本地化', () => {

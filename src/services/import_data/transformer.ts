@@ -30,6 +30,8 @@ function parseAmount(
     cleaned = cleaned.replace(/[¥￥$€£,\s]/g, '');
   }
   cleaned = cleaned.replace(/−/g, '-'); // U+2212 → ASCII '-'
+  // Python Decimal 允许并忽略数字中的下划线（如 1_000）
+  cleaned = cleaned.replace(/_/g, '');
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(cleaned)) return null;
   const num = Number(cleaned);
   if (!Number.isFinite(num)) return null;
@@ -143,21 +145,31 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
       const tzH = parseInt(digits.slice(0, 2), 10);
       const tzM = parseInt(digits.slice(2, 4), 10);
       const tzS = parseInt(digits.slice(4, 6) || '0', 10);
+      if (tzH > 23 || tzM > 59 || tzS > 59) return null;
       tzMinutes = sign * (tzH * 60 + tzM + tzS / 60);
     }
   }
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > 31
+    || h < 0 || h > 23 || min < 0 || min > 59 || sec < 0 || sec > 59) return null;
   // 非法日期(如 2 月 30 日)校验 — Date.UTC 会 rollover,须还原比对
-  const dt = new Date(Date.UTC(y, mo - 1, d, h, min, sec));
+  const dt = makeUtcDate(y, mo, d, h, min, sec, 0);
   if (isNaN(dt.getTime())) return null;
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
   return { y, m: mo, d, h, min, s: sec, ms, tzMinutes };
+}
+
+/** Date.UTC 会把 0-99 年映射为 1900+year；这里显式支持 Python 的 1-9999 年。 */
+function makeUtcDate(y: number, mo: number, d: number, h: number, min: number, s: number, ms: number): Date {
+  const dt = new Date(Date.UTC(2000, mo - 1, d, h, min, s, ms));
+  dt.setUTCFullYear(y);
+  return dt;
 }
 
 // 把墙钟组件换算成 UTC:格式自带时区用自带;naive 按客户端 offset(东为正)减偏移;
 // offset 为 null(老客户端)→ 当 UTC,向后兼容
 function toIso(p: DateParts, tzOffset: number | null | undefined): string {
   const tz = p.tzMinutes ?? tzOffset ?? 0;
-  const utcMs = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min, p.s, p.ms) - tz * 60000;
+  const utcMs = makeUtcDate(p.y, p.m, p.d, p.h, p.min, p.s, p.ms).getTime() - tz * 60000;
   return new Date(utcMs).toISOString();
 }
 
