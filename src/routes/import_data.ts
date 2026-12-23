@@ -124,6 +124,17 @@ const ImportExecuteSchema = z.object({
   auto_tag_names: z.array(z.string()).optional(),
 });
 
+function importJsonValidator<T extends z.ZodTypeAny>(schema: T) {
+  return zValidator('json', schema, (result, c) => {
+    if (result.success) return;
+    return validationError(c, result.error.issues.map(issue => ({
+      type: 'value_error',
+      loc: ['body', ...issue.path.map(p => String(p))],
+      msg: issue.message,
+    })));
+  });
+}
+
 // ==================== Helpers ====================
 
 function mappingToInternal(m: Record<string, unknown>): ImportFieldMapping {
@@ -551,9 +562,17 @@ importRouter.post('/upload', async (c) => {
 
   // 把客户端时区偏移写进 suggested_mapping — sample_transactions / 后续
   // preview / execute 全程继承（对齐原版 endpoints.py upload）
-  if (formTzOffset !== null && formTzOffset !== '') {
-    const tzNum = Number(formTzOffset);
-    if (Number.isFinite(tzNum)) importData.suggestedMapping.tzOffsetMinutes = tzNum;
+  if (formTzOffset !== null && String(formTzOffset).trim() !== '') {
+    const rawTz = String(formTzOffset).trim();
+    const tzNum = Number(rawTz);
+    if (!Number.isFinite(tzNum) || !Number.isInteger(tzNum)) {
+      return validationError(c, [{
+        type: 'int_parsing',
+        loc: ['body', 'tz_offset_minutes'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+      }]);
+    }
+    importData.suggestedMapping.tzOffsetMinutes = tzNum;
   }
 
   const token = `imp_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
@@ -653,7 +672,7 @@ importRouter.post('/upload', async (c) => {
 
 // ==================== POST /{token}/preview ====================
 
-importRouter.post('/:token/preview', zValidator('json', ImportPreviewSchema), async (c) => {
+importRouter.post('/:token/preview', importJsonValidator(ImportPreviewSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const token = c.req.param('token');

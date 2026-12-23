@@ -495,6 +495,35 @@ describe('e2e:upload / preview / execute(移植上游 test_import_csv.py)', () =
     expect(body.stats.total_signed_amount).toBe('7964.5');
   });
 
+  it('非法 tz_offset / preview JSON 返回 FastAPI 422 validation envelope', async () => {
+    const form = new FormData();
+    form.append('file', new Blob([beecountCsv()], { type: 'text/csv' }), 'test.csv');
+    form.append('tz_offset_minutes', 'abc');
+    const badForm = await app.request('/api/v1/import/upload', {
+      method: 'POST',
+      headers: { 'X-Device-ID': 'd1', 'CF-Connecting-IP': '127.0.0.1' },
+      body: form,
+    }, env());
+    expect(badForm.status).toBe(422);
+    const badFormBody = await badForm.json() as any;
+    expect(badFormBody.error.code).toBe('VALIDATION_ERROR');
+    expect(badFormBody.validation[0]).toMatchObject({
+      type: 'int_parsing', loc: ['body', 'tz_offset_minutes'],
+    });
+
+    const r = await upload(beecountCsv(), { target_ledger_id: 'L1' });
+    const tokenId = (await r.json() as any).import_token as string;
+    const badPreview = await app.request(`/api/v1/import/${tokenId}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'd1' },
+      body: JSON.stringify({ dedup_strategy: 'invalid' }),
+    }, env());
+    expect(badPreview.status).toBe(422);
+    const badPreviewBody = await badPreview.json() as any;
+    expect(badPreviewBody.error.code).toBe('VALIDATION_ERROR');
+    expect(badPreviewBody.validation[0].loc).toEqual(['body', 'dedup_strategy']);
+  });
+
   it('upload 带 tz_offset → sample_transactions 为换算后 UTC', async () => {
     const csv = '类型,分类,金额,账户,时间\n支出,彩票,819.19,工行,2026-05-23 21:28:52\n';
     const res = await upload(csv, { target_ledger_id: 'L1', tz_offset_minutes: '480' });
