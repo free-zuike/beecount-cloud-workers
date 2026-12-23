@@ -275,6 +275,23 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     expect(txs[0].happenedAt).toBe('2024-01-02T04:30:00.000Z');
   });
 
+  it('transformer 保留原始账户字段；自动格式字面量 Z 仍按客户端 offset 本地化', () => {
+    const csv = '类型,金额,时间,分类,账户,转出账户,转入账户\n'
+      + '支出,35,2024-05-01T12:30:00Z,餐饮,A,B,C\n';
+    const data = parseCsvText(csv);
+    const m = mapping({
+      txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类',
+      accountName: '账户', fromAccountName: '转出账户', toAccountName: '转入账户',
+      tzOffsetMinutes: 480,
+    });
+    const txs = applyMapping(data.rows, m);
+    expect(txs).toHaveLength(1);
+    expect(txs[0].happenedAt).toBe('2024-05-01T04:30:00.000Z');
+    expect(txs[0].accountName).toBe('A');
+    expect(txs[0].fromAccountName).toBe('B');
+    expect(txs[0].toAccountName).toBe('C');
+  });
+
   it('负数支出(expenseIsNegative)→ expense + 正金额', () => {
     const csv = '类型,金额,时间,分类\n,−35.00,2024-05-01,餐饮\n';
     const data = parseCsvText(csv);

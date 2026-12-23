@@ -1837,7 +1837,7 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
   return c.json({
     ledger_external_id: invite.external_id,
     ledger_name: invite.ledger_name,
-    ledger_currency: ledgerInfo?.currency ?? 'CNY',
+    ledger_currency: ledgerInfo?.currency || 'CNY',
     role: invite.target_role,
     member_count: (updatedCount?.cnt ?? 0),
   });

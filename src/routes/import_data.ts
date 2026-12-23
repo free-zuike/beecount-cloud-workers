@@ -214,6 +214,12 @@ function buildTxPayload(
   actorUserId: string,
 ): Record<string, unknown> {
   const allTags = [...new Set([...tx.tagNames, ...autoTags])];
+  // 对齐上游 create_transaction / normalize_transaction_accounts：入交易前按类型清空无效账户列
+  const payloadAccounts = normalizeTransactionAccounts(tx.txType, {
+    account_name: tx.accountName ?? null,
+    from_account_name: tx.fromAccountName ?? null,
+    to_account_name: tx.toAccountName ?? null,
+  });
   return {
     type: tx.txType,
     amount: tx.amount,
@@ -223,9 +229,9 @@ function buildTxPayload(
     categoryKind: tx.txType !== 'transfer' ? tx.txType : null,
     // #157：导入交易带出 category_id（能解析到字典时），App 端按 ID 关联分类
     ...(categoryId ? { categoryId } : {}),
-    accountName: tx.accountName ?? null,
-    fromAccountName: tx.fromAccountName ?? null,
-    toAccountName: tx.toAccountName ?? null,
+    accountName: payloadAccounts.account_name ?? null,
+    fromAccountName: payloadAccounts.from_account_name ?? null,
+    toAccountName: payloadAccounts.to_account_name ?? null,
     currencyCode: tx.currencyCode ?? null,
     tags: allTags.length ? allTags.join(',') : '',
     tagIds: [],
@@ -1069,7 +1075,9 @@ importRouter.post('/:token/execute', async (c) => {
                   tx.excludeFromStats ? 1 : 0,
                   tx.excludeFromBudget ? 1 : 0,
                   userId, userId,
-                  tx.currencyCode ?? null, tx.nativeAmount ?? tx.amount,
+                  // 对齐上游 _build_tx_payload：导入有意不填 native_amount，
+                  // 读取端 COALESCE 回退 amount；App 可后续按汇率补折算
+                  tx.currencyCode ?? null, tx.nativeAmount ?? null,
                 ),
               ]);
 

@@ -59,10 +59,11 @@ interface DateParts {
   h: number;
   min: number;
   s: number;
+  ms: number;
   tzMinutes: number | null;
 }
 
-const TOKEN_RE = /(YYYY|YY|MM|DD|HH|mm|ss|%z)/g;
+const TOKEN_RE = /(YYYY|YY|MM|DD|HH|mm|ss|%f|%z)/g;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -81,15 +82,13 @@ function normalizeFormat(fmt: string): string {
 }
 
 function parseWithFormat(s: string, fmt: string): DateParts | null {
-  let f = normalizeFormat(fmt);
+  const f = normalizeFormat(fmt);
   let tzMinutes: number | null = null;
-  if (f.includes('Z')) {
-    f = f.replace(/Z/g, '');
-    tzMinutes = 0;
-  }
-  const caps: Array<'y' | 'm' | 'd' | 'h' | 'min' | 's' | 'tz'> = [];
+  // 字面量 Z 在 strptime 中只是普通匹配字符，不产生 tzinfo（仍按客户端 offset 本地化）
+  const caps: Array<'y' | 'm' | 'd' | 'h' | 'min' | 's' | 'f' | 'tz'> = [];
   let re = '';
   let last = 0;
+  let twoDigitYear = false;
   for (const m of f.matchAll(TOKEN_RE)) {
     re += escapeRegExp(f.slice(last, m.index));
     const tok = m[0];
@@ -99,9 +98,13 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
     } else if (tok === 'YY') {
       re += '(\\d{2})';
       caps.push('y');
+      twoDigitYear = true;
     } else if (tok === '%z') {
       re += '(Z|[+-]\\d{2}:?\\d{2}(?::?\\d{2})?)';
       caps.push('tz');
+    } else if (tok === '%f') {
+      re += '(\\d{1,6})';
+      caps.push('f');
     } else {
       re += '(\\d{1,2})';
       caps.push(tok === 'MM' ? 'm' : tok === 'DD' ? 'd' : tok === 'HH' ? 'h' : tok === 'mm' ? 'min' : 's');
@@ -116,13 +119,19 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
     return idx >= 0 ? parseInt(m[idx + 1], 10) : (name === 'y' || name === 'm' || name === 'd' ? NaN : 0);
   };
   let y = num('y');
-  // Python strptime %y：00-68 → 2000-2068，69-99 → 1969-1999
-  if (caps.includes('y') && y >= 0 && y < 100) y += y >= 69 ? 1900 : 2000;
+  // Python strptime %y：00-68 → 2000-2068，69-99 → 1969-1999（只作用于两位年份）
+  if (twoDigitYear && y >= 0 && y < 100) y += y >= 69 ? 1900 : 2000;
   const mo = num('m');
   const d = num('d');
   const h = num('h');
   const min = num('min');
   const sec = num('s');
+  const fracIdx = caps.indexOf('f');
+  let ms = 0;
+  if (fracIdx >= 0) {
+    const frac = (m[fracIdx + 1] ?? '').padEnd(6, '0').slice(0, 6);
+    ms = Math.floor(parseInt(frac || '0', 10) / 1000);
+  }
   const tzIdx = caps.indexOf('tz');
   if (tzIdx >= 0) {
     const rawTz = m[tzIdx + 1];
@@ -141,15 +150,15 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
   const dt = new Date(Date.UTC(y, mo - 1, d, h, min, sec));
   if (isNaN(dt.getTime())) return null;
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
-  return { y, m: mo, d, h, min, s: sec, tzMinutes };
+  return { y, m: mo, d, h, min, s: sec, ms, tzMinutes };
 }
 
 // 把墙钟组件换算成 UTC:格式自带时区用自带;naive 按客户端 offset(东为正)减偏移;
 // offset 为 null(老客户端)→ 当 UTC,向后兼容
 function toIso(p: DateParts, tzOffset: number | null | undefined): string {
   const tz = p.tzMinutes ?? tzOffset ?? 0;
-  const ms = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min, p.s) - tz * 60000;
-  return new Date(ms).toISOString();
+  const utcMs = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min, p.s, p.ms) - tz * 60000;
+  return new Date(utcMs).toISOString();
 }
 
 /** 对齐上游 _parse_datetime：无法解析返回 null（不静默退化成当前时间）。 */
@@ -324,11 +333,7 @@ function transformRow(
   const finalCategory = subcategoryValue ?? categoryValue;
   const finalParent = subcategoryValue ? categoryValue : null;
 
-  // 转账时优先使用 from/to
-  const finalFrom = txType === 'transfer' ? (fromAccountName || accountName) : null;
-  const finalTo = txType === 'transfer' ? toAccountName : null;
-  const finalAccount = txType !== 'transfer' ? accountName : null;
-
+  // 对齐上游 transformer：账户字段原样保留，交易类型对应的无效列清空在创建交易时做
   return {
     tx: {
       txType,
@@ -338,9 +343,9 @@ function transformRow(
       note: note || undefined,
       categoryName: finalCategory || undefined,
       parentCategoryName: finalParent || undefined,
-      accountName: finalAccount || undefined,
-      fromAccountName: finalFrom || undefined,
-      toAccountName: finalTo || undefined,
+      accountName: accountName || undefined,
+      fromAccountName: fromAccountName || undefined,
+      toAccountName: toAccountName || undefined,
       tagNames,
       sourceRowNumber: row.rowNumber,
       sourceRawLine: row.rawLine,

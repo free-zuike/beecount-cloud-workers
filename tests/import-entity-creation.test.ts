@@ -199,7 +199,8 @@ describe('导入 execute 自动创建缺失实体', () => {
 
     const txRows = sqlite.prepare(
       `SELECT sync_id, note, tx_type, amount, happened_at, category_sync_id, category_name, category_kind,
-              account_sync_id, account_name, from_account_name, to_account_name, tags_csv, source_change_id
+              account_sync_id, account_name, from_account_name, to_account_name, tags_csv,
+              native_amount, source_change_id
        FROM read_tx_projection WHERE ledger_id = ? ORDER BY amount DESC`
     ).all(LEDGER_ID) as Array<Record<string, any>>;
     expect(txRows).toHaveLength(2);
@@ -213,6 +214,8 @@ describe('导入 execute 自动创建缺失实体', () => {
       category_sync_id: byCatName.get('餐饮')?.sync_id, category_name: '餐饮', category_kind: 'expense',
       account_sync_id: byAccName.get('微信')?.sync_id, account_name: '微信',
     });
+    // 对齐上游 _build_tx_payload：导入有意不写 native_amount（NULL 由读取端 COALESCE amount）
+    expect(txRows.map(t => t.native_amount)).toEqual([null, null]);
 
     const txChanges = changes.filter(c => c.entity_type === 'transaction');
     expect(txChanges).toHaveLength(2);
