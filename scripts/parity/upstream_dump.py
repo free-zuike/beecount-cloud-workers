@@ -746,11 +746,11 @@ def main(out_path: str) -> int:
                 return [scrub_read(x) for x in v]
             return v
 
-        def dump_model(obj):
+        def dump_model(obj, *, exclude_unset: bool = False):
             if hasattr(obj, "model_dump"):
-                return obj.model_dump(mode="json")
+                return obj.model_dump(mode="json", exclude_unset=exclude_unset)
             if isinstance(obj, list):
-                return [dump_model(x) for x in obj]
+                return [dump_model(x, exclude_unset=exclude_unset) for x in obj]
             return obj
 
         # 直接调用上游路由函数时，Query(default=None) 的默认值会变成真实的 Query 对象（truthy），
@@ -784,8 +784,14 @@ def main(out_path: str) -> int:
         rest_calls = [
             ("get_summary", dict(ledger_id="L1", _scopes=set(), current_user=owner, db=db)),
             ("get_summary", dict(ledger_id="L3", _scopes=set(), current_user=owner, db=db)),
-            ("list_budgets_usage", dict(ledger_external_id="L1", _scopes=set(), current_user=owner, db=db)),
-            ("list_budgets_usage", dict(ledger_external_id="L3", _scopes=set(), current_user=owner, db=db)),
+            # list_budgets_usage 新增了 include_recurring / tz_offset_minutes / time_zone 参数；
+            # 直接调用时若不显式传值会拿到 Query 默认对象（truthy/object），必须显式给默认值。
+            ("list_budgets_usage", dict(ledger_external_id="L1", include_recurring=False,
+                                        tz_offset_minutes=0, time_zone=None,
+                                        _scopes=set(), current_user=owner, db=db)),
+            ("list_budgets_usage", dict(ledger_external_id="L3", include_recurring=False,
+                                        tz_offset_minutes=0, time_zone=None,
+                                        _scopes=set(), current_user=owner, db=db)),
             ("list_exchange_rate_overrides", dict(_scopes=set(), current_user=owner, db=db)),
             # —— list_transactions 过滤/排序/分页（第3条）——
             # 注意：直接调上游路由须显式传 Query 默认值（None）或真实 datetime，否则 Query 默认对象会触发 _to_utc 报错。
@@ -809,7 +815,9 @@ def main(out_path: str) -> int:
                 print(f"[warn] REST golden 跳过未导入的工具：{tool}")
                 continue
             try:
-                res = dump_model(fn(**args))
+                # 仅 budgets/usage 路由声明了 response_model_exclude_unset=True；
+                # 其余路由保持 Pydantic 默认输出全部字段（含 null）。
+                res = dump_model(fn(**args), exclude_unset=(tool == "list_budgets_usage"))
                 rest_golden["cases"].append(
                     {"tool": tool, "args": {k: v for k, v in args.items() if k not in ("db", "_scopes", "current_user")},
                      "result": scrub_read(normalize(res))})
@@ -1209,8 +1217,12 @@ def main(out_path: str) -> int:
                 payload_json=payload, updated_at=upd,
                 updated_by_device_id=None, updated_by_user_id="u1"))
         db.commit()
-        resp = pull_changes(since=0, device_id=None, limit=1000, _scopes=set(),
-                            current_user=fake_user, db=db)
+        # #151 起 pull_changes 签名新增 request（仅读取 headers 做版本门控）；
+        # 直接调函数绕过 FastAPI 依赖，传最小 Request 替身即可。
+        _req_stub = types.SimpleNamespace(headers={})
+        resp = pull_changes(request=_req_stub, since=0, device_id=None,
+                            restore_device_id=None, limit=1000,
+                            _scopes=set(), current_user=fake_user, db=db)
         sync_golden = resp.model_dump(mode="json")
         sync_path = os.path.join(os.path.dirname(os.path.abspath(out_path)), "upstream-sync-golden.json")
         with open(sync_path, "w", encoding="utf-8") as sfh:
@@ -2043,7 +2055,9 @@ def main(out_path: str) -> int:
         _mem_rt.broadcast_to_ledger = _noop_broadcast
 
         _FakeReq = _types.SimpleNamespace(
-            app=_types.SimpleNamespace(state=_types.SimpleNamespace(ws_manager=None)))
+            app=_types.SimpleNamespace(state=_types.SimpleNamespace(ws_manager=None)),
+            client=_types.SimpleNamespace(host="testclient"),
+            headers={})
 
         _WSW_VOLATILE = {"code", "formatted_code", "expires_at", "created_at", "share_url", "id", "joined_at"}
 
@@ -2100,10 +2114,14 @@ def main(out_path: str) -> int:
             d.close(); return res
 
         def _case_preview():
+            import inspect as _inspect
             d, _p = _new_wdb(); o = d.get(User, "u1"); u2 = d.get(User, "u2")
             inv = _inv_rt.create_invite("L1", _inv_rt.InviteCreateRequest(role="editor", expires_in_hours=24),
                                        _scopes=set(), current_user=o, db=d)
-            res = _inv_rt.preview_invite(inv.code, _scopes=set(), current_user=u2, db=d)
+            _kw = dict(_scopes=set(), current_user=u2, db=d)
+            if "request" in _inspect.signature(_inv_rt.preview_invite).parameters:
+                _kw["request"] = _FakeReq
+            res = _inv_rt.preview_invite(inv.code, **_kw)
             d.close(); return res
 
         def _case_accept():

@@ -1,94 +1,65 @@
-name: MCP parity
+name: Upstream parity check
 
-# 运行时差分：把上游 Python 实现（TNT-Likely/BeeCount-Cloud）的输出作为 golden，
-# 与本地实现逐字段比对。
+# 每次涉及代码/测试的 push 或 PR（包括同步上游的分支），以及每日定时任务，
+# 都会用上游 Python 仓库重新生成 golden 并运行全部差分测试：
+#   - 生成器跳过/缺文件/写入内部异常 → 失败（避免悄悄拿旧 golden 通过）
+#   - 任一差分测试失败、或差分文件被整体跳过 → 失败
+# 失败时 Actions 直接标红并输出 ::error:: 注解，同时上传新生成的 golden 与报告 artifact。
 #
-# ref 策略：默认**每次跑都对齐上游最新 tag**（因为上游按版本发 tag）；
-# 需要复现某次结果时，手动设 PARITY_UPSTREAM_REF 固定到某个 tag/SHA。
-#
-# 无需任何必填配置即可运行。可选：
-#   Variables  PARITY_UPSTREAM_REPO  覆盖上游仓库（默认 TNT-Likely/BeeCount-Cloud）
-#   Variables  PARITY_UPSTREAM_REF   固定 ref（默认空 = 取最新 tag）
-#   Secrets    PARITY_UPSTREAM_TOKEN 上游为私有仓库时的只读 token
+# 可选配置：
+#   Variables  PARITY_UPSTREAM_REPO  默认 TNT-Likely/BeeCount-Cloud
+#   Variables  PARITY_UPSTREAM_REF   固定 ref（默认 main = 对齐上游主分支）
+#   Secrets    PARITY_UPSTREAM_TOKEN 上游私有仓库时使用
 
 on:
   schedule:
     - cron: '0 4 * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      upstream_ref:
+        description: '上游 Python 仓库 ref（默认 main）'
+        required: false
+        default: ''
+  pull_request:
     paths:
-      - 'src/mcp/**'
-      - 'src/routes/**'
-      - 'src/services/import_data/**'
-      - 'tests/mcp-differential.test.ts'
-      - 'tests/rest-differential.test.ts'
-      - 'tests/import-differential.test.ts'
-      - 'tests/transform-differential.test.ts'
-      - 'tests/write-contract-differential.test.ts'
-      - 'tests/sync-differential.test.ts'
-      - 'tests/device-differential.test.ts'
-      - 'tests/auth-differential.test.ts'
-      - 'tests/profile-differential.test.ts'
-      - 'tests/two-factor-differential.test.ts'
-      - 'tests/pats-differential.test.ts'
-      - 'tests/mcp-harness.ts'
-      - 'tests/parity-compare.ts'
+      - 'src/**'
+      - 'tests/**'
       - 'scripts/parity/**'
-      - 'tests/integration/**'
-      - 'src/routes/attachments.ts'
-      - 'tests/attachments-differential.test.ts'
-      - 'src/routes/admin.ts'
-      - 'tests/admin-differential.test.ts'
-      - 'src/routes/admin_backup.ts'
-      - 'tests/admin_backup-differential.test.ts'
-      - 'src/routes/ai.ts'
-      - 'tests/ai-differential.test.ts'
-      - 'src/routes/mcp.ts'
-      - 'src/mcp/**'
-      - 'tests/mcp-tools-differential.test.ts'
-      - 'tests/mcp-extra-differential.test.ts'
-      - 'tests/mcp-streamable-contract.test.ts'
-      - 'src/routes/workspace.ts'
-      - 'tests/workspace-differential.test.ts'
-      - 'tests/workspace-write-differential.test.ts'
-      - 'tests/preview-import-differential.test.ts'
-      - 'tests/mcp-calls-differential.test.ts'
-      - 'tests/csv-export-differential.test.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'wrangler.toml'
+      - '.github/workflows/parity.yml'
+  push:
+    branches: ['**']
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/parity/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'wrangler.toml'
       - '.github/workflows/parity.yml'
 
 concurrency:
-  group: mcp-parity-${{ github.ref }}
+  group: upstream-parity-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   parity:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     steps:
       - name: Resolve upstream ref
         id: upstream
         run: |
           REPO="${{ vars.PARITY_UPSTREAM_REPO || 'TNT-Likely/BeeCount-Cloud' }}"
-          if [ -n "${{ vars.PARITY_UPSTREAM_REF }}" ]; then
-            REF="${{ vars.PARITY_UPSTREAM_REF }}"
-            echo "::notice::使用固定 ref: $REPO@$REF"
-          else
-            # 默认对齐上游最新 tag（上游按版本发 tag）；golden 自动随上游推进。
-            # 注意：GitHub tags API 的返回顺序不保证是最新在前（曾取到 1.10.1 而非
-            # 1.11.0），必须按 semver 数值排序取最大。
-            # jq 正则用 [.] 代替 \.：jq 字符串字面量里 `\.` 是非法转义，整个 jq 程序
-            # 解析失败被 || true 吞掉，导致恒落 fallback 到旧 tag。
-            REF="$(gh api "repos/$REPO/tags?per_page=100" --jq '[.[].name] | map(select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))) | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)"
-            if [ -z "$REF" ]; then REF="1.12.0"; fi
-            echo "::notice::对齐上游最新 tag: $REPO@$REF"
-          fi
+          REF="${{ github.event.inputs.upstream_ref || vars.PARITY_UPSTREAM_REF || 'main' }}"
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "::notice::校验对齐上游 $REPO@$REF"
 
       - name: Checkout worker
         uses: actions/checkout@v7
@@ -101,6 +72,13 @@ jobs:
           path: .parity/upstream
           token: ${{ secrets.PARITY_UPSTREAM_TOKEN || github.token }}
 
+      - name: Record upstream commit
+        id: upstream_sha
+        run: |
+          SHA=$(git -C .parity/upstream rev-parse HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "上游实际 commit: $SHA"
+
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
@@ -111,173 +89,37 @@ jobs:
       - name: Install upstream deps
         run: pip install -r scripts/parity/requirements.txt
 
-      # 先单独验证 import：缺依赖/路径错时在这里失败，报错比在 dump 里清楚
-      - name: Preflight imports
-        working-directory: .parity/upstream
-        env:
-          PYTHONPATH: .
-          DATABASE_URL: sqlite:////tmp/parity.db
-        run: |
-          python -c "import src.database, src.mcp.tools.read_tools; print('read imports ok')"
-          python -c "import src.routers.read.summary, src.routers.read.ledgers, src.routers.read.rates, src.routers.read.attachment_gallery; print('rest imports ok')"
-          python -c "import src.services.import_data.parser; print('import parser ok')"
-          python -c "import src.services.import_data.transformer; print('import transformer ok')"
-          python -c "import src.schemas; print('import schemas ok')"
-
-      - name: Generate golden from upstream
-        working-directory: .parity/upstream
-        env:
-          SCHEDULER_TIMEZONE: Asia/Shanghai
-          DATABASE_URL: sqlite:////tmp/parity.db
-          PYTHONPATH: .
-        run: |
-          rm -f /tmp/parity.db
-          python "$GITHUB_WORKSPACE/scripts/parity/upstream_dump.py" \
-                 "$GITHUB_WORKSPACE/tests/fixtures/upstream-golden.json"
-
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: '22'
+          cache: npm
 
-      - name: Generate upstream backup archive (real db.sqlite3 tar.gz)
-        working-directory: .parity/upstream
-        env:
-          DATABASE_URL: sqlite:////tmp/upstream_backup_gen.db
-          PYTHONPATH: .
-        run: |
-          rm -f /tmp/upstream_backup_gen.db
-          python "$GITHUB_WORKSPACE/scripts/parity/gen_upstream_backup.py"
-
-      - name: Upload golden
-        uses: actions/upload-artifact@v4
-        with:
-          name: upstream-golden-${{ steps.upstream.outputs.ref }}
-          path: |
-            tests/fixtures/upstream-*.json
-            tests/fixtures/upstream-backup-sample.tar.gz
-          retention-days: 7
-
-      - name: Install deps
+      - name: Install dependencies
         run: npm ci
 
-      - name: Run restore cross test (real upstream backup archive)
-        run: npm test -- --run tests/integration/restore-cross.test.ts
+      - name: Regenerate upstream golden & run all differential tests
+        run: >-
+          npm run parity:check --
+          --upstream-dir .parity/upstream
+          --upstream-ref "${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}"
 
-      - name: Run MCP differential test
-        run: npm test -- --run tests/mcp-differential.test.ts
-
-      - name: Run REST differential test
-        run: npm test -- --run tests/rest-differential.test.ts
-
-      - name: Run import differential test
-        run: npm test -- --run tests/import-differential.test.ts
-
-      - name: Run transform differential test
-        run: npm test -- --run tests/transform-differential.test.ts
-
-      - name: Run write contract differential test
-        run: npm test -- --run tests/write-contract-differential.test.ts
-
-      - name: Run sync pull differential test
-        run: npm test -- --run tests/sync-differential.test.ts
-
-      - name: Run device list differential test
-        run: npm test -- --run tests/device-differential.test.ts
-
-      - name: Run auth differential test
-        run: npm test -- --run tests/auth-differential.test.ts
-
-      - name: Run profile differential test
-        run: npm test -- --run tests/profile-differential.test.ts
-
-      - name: Run two_factor differential test
-        run: npm test -- --run tests/two-factor-differential.test.ts
-
-      - name: Run pats differential test
-        run: npm test -- --run tests/pats-differential.test.ts
-
-      - name: Run attachments differential test
-        run: npm test -- --run tests/attachments-differential.test.ts
-
-      - name: Run admin differential test
-        run: npm test -- --run tests/admin-differential.test.ts
-
-      - name: Run admin_backup differential test
-        run: npm test -- --run tests/admin_backup-differential.test.ts
-
-      - name: Run ai differential test
-        run: npm test -- --run tests/ai-differential.test.ts
-
-      - name: Run mcp tools differential test
-        run: npm test -- --run tests/mcp-tools-differential.test.ts
-
-      - name: Run mcp extra differential test
-        run: npm test -- --run tests/mcp-extra-differential.test.ts
-
-      - name: Run workspace differential test
-        run: npm test -- --run tests/workspace-differential.test.ts
-
-      - name: Run workspace-write differential test
-        run: npm test -- --run tests/workspace-write-differential.test.ts
-
-      - name: Run preview_import differential test
-        run: npm test -- --run tests/preview-import-differential.test.ts
-
-      - name: Run mcp_calls differential test
-        run: npm test -- --run tests/mcp-calls-differential.test.ts
-
-      - name: Run csv export differential test
-        run: npm test -- --run tests/csv-export-differential.test.ts
-
-      - name: Job summary
+      - name: Upload parity report / fresh goldens
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-report-${{ github.run_id }}
+          path: .parity/parity-artifacts
+          retention-days: 14
+
+      - name: Fail reminder
+        if: failure()
         run: |
+          echo "::error::上游一致性校验失败：本地实现与上游 ${{ steps.upstream.outputs.repo }}@${{ steps.upstream.outputs.ref }} 不一致，或差分生成器已失效。请查看本次日志及 parity-report artifact。"
           {
-            echo "### MCP parity"
+            echo "### ❌ 上游一致性校验失败"
             echo ""
-            echo "| 项 | 值 |"
-            echo "| --- | --- |"
-            echo "| 上游 | \`${{ steps.upstream.outputs.repo }}\` |"
-            echo "| 对齐 ref | \`${{ steps.upstream.outputs.ref }}\` |"
-            echo "| 本地用例 | \`tests/mcp-differential.test.ts\` \`tests/rest-differential.test.ts\` \`tests/import-differential.test.ts\` \`tests/transform-differential.test.ts\` \`tests/write-contract-differential.test.ts\` \`tests/sync-differential.test.ts\` \`tests/device-differential.test.ts\` |"
+            echo "- 上游仓库: ${{ steps.upstream.outputs.repo }}"
+            echo "- 对齐 ref: ${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}"
+            echo "- 请检查上下步骤中的 ::error:: 注解与上传的 parity-report.json。"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # golden 变化说明上游行为变了：开 PR 让人确认，而不是自动覆盖。
-      # 先判断是否真的变了 —— 没变化时不做任何 git 写操作
-      # （原先用 peter-evans/create-pull-request，即使无变化也在 CI 里报 error 400）
-      # golden 变化说明上游行为变了：开 PR 让人确认，而不是自动覆盖。
-      # 注意：git diff 只看「已跟踪」文件，新建的 golden（首次生成）是未跟踪文件，
-      # 必须用 git add -A 暂存后再用 git diff --cached 判断，否则新 golden 永不提交。
-      - name: Detect golden drift
-        id: drift
-        run: |
-          git add -A tests/fixtures/upstream-*.json
-          if git diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::golden 与上游一致，无漂移"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            git --no-pager diff --cached --stat
-          fi
-
-      - name: Push golden drift branch
-        if: steps.drift.outputs.changed == 'true'
-        continue-on-error: true
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B parity/upstream-golden
-          git add -A tests/fixtures/upstream-*.json
-          git commit -m "chore(parity): 上游 MCP 输出变化（${{ steps.upstream.outputs.ref }}）" || echo "nothing to commit"
-          git push --force origin parity/upstream-golden
-
-      - name: Open PR on upstream drift
-        if: steps.drift.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh pr create --base main --head parity/upstream-golden \
-            --title "chore(parity): 上游 MCP 输出变化（${{ steps.upstream.outputs.ref }}）" \
-            --body "上游 \`${{ steps.upstream.outputs.repo }}\` 的 \`${{ steps.upstream.outputs.ref }}\` 输出发生变化，golden 已重新生成。差异路径见本次运行的 \`Run MCP/REST/import differential test\` 日志。请确认是上游有意的行为调整再合并；若本地实现走偏，应改本地代码而不是接受新 Golden。" \
-            || echo "::notice::PR 已存在或无变化"
