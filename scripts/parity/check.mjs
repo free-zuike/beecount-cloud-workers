@@ -17,6 +17,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { verifyCoverage } from './coverage.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -63,6 +64,7 @@ function parseArgs(argv) {
     python: process.env.PYTHON || 'python',
     skipGenerate: false,
     skipTests: false,
+    skipCoverage: false,
     keepGenerated: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -72,9 +74,10 @@ function parseArgs(argv) {
     else if (arg === '--python') opts.python = argv[++i];
     else if (arg === '--skip-generate') opts.skipGenerate = true;
     else if (arg === '--skip-tests') opts.skipTests = true;
+    else if (arg === '--skip-coverage') opts.skipCoverage = true;
     else if (arg === '--keep-generated') opts.keepGenerated = true;
     else if (arg === '--help' || arg === '-h') {
-      console.log('usage: node scripts/parity/check.mjs [--upstream-dir DIR] [--python CMD] [--skip-generate] [--skip-tests] [--keep-generated]');
+      console.log('usage: node scripts/parity/check.mjs [--upstream-dir DIR] [--python CMD] [--skip-generate] [--skip-tests] [--skip-coverage] [--keep-generated]');
       process.exit(0);
     } else {
       console.error(`unknown argument: ${arg}`);
@@ -167,6 +170,7 @@ function main() {
     generator: { ran: !opts.skipGenerate, exitCode: null, warnings: [], missingGoldens: [] },
     tests: { ran: false, files: [], failed: [], skippedFiles: [], missingFiles: [], exitCode: null },
     goldenDrift: [],
+    coverage: null,
     errors: [],
   };
   const errors = report.errors;
@@ -314,6 +318,16 @@ function main() {
       }
     }
 
+    if (!opts.skipCoverage) {
+      if (!fs.existsSync(upstreamDir)) {
+        errors.push(`覆盖门禁无法执行：上游目录不存在 ${upstreamDir}`);
+      } else {
+        const coverage = verifyCoverage(upstreamDir);
+        report.coverage = { ...coverage.info, errors: coverage.errors };
+        for (const err of coverage.errors) errors.push(`覆盖门禁: ${err}`);
+      }
+    }
+
     if (!opts.skipTests) {
       fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
       const testFiles = listDifferentialTests();
@@ -323,16 +337,16 @@ function main() {
       if (!fs.existsSync(vitestBin)) {
         errors.push(`找不到 vitest 入口: ${vitestBin}（请先 npm ci）`);
       } else {
+        // 全量运行本地测试：既验证差分矩阵，也实际执行覆盖清单里映射的本地测试文件
         const res = run(process.execPath, [
           vitestBin, 'run',
           '--reporter=json',
           `--outputFile=${jsonPath}`,
-          ...testFiles,
         ]);
         report.tests.ran = true;
         report.tests.exitCode = res.status;
         if (res.status !== 0) {
-          errors.push(`差分测试失败（exit=${res.status}）`);
+          errors.push(`本地测试/差分测试失败（exit=${res.status}）`);
         }
         let parsed = null;
         try {
@@ -343,9 +357,12 @@ function main() {
         if (parsed) {
           const results = parsed.testResults || [];
           const byBase = new Map();
+          const byRel = new Map();
           for (const tr of results) {
             const base = path.basename(tr.name || '');
             byBase.set(base, tr);
+            const rel = toPosix(path.relative(ROOT, path.resolve(tr.name || '')));
+            byRel.set(rel, tr);
           }
           if ((parsed.numFailedTests || 0) > 0 || (parsed.numFailedTestSuites || 0) > 0) {
             report.tests.failed = results
@@ -374,10 +391,23 @@ function main() {
               errors.push(`差分测试全部被跳过或无用例: ${rel}（检查 golden 是否缺失/测试是否失效）`);
             }
           }
+          if (report.coverage && Array.isArray(report.coverage.testTargetFiles)) {
+            for (const rel of report.coverage.testTargetFiles) {
+              const tr = byRel.get(rel) || byBase.get(path.basename(rel));
+              if (!tr) {
+                errors.push(`覆盖清单映射的本地测试未执行: ${rel}`);
+                continue;
+              }
+              const passed = (tr.assertionResults || []).filter((a) => a.status === 'passed').length;
+              if (passed === 0) {
+                errors.push(`覆盖清单映射的本地测试全部被跳过/无用例: ${rel}`);
+              }
+            }
+          }
           if (report.tests.failed.length > 0) {
             for (const f of report.tests.failed) {
               for (const t of f.tests) {
-                errors.push(`差分失败 ${f.file} :: ${t.title}`);
+                errors.push(`测试失败 ${f.file} :: ${t.title}`);
               }
             }
           }
@@ -403,6 +433,9 @@ function main() {
   summary.push('');
   if (opts.upstreamRef) summary.push(`- 上游 ref: \`${opts.upstreamRef}\``);
   summary.push(`- 差分测试文件: ${report.tests.files.length}`);
+  if (report.coverage) {
+    summary.push(`- 覆盖门禁: 上游测试 ${report.coverage.testFiles} 个（映射 ${report.coverage.coveredTests}，例外 ${report.coverage.exceptionTests}），路由 ${report.coverage.routeCount} 条（映射 ${report.coverage.coveredRoutes}，例外 ${report.coverage.exceptionRoutes}）`);
+  }
   if (errors.length > 0) {
     summary.push('');
     summary.push('### 失败原因');

@@ -1,0 +1,3038 @@
+{
+  "version": 1,
+  "upstream": {
+    "tests": {
+      "test_account_billing_day_rule_sync.py": {
+        "sha256": "e3d5f63519b4776401133ffc35fb3e05e3bd887037f8f8b18c39fb86b5e60a21",
+        "functions": [
+          "test_push_account_persists_billing_day_rule_and_sanitizes_invalid",
+          "test_mobile_push_account_partial_update_keeps_billing_day_rule",
+          "test_pull_and_snapshot_builder_roundtrip_billing_day_rule",
+          "test_read_endpoints_and_multi_ledger_workspace_tx_filter",
+          "test_web_write_account_billing_day_rule_lifecycle"
+        ],
+        "asserts": 39
+      },
+      "test_account_hidden_sync.py": {
+        "sha256": "be77c8cf2d792643ecee5b57f7425cce44f9998d5c823184b9171f850ef24f89",
+        "functions": [
+          "test_push_account_persists_hidden",
+          "test_push_account_defaults_hidden_false_when_absent",
+          "test_mobile_push_account_partial_update_keeps_hidden",
+          "test_mobile_push_account_partial_update_can_explicitly_unhide",
+          "test_pull_roundtrips_hidden",
+          "test_snapshot_builder_keeps_account_hidden",
+          "test_read_ledger_accounts_expose_hidden",
+          "test_workspace_accounts_expose_hidden_and_do_not_filter_stats",
+          "test_web_create_account_with_hidden",
+          "test_web_update_account_toggles_hidden_and_syncs_to_app",
+          "test_web_update_account_hidden_omitted_keeps_existing",
+          "test_web_update_account_hidden_can_explicitly_restore",
+          "test_web_update_account_hidden_idempotent_replay"
+        ],
+        "asserts": 46
+      },
+      "test_admin_users_and_devices_api.py": {
+        "sha256": "9265a69da8c4951ab524dd534a1619a8978ce384ac0e3bf5df44bdfbe662898a",
+        "functions": [
+          "test_admin_can_create_user_and_non_admin_cannot",
+          "test_admin_devices_returns_all_and_non_admin_only_self",
+          "test_admin_can_soft_delete_user_and_filter_status"
+        ],
+        "asserts": 42
+      },
+      "test_ai_ask.py": {
+        "sha256": "b7840f7fa3b854f67ce060bb611e12657396d7b23d7432c7f4dd972f50be4da5",
+        "functions": [
+          "test_ask_requires_auth",
+          "test_ask_no_chat_provider_returns_400",
+          "test_ask_docs_index_empty_returns_503",
+          "test_ask_embedding_unconfigured_returns_503",
+          "test_ask_happy_path_streams_chunks_and_sources",
+          "test_ask_uses_hybrid_retrieval",
+          "test_ask_provider_error_emits_error_event"
+        ],
+        "asserts": 20
+      },
+      "test_ai_parse_currency.py": {
+        "sha256": "431891a4b0e5675faf5250b5b1fa9b7cf7bc972285d8ecf4c7948c70ae742b05",
+        "functions": [
+          "test_norm_currency",
+          "test_drafts_currency_passthrough_uppercased",
+          "test_drafts_currency_invalid_becomes_empty_not_dropped",
+          "test_drafts_without_currency_key_defaults_empty",
+          "test_drafts_currency_does_not_disturb_other_fields",
+          "test_accounts_hint_single_currency_has_no_annotation",
+          "test_accounts_hint_annotates_only_foreign",
+          "test_accounts_hint_handles_missing_currency",
+          "test_accounts_hint_empty",
+          "test_currency_hint_single_currency_is_one_short_line",
+          "test_currency_hint_lists_foreign_accounts",
+          "test_currency_hint_en",
+          "test_custom_template_without_currency_placeholder_still_works",
+          "test_mcp_create_transaction_exposes_currency_param",
+          "test_default_template_includes_currency_hint_and_schema_field"
+        ],
+        "asserts": 24
+      },
+      "test_ai_parse_tx.py": {
+        "sha256": "0e3621224960a466577358d18e54a89d0913c0a214ccfc21850108e182a27ec7",
+        "functions": [
+          "test_parse_tx_image_no_vision_provider_returns_400",
+          "test_parse_tx_image_happy_path",
+          "test_parse_tx_image_oversize_rejected",
+          "test_parse_tx_text_no_chat_provider_returns_400",
+          "test_parse_tx_text_happy_path",
+          "test_batch_create_with_ai_tag_and_extra_tag",
+          "test_batch_create_with_image_attachment",
+          "test_batch_create_materializes_auto_tag_entities",
+          "test_batch_create_fills_tag_sync_ids_for_existing_tags"
+        ],
+        "asserts": 37
+      },
+      "test_ai_provider_client_adaptive.py": {
+        "sha256": "e14dcbf96aec904d096bb33b35cec02d5f698cde172bc7b52f939df2807a237c",
+        "functions": [
+          "test_rejected_param_structured_error_param",
+          "test_rejected_param_text_fallback_moonshot",
+          "test_rejected_param_never_strips_required_key",
+          "test_rejected_param_non_param_error_returns_none",
+          "test_rejected_param_success_status_returns_none",
+          "test_rejected_param_response_format",
+          "test_call_chat_json_strips_temperature_and_succeeds"
+        ],
+        "asserts": 10
+      },
+      "test_ai_test_provider.py": {
+        "sha256": "857661e8b5f5f260883b43daa489324bcd7e3ef6b8e9c225c1c09e1372b30804",
+        "functions": [
+          "test_text_capability_happy_path",
+          "test_vision_capability_happy_path",
+          "test_speech_capability_happy_path",
+          "test_401_returns_auth_error",
+          "test_404_model_not_found",
+          "test_timeout_returns_timeout_code",
+          "test_rate_limit_after_30_requests",
+          "test_temperature_rejected_retries_without_it",
+          "test_vision_capability_with_empty_model_returns_missing_fields"
+        ],
+        "asserts": 30
+      },
+      "test_analytics_exclude_flags.py": {
+        "sha256": "d90ef5f2456095acd4baafed4b70dad6edd87edcacd01444e2825632530f2079",
+        "functions": [
+          "test_analytics_excludes_exclude_from_stats_transactions"
+        ],
+        "asserts": 6
+      },
+      "test_analytics_month_start_day.py": {
+        "sha256": "e2dea0b5618ff5d7a02763226d082f27c2609bcd38d1f43ddf5ef128dd2d98ac",
+        "functions": [
+          "test_month_range_respects_start_day_with_tz",
+          "test_month_range_december_rollover",
+          "test_year_range_respects_start_day",
+          "test_default_keeps_natural_month",
+          "test_bucket_key_year_scope_uses_period_label",
+          "test_bucket_key_month_scope_unchanged"
+        ],
+        "asserts": 12
+      },
+      "test_app_scope_guardrail.py": {
+        "sha256": "50752156da3c9713c4f547ad038414d2cd311492a1fdd29b6f65df606ff4d665",
+        "functions": [
+          "test_app_scope_guardrail_blocks_read_write_devices_by_default"
+        ],
+        "asserts": 7
+      },
+      "test_attachment_gallery.py": {
+        "sha256": "245076e578b09b4d256e58213f73d292f09cecd383dfd2bce105788885b88b0d",
+        "functions": [
+          "test_dedup_related_transactions_and_pagination",
+          "test_date_and_category_must_match_the_same_transaction",
+          "test_pending_missing_corrupt_metadata_and_literal_search",
+          "test_admin_and_other_users_cannot_list_another_ledger",
+          "test_thumbnail_auth_size_and_original_integrity",
+          "test_unsupported_and_missing_original_thumbnail",
+          "test_sync_batch_keeps_bytes_when_a_pending_attachment_gets_its_cloud_id"
+        ],
+        "asserts": 32
+      },
+      "test_attachment_gc.py": {
+        "sha256": "ea55ec908041e7c1d2dd491f405d3e19f6ece0f4c330d4676c03f7e1ea40539b",
+        "functions": [
+          "test_gc_removes_orphan_file",
+          "test_gc_rollback_keeps_original_bytes_including_rolled_back_savepoint",
+          "test_incomplete_manifest_expires_unrelated_files_and_clears_last_real_reference",
+          "test_gc_preserves_tx_referenced_file",
+          "test_gc_preserves_category_icon_referenced_file",
+          "test_gc_skips_missing_attachment_file",
+          "test_gc_unlink_failure_still_deletes_row",
+          "test_upsert_tx_gc_removes_detached_attachment",
+          "test_upsert_tx_gc_clears_all_when_attachments_removed",
+          "test_upsert_tx_preserves_file_shared_by_another_tx",
+          "test_gc_dedup_and_empty_input"
+        ],
+        "asserts": 41
+      },
+      "test_auth_validation.py": {
+        "sha256": "10c9a29281c9dae8199dda531da1c6bd1ad02a8fd10d30afe23b321c1d56d8ba",
+        "functions": [
+          "test_login_validation_error_returns_422",
+          "test_refresh_rotates_token_without_unique_conflict"
+        ],
+        "asserts": 7
+      },
+      "test_authz_isolation.py": {
+        "sha256": "928caabb97288f66b3481639b01c023a27671f04d1c3cee0ac57e3d9c069529c",
+        "functions": [
+          "test_user_b_cannot_see_or_touch_user_a_ledger",
+          "test_users_can_reuse_same_external_ledger_id_independently",
+          "test_register_disabled_returns_403"
+        ],
+        "asserts": 15
+      },
+      "test_backup_admin_api.py": {
+        "sha256": "3f72b5a51fdfafb1f2b72ef8a4e6810e64f511af751d14577cd028b8e97e0440",
+        "functions": [
+          "test_create_remote_persists_and_writes_conf",
+          "test_create_schedule_with_remotes_validates_ownership",
+          "test_delete_remote_blocked_when_referenced_by_schedule",
+          "test_non_admin_blocked"
+        ],
+        "asserts": 21
+      },
+      "test_backup_artifacts.py": {
+        "sha256": "e9e6ce90fae691b967d355473d23d51cd92d8a5765b92dae9cc1aaf94baec535",
+        "functions": [
+          "test_backup_upload_db_snapshot_and_list_flow"
+        ],
+        "asserts": 17
+      },
+      "test_backup_rclone_runner.py": {
+        "sha256": "f3767d09cdedcc21c2832ae7c014991f7083275db57e00ac34c4173ca5155932",
+        "functions": [
+          "test_parse_log_line_with_stats",
+          "test_parse_log_line_no_stats",
+          "test_parse_log_line_invalid_json",
+          "test_progress_percent"
+        ],
+        "asserts": 13
+      },
+      "test_backup_restore.py": {
+        "sha256": "24f0ed056078ca828357fc0740ab129ab9928b28a76105c55c67ed0354081826",
+        "functions": [
+          "test_read_status_returns_none_for_missing",
+          "test_read_status_returns_dict",
+          "test_is_running_true_for_downloading",
+          "test_is_running_false_for_done",
+          "test_is_running_false_for_failed",
+          "test_list_restores_sorted_desc",
+          "test_list_restores_skips_non_dir_and_no_status",
+          "test_cleanup_restore_removes_dir",
+          "test_cleanup_restore_returns_false_for_missing",
+          "test_cleanup_old_restores_drops_aged"
+        ],
+        "asserts": 17
+      },
+      "test_backup_retention.py": {
+        "sha256": "f6c79318a2c591463ae77636804014f80f8b93685701b51588db44f3ac203d81",
+        "functions": [
+          "test_parse_tar_filename_valid",
+          "test_parse_tar_filename_invalid",
+          "test_filter_backup_files_skips_dirs_and_unknown",
+          "test_compute_retention_deletes_basic",
+          "test_compute_retention_deletes_keep_at_least_one",
+          "test_compute_retention_deletes_empty_input",
+          "test_compute_retention_deletes_all_within_retention",
+          "test_compute_retention_deletes_zero_or_negative_clamps_to_one"
+        ],
+        "asserts": 12
+      },
+      "test_balance_adjustment.py": {
+        "sha256": "707fed39c7d161a53cdc2577b02baa17c789d0793b93f70a992d14768b6f6348",
+        "functions": [
+          "test_balance_settlement_uses_regular_income_and_category",
+          "test_negative_balance_settlement_uses_regular_expense_and_category"
+        ],
+        "asserts": 11
+      },
+      "test_budget_crud.py": {
+        "sha256": "b7eee64119ce4e1bdb95e5a1841266f4b5a7fd69e7004a8eae64751336d22641",
+        "functions": [
+          "test_create_budget_then_update_amount_persists_and_carries_ledger_sync_id",
+          "test_create_category_budget_persists_category_and_ledger_sync_id",
+          "test_category_budget_usage_aggregates_subcategory_transactions",
+          "test_total_budget_usage_sums_all_expense_in_period",
+          "test_total_budget_duplicate_blocked"
+        ],
+        "asserts": 36
+      },
+      "test_budget_recurring_reserve.py": {
+        "sha256": "d01faa1113f9477c65f1a72937889142702832ebf496c3958947c2c3f4e3a770",
+        "functions": [
+          "test_reserve_becomes_used_once_and_is_opt_in",
+          "test_posting_between_usage_and_reserve_does_not_free_up_money",
+          "test_spring_dst_uses_the_offset_at_each_period_boundary",
+          "test_detail_in_ledger_calendar_sorted_and_includes_repeated_payments",
+          "test_backlog_keeps_current_period_reserved_until_each_debit_posts",
+          "test_uncertain_rule_never_turns_a_known_subtotal_into_disposable_cash",
+          "test_custom_period_counts_only_eligible_unposted_expenses",
+          "test_explicit_base_value_wins_and_unpriced_foreign_currency_is_not_added",
+          "test_reserve_toggle_keeps_posted_spending_in_the_same_local_period",
+          "test_midnight_in_shanghai_uses_the_new_period",
+          "test_non_active_rules_never_double_count"
+        ],
+        "asserts": 52
+      },
+      "test_budget_usage_exclude_flags.py": {
+        "sha256": "c949b37335785b71c9cd3b64de733f3bdd02c04ea112ea57197aab76f004ebbf",
+        "functions": [
+          "test_total_budget_usage_excludes_exclude_from_budget_only"
+        ],
+        "asserts": 9
+      },
+      "test_category_delete_validation.py": {
+        "sha256": "ee4964165fa09326763f3c65380116137a2e4c37696fb98e800e20fcea0e048a",
+        "functions": [
+          "test_delete_category_with_child_categories_is_rejected",
+          "test_delete_category_with_referencing_transactions_is_rejected",
+          "test_delete_unused_leaf_category_succeeds"
+        ],
+        "asserts": 13
+      },
+      "test_category_icon_resolver.py": {
+        "sha256": "0a66dcd7c867ffd280d7988e2d037de75bdfcaa809a2c0dfe7468a07e4c12fa8",
+        "functions": [
+          "test_by_name_rules",
+          "test_resolve_category_icon_priority",
+          "test_needs_backfill"
+        ],
+        "asserts": 14
+      },
+      "test_category_icon_write_defaults.py": {
+        "sha256": "0418ea2b875934d0523a9568af6fdd1f571974c6965e3c2695b6faf3bd90458d",
+        "functions": [
+          "test_ensure_material_category_icon_rules",
+          "test_web_write_category_create_and_update_fill_default_material_icon",
+          "test_sync_push_backfills_material_icon_in_event_log_and_preserves_partial_and_custom",
+          "test_mcp_create_category_without_icon_fills_default_material_icon",
+          "test_apply_and_rebuild_preserve_custom_icon_and_backfill_material_icon",
+          "test_csv_import_created_categories_fill_default_material_icon"
+        ],
+        "asserts": 51
+      },
+      "test_category_parent_links.py": {
+        "sha256": "6ade322fd8612a4367a70482681e2eb83c67734211d190b7e9d64af51e2f0ebd",
+        "functions": [
+          "test_parent_only_mobile_delete_leaves_child_detected_by_admin_cleanup",
+          "test_web_rename_keeps_children_and_blocks_parent_delete",
+          "test_stable_id_wins_over_stale_name_and_round_trips",
+          "test_mobile_rename_and_partial_child_update_keep_parent",
+          "test_warm_full_snapshot_tracks_mobile_user_global_category_changes",
+          "test_partial_web_edit_and_legacy_reparent",
+          "test_legacy_mobile_reparent_and_stale_name_preservation",
+          "test_ambiguous_legacy_mobile_parent_name_is_not_guessed",
+          "test_explicit_reparent_and_clear_parent",
+          "test_delete_guard_uses_id_even_with_stale_name",
+          "test_invalid_parent_is_rejected_without_changing_data"
+        ],
+        "asserts": 44
+      },
+      "test_category_parent_migration.py": {
+        "sha256": "83facb3b6c0596ed2c958c81c55b96548569578b973e9f79f99ba44785069909",
+        "functions": [
+          "test_parent_backfill_repairs_only_unambiguous_owned_links"
+        ],
+        "asserts": 4
+      },
+      "test_category_sync_integrity.py": {
+        "sha256": "402269999572f1a5ca456a892cd0a323baadd09a36a0fd77731439b19273101d",
+        "functions": [
+          "test_push_rejects_empty_category_name",
+          "test_push_rejects_level2_without_parent",
+          "test_push_rejects_level2_with_unknown_parent",
+          "test_push_rejects_level2_with_wrong_kind_parent",
+          "test_push_rejects_level2_parent_pointing_to_level2",
+          "test_push_accepts_valid_level2_and_canonicalizes_parent_name",
+          "test_push_accepts_level2_with_parent_name_only",
+          "test_push_partial_update_of_existing_child_still_accepted",
+          "test_apply_layer_skips_invalid_category_change",
+          "test_push_rejects_self_parent_category",
+          "test_push_rejects_demoting_or_retyping_parent_with_children",
+          "test_push_rejects_invalid_level_kind_and_level1_with_parent",
+          "test_push_deleted_category_partial_update_still_returns_entity_deleted_conflict",
+          "test_push_operation_id_replay_succeeds_after_parent_deleted"
+        ],
+        "asserts": 78
+      },
+      "test_data_cleanup.py": {
+        "sha256": "a8846b041cd8fd6b13c4038ffa9d35f64d6971ed06129cf813a705ccd7745fdd",
+        "functions": [
+          "test_category_cleanup_rechecks_references_across_ledgers",
+          "test_category_scan_distinguishes_unresolved_links_and_owner",
+          "test_category_cleanup_rejects_a_scan_after_parent_is_restored",
+          "test_A1_tx_missing_category",
+          "test_A2_tx_missing_account",
+          "test_A3_transfer_missing_to_account",
+          "test_A4_budget_missing_category",
+          "test_B1_attachment_no_ref",
+          "test_B2_attachment_file_missing",
+          "test_B3_disk_file_no_row",
+          "test_B4_tx_ref_broken_attachment",
+          "test_A5_sync_change_missing_entity",
+          "test_sync_change_delete_action_not_orphan",
+          "test_clean_A1_clears_category_sync_id_but_keeps_tx",
+          "test_clean_B1_deletes_row_and_file",
+          "test_clean_B4_strips_broken_attachments",
+          "test_clean_B1_removes_empty_parent_dirs",
+          "test_clean_B1_keeps_non_empty_parent",
+          "test_empty_records_no_op"
+        ],
+        "asserts": 50
+      },
+      "test_db_connection_lifecycle.py": {
+        "sha256": "f169daefd06ef76336e88e245e1e75d6ec52b96a70fa8147ac52ba61787b6def",
+        "functions": [
+          "test_websocket_waiting_for_db_keeps_event_loop_available",
+          "test_authenticated_device_activity_waits_until_request_session_is_closed"
+        ],
+        "asserts": 6
+      },
+      "test_db_snapshot.py": {
+        "sha256": "324a7695205ef0944a39bcff94e5bdc892b0bfaed1e9329df2a631fed4ef1b77",
+        "functions": [
+          "test_vacuum_into_preserves_excluded_table_schema",
+          "test_vacuum_into_clears_excluded_table_data",
+          "test_vacuum_into_preserves_user_data",
+          "test_vacuum_into_handles_missing_excluded_table",
+          "test_vacuum_into_with_none_exclude_keeps_everything"
+        ],
+        "asserts": 8
+      },
+      "test_docs_hybrid_search.py": {
+        "sha256": "43a3833c03ea135a0cd4b2fd25974a747fa424c0919689f90700e52b5ac17414",
+        "functions": [
+          "test_hybrid_search_promotes_exact_section_keyword_over_vector_only_match",
+          "test_hybrid_search_matches_keyword_inside_a_natural_language_question",
+          "test_hybrid_search_joins_chinese_keywords_split_by_punctuation"
+        ],
+        "asserts": 3
+      },
+      "test_docs_refresh.py": {
+        "sha256": "11ee41d8da1bd6b3fb206250331cb937aeddf975b01651eb2e16dfa9da11ef71",
+        "functions": [
+          "test_refresh_swaps_both_valid_language_indexes",
+          "test_refresh_preserves_active_indexes_when_one_download_is_invalid",
+          "test_check_latest_reports_remote_hash_without_downloading_indexes"
+        ],
+        "asserts": 10
+      },
+      "test_exchange_rate_proxy.py": {
+        "sha256": "eebea9dda8f06c573e8c8b0fde6bea2329c6fa59470d2e7343a320f6600b3bcc",
+        "functions": [
+          "test_proxy_fetch_then_cache_hit",
+          "test_proxy_upstream_down_serves_stale",
+          "test_proxy_no_cache_upstream_down_503",
+          "test_proxy_disabled_404",
+          "test_proxy_invalid_base_422_before_fetcher"
+        ],
+        "asserts": 17
+      },
+      "test_exchange_rate_sync.py": {
+        "sha256": "2dcad75b46a2b9903c1ad9fb71f96674318fafd0682c10d5e3d88e2f8c6f7cd0",
+        "functions": [
+          "test_override_push_writes_user_projection",
+          "test_override_update_then_delete",
+          "test_override_in_user_global_pull",
+          "test_same_pair_two_sync_ids_coexist",
+          "test_read_overrides_endpoint"
+        ],
+        "asserts": 12
+      },
+      "test_exchange_rate_web_write.py": {
+        "sha256": "4cc4e8f29ec53db3c8fa6b7ea7a6dd7a7e037ff92cd57390977c2c72b7d59c64",
+        "functions": [
+          "test_put_creates_then_updates_same_pair",
+          "test_delete_removes_and_emits_change",
+          "test_delete_missing_pair_404",
+          "test_put_invalid_rate_422"
+        ],
+        "asserts": 25
+      },
+      "test_health.py": {
+        "sha256": "8de2137be84867d7c0b473ac6ec26102c7080a34582c63d6447ed1093a9ce4ac",
+        "functions": [
+          "test_healthz",
+          "test_ready"
+        ],
+        "asserts": 4
+      },
+      "test_import_csv.py": {
+        "sha256": "3e054e3279cc432bc670169b32f11c70370351632cc366265c04628b5ea17ad0",
+        "functions": [
+          "test_beecount_parser_sniff_and_mapping",
+          "test_generic_parser_fuzzy_columns",
+          "test_alipay_columns_via_generic",
+          "test_wechat_columns_via_generic",
+          "test_generic_does_not_sniff_branded",
+          "test_apply_mapping_happy_path",
+          "test_apply_mapping_required_field_missing",
+          "test_apply_mapping_tz_offset_local_to_utc",
+          "test_apply_mapping_tz_offset_none_keeps_utc",
+          "test_apply_mapping_user_override",
+          "test_datetime_explicit_format",
+          "test_expense_is_negative_option",
+          "test_xlsx_parse",
+          "test_currency_symbol_stripped",
+          "test_upload_and_preview_happy_path",
+          "test_upload_with_tz_offset_localizes_happened_at",
+          "test_preview_recompute_when_target_ledger_changes",
+          "test_upload_too_large_returns_413",
+          "test_upload_no_rows_returns_400",
+          "test_token_expired_returns_410",
+          "test_second_upload_evicts_first",
+          "test_execute_creates_transactions_and_atomic_rollback_on_error",
+          "test_execute_rollback_when_mutator_raises",
+          "test_cancel_token"
+        ],
+        "asserts": 86
+      },
+      "test_invite_rate_limit.py": {
+        "sha256": "59fe11a864f00b1860f262692783b582567941b42fe6ef40305becc5c3bae3f8",
+        "functions": [
+          "test_unit_sliding_window_per_user_retry_after_and_recovery",
+          "test_unit_sliding_window_per_ip_atomic_and_recovery",
+          "test_unit_failure_lockout_per_user_ticks_down_and_clears_history",
+          "test_unit_failure_lockout_per_ip_ticks_down_and_clears_history",
+          "test_unit_slow_drip_failures_trigger_lockout",
+          "test_unit_expired_failures_do_not_trigger_lockout",
+          "test_unit_bounded_memory_pruning_drops_stale_keys",
+          "test_unit_thread_safety_enforces_exact_cap_under_concurrency",
+          "test_endpoint_accept_brute_force_triggers_lockout",
+          "test_endpoint_valid_code_blocked_while_locked_out_and_invite_unconsumed",
+          "test_endpoint_preview_oracle_blocked_and_shared_budget_with_accept",
+          "test_endpoint_mixed_preview_and_accept_share_failure_counter",
+          "test_endpoint_sliding_window_without_failures",
+          "test_endpoint_success_does_not_reset_failure_counter",
+          "test_endpoint_per_user_enforcement_across_rotating_ips",
+          "test_endpoint_per_ip_enforcement_across_multiple_accounts",
+          "test_endpoint_innocent_user_unaffected_by_attacker_lockout",
+          "test_endpoint_legitimate_user_with_few_typos_succeeds",
+          "test_endpoint_env_var_configuration_override",
+          "test_endpoint_lockout_expiry_recovery",
+          "test_endpoint_metrics_and_retry_after_header",
+          "test_live_uvicorn_invite_brute_force_lockout",
+          "test_endpoint_malformed_codes_count_toward_lockout_and_expose_retry_after_cors"
+        ],
+        "asserts": 173
+      },
+      "test_issue31_phantom_ledger.py": {
+        "sha256": "805a4f9650ad738a5019a8c68bb3366b92955ebc57e2137e551fc926c5dd7e24",
+        "functions": [
+          "test_b1_mcp_read_excludes_soft_deleted_ledger",
+          "test_b2_write_to_soft_deleted_ledger_404_no_resurrection",
+          "test_b2_live_ledger_write_still_works",
+          "test_b3_workspace_excludes_soft_deleted_ledger_txns",
+          "test_b5_resolve_write_ledger_refuses_to_guess"
+        ],
+        "asserts": 24
+      },
+      "test_issue31_write_perf.py": {
+        "sha256": "bebae4eb5af7603abf7e050e16f6f0f48e5764eadaee6603ec94cfa384a44690",
+        "functions": [
+          "test_a1b_create_fast_path_roundtrip",
+          "test_a1b_create_fast_path_emits_pullable_change",
+          "test_a3_batch_endpoint_one_commit",
+          "test_a3_bulk_refuses_multi_ledger_without_id",
+          "test_a3_bulk_unknown_category_errors"
+        ],
+        "asserts": 21
+      },
+      "test_ledger_delete.py": {
+        "sha256": "7a815320b3e4b91865a680d86c3a7089c629c949422c86fcd600644abd429d07",
+        "functions": [
+          "test_mobile_push_delete_hides_ledger_from_reads",
+          "test_web_delete_ledger_endpoint",
+          "test_web_delete_prunes_sync_history_and_attachments",
+          "test_soft_delete_does_not_affect_other_users"
+        ],
+        "asserts": 31
+      },
+      "test_ledger_meta_update.py": {
+        "sha256": "ac3f1439145e416a21f1ecaea5b2ca8503fd5b9a46b0224fdad00d397e8049fd",
+        "functions": [
+          "test_web_meta_update_emits_ledger_sync_change_for_mobile_pull"
+        ],
+        "asserts": 14
+      },
+      "test_ledger_month_start_day.py": {
+        "sha256": "0469cf7880689bc0ad6a1204307f7922a58dbb416a392ff7da717d17a50211de",
+        "functions": [
+          "test_mobile_push_ledger_month_start_day_applies",
+          "test_mobile_push_ledger_partial_update_keeps_month_start_day",
+          "test_mobile_push_ledger_month_start_day_clamped",
+          "test_read_ledgers_returns_month_start_day",
+          "test_snapshot_includes_month_start_day",
+          "test_web_meta_update_month_start_day",
+          "test_budget_usage_follows_ledger_month_start_day",
+          "test_web_create_ledger_with_month_start_day",
+          "test_workspace_analytics_natural_month_override"
+        ],
+        "asserts": 40
+      },
+      "test_mcp_attachments.py": {
+        "sha256": "aece75b38b789522290a4e8772b949f27e7351c0d0566478f63f69c500f1bd36",
+        "functions": [
+          "test_upload_uses_existing_dedup_and_real_file",
+          "test_invalid_upload_does_not_write",
+          "test_upload_rejects_encoded_and_decoded_limits",
+          "test_create_multiple_same_name_files_has_unique_identity_and_order",
+          "test_invalid_references_never_create_transaction",
+          "test_duplicate_references_rejected_before_create",
+          "test_foreign_ledger_references_rejected_without_leaking_existence",
+          "test_category_icon_cannot_be_attached",
+          "test_update_preserves_reorders_appends_replaces_and_clears",
+          "test_failed_update_keeps_existing_files_and_fields",
+          "test_mcp_schema_has_upload_and_ordered_optional_ids",
+          "test_read_only_scope_cannot_upload",
+          "test_attachment_call_summary_does_not_store_filename_or_bytes",
+          "test_no_attachments_keeps_old_create_behavior"
+        ],
+        "asserts": 34
+      },
+      "test_mcp_call_log.py": {
+        "sha256": "001ab8bf0287039ab48124789267d4379abddc193faaf9bf0e0b2081d8c9e002",
+        "functions": [
+          "test_summarize_args_skips_sensitive_fields",
+          "test_summarize_args_truncates_long_strings",
+          "test_summarize_args_empty_returns_none",
+          "test_write_call_log_persists_row",
+          "test_write_call_log_captures_error",
+          "test_list_mcp_calls_endpoint",
+          "test_list_mcp_calls_client_label_resolution",
+          "test_list_mcp_calls_user_isolation"
+        ],
+        "asserts": 48
+      },
+      "test_mcp_complete.py": {
+        "sha256": "e441a6a33f6824d60ba1194a56870e8c37fc6b18d02a2c61684569204d7605f7",
+        "functions": [
+          "test_management_idempotency_key_cannot_replay_another_tool",
+          "test_same_timestamp_pages_are_complete_and_revision_bound",
+          "test_lost_response_replays_original_write_and_rejects_key_reuse",
+          "test_partial_batch_retries_only_failed_chunk",
+          "test_complete_transfer_balances_and_optimistic_revision",
+          "test_batch_flags_and_attachments_are_preserved",
+          "test_member_can_read_shared_ledger_and_use_owner_accounts",
+          "test_new_tools_have_typed_arguments_and_no_user_identity_parameter",
+          "test_crud_ledger_dictionary_budget_and_replay",
+          "test_typed_adapter_authenticates_identity_and_enforces_readonly_pat"
+        ],
+        "asserts": 47
+      },
+      "test_mcp_local_files.py": {
+        "sha256": "a399801dc18a2d1588b68f45bf92887a345e3522b803d558eed15969e4649111",
+        "functions": [
+          "test_schema_exposes_path_and_keeps_upstream_output",
+          "test_original_large_file_bytes_are_unchanged",
+          "test_invalid_local_files_are_rejected",
+          "test_non_regular_file_does_not_block",
+          "test_symlink_to_allowed_file_is_supported",
+          "test_upload_forwards_bytes_and_never_forwards_local_path",
+          "test_bad_arguments_never_reach_cloud",
+          "test_other_tools_are_forwarded_unmodified",
+          "test_discovery_preserves_all_tools_and_pagination"
+        ],
+        "asserts": 18
+      },
+      "test_mcp_sse_handshake.py": {
+        "sha256": "168514af1bca8d404e37b8e3bfce99bb1579eba31c5f633e71f3dd440e9fa77e",
+        "functions": [
+          "test_oauth_protected_resource_metadata_returns_valid_shape",
+          "test_dns_rebinding_protection_disabled_via_settings",
+          "test_pat_with_future_expires_at_resolves",
+          "test_pat_with_past_expires_at_rejects"
+        ],
+        "asserts": 12
+      },
+      "test_mcp_streamable_http.py": {
+        "sha256": "acad73cf6faec28b69b5b4e3392af4fdab113db7103d1a78368de5074f5577a6",
+        "functions": [
+          "test_mcp_endpoint_is_streamable_http_not_sse",
+          "test_mcp_transport_is_stateless_json",
+          "test_post_mcp_routes_to_session_manager",
+          "test_post_mcp_without_trailing_slash_not_redirected"
+        ],
+        "asserts": 8
+      },
+      "test_mcp_tools.py": {
+        "sha256": "d261d9c3609eb624bbef10683e90219da880331651067caf037c19ef4e983e66",
+        "functions": [
+          "test_list_ledgers_returns_user_ledgers",
+          "test_get_active_ledger_returns_earliest",
+          "test_get_active_ledger_returns_none_for_no_ledger",
+          "test_list_transactions_empty_ledger",
+          "test_get_ledger_stats_returns_zero_for_fresh_ledger",
+          "test_search_empty_query_returns_empty",
+          "test_search_same_second_tie_breaks_by_sync_id",
+          "test_merge_default_tag_dedupes_and_preserves_order",
+          "test_get_analytics_summary_empty_ledger",
+          "test_mcp_currency_fields_base_currency_no_fields",
+          "test_mcp_currency_fields_foreign_auto_rate",
+          "test_mcp_currency_fields_missing_rate_falls_back_to_amount"
+        ],
+        "asserts": 39
+      },
+      "test_mcp_transaction_timezone.py": {
+        "sha256": "21e43049d53a5dc42faa716e8a5a4ab6afe40e13d1ec5e6a45468d5c059711fd",
+        "functions": [
+          "test_cloud_local_times_and_explicit_offsets",
+          "test_cloud_timezone_has_priority_over_agent_fallback",
+          "test_explicit_scheduler_timezone_has_priority",
+          "test_env_file_tz_is_read",
+          "test_caller_timezone_when_cloud_has_none",
+          "test_unconfigured_cloud_does_not_guess_utc",
+          "test_invalid_cloud_timezone_is_not_silently_ignored",
+          "test_batch_amount_schema_accepts_numeric_strings_and_rejects_invalid_values",
+          "test_create_transactions_tool_schema_describes_batch_items",
+          "test_dst_gaps_and_overlaps_require_explicit_offset",
+          "test_mcp_write_web_read_and_mobile_sync_keep_source_wall_time",
+          "test_update_uses_cloud_timezone",
+          "test_mcp_write_persists_entity_ids_and_searches_default_tag",
+          "test_transaction_type_switch_clears_inactive_account_fields",
+          "test_invalid_batch_has_no_partial_transactions_or_mcp_tag",
+          "test_invalid_single_has_no_mcp_tag_side_effect",
+          "test_web_config_public_and_operator_controlled"
+        ],
+        "asserts": 42
+      },
+      "test_mcp_workflows.py": {
+        "sha256": "78d4ce30ccaee126faf27281ed1a3f6327b3edd47c84ac5f474d425a16f328eb",
+        "functions": [
+          "test_import_preview_execution_source_links_and_safe_undo",
+          "test_import_undo_removes_only_created_entries_and_sources",
+          "test_import_similarity_needs_review_and_exact_source_is_reused",
+          "test_import_stale_preview_rejected_before_writes",
+          "test_record_revisions_reconciliation_and_user_isolation",
+          "test_csv_file_preview_export_original_bytes_and_permissions",
+          "test_composable_analysis_uses_local_dates_flags_and_comparison",
+          "test_month_end_recurrence_catchup_pause_and_retry_are_idempotent",
+          "test_invalid_recurring_rule_does_not_block_later_rules",
+          "test_recurring_dst_gap_is_skipped_and_ambiguous_policy_is_explicit",
+          "test_classification_preview_freezes_versions_and_protects_user_edits",
+          "test_reserved_sources_block_a_competing_import_plan",
+          "test_net_worth_keeps_currencies_separate_and_reports_missing_rates",
+          "test_net_worth_credit_debt_and_overpayment_use_signed_balances",
+          "test_shared_dictionary_reads_and_ai_context_use_ledger_owner",
+          "test_foreign_transfer_amounts_are_never_added_as_base_currency",
+          "test_recurring_lost_response_cannot_be_overwritten_by_rule_edit"
+        ],
+        "asserts": 80
+      },
+      "test_net_worth_history.py": {
+        "sha256": "770f239dc44bd9228b63b45d9b338a035ee6dfa19ca29f6eeec19210863370ae",
+        "functions": [
+          "test_net_worth_history_accumulates_balance",
+          "test_net_worth_history_empty",
+          "test_net_worth_history_converts_to_base",
+          "test_credit_overpayment_is_asset_without_changing_historical_net"
+        ],
+        "asserts": 15
+      },
+      "test_notifications.py": {
+        "sha256": "9308446a3faa3ab2d00eeeb10897100de03d298b43afa53f26907bbb0240972d",
+        "functions": [
+          "test_notification_scope_and_read_receipt_are_personal",
+          "test_notifications_resolve_and_new_issues_remain_unread",
+          "test_backup_incident_lifecycle_and_scope",
+          "test_overdue_uses_effective_cron_not_cached_next_run",
+          "test_device_threshold_read_recovery_conflicts_and_isolation",
+          "test_server_failures_rollback_and_recover_independently",
+          "test_bulk_reads_only_acknowledge_displayed_incidents"
+        ],
+        "asserts": 63
+      },
+      "test_parent_category_recording.py": {
+        "sha256": "5878a9d7ba9895fd04171523bb652e4f445b2e47e56ddd9d2dc444f84d49a8c5",
+        "functions": [
+          "test_workspace_analytics_rolls_up_l2_with_direct_and_sub_categories",
+          "test_workspace_analytics_anomaly_months_attributes_to_l1_parent",
+          "test_transactions_csv_and_shared_ledger_owner_category_filtering",
+          "test_sync_applier_l2_to_l1_promotion_clears_parent_fields",
+          "test_ai_context_includes_parent_categories_with_children_and_hierarchy_hint",
+          "test_mcp_list_analyze_and_summary_support_parent_category_hierarchy",
+          "test_attachment_gallery_expands_parent_category_and_respects_direct_only"
+        ],
+        "asserts": 92
+      },
+      "test_pats_api.py": {
+        "sha256": "b6a0c2834298ca0d35c68a984ade8ba4311693eb7aaf090f02c67821663579e9",
+        "functions": [
+          "test_create_pat_returns_plaintext_once_only",
+          "test_create_pat_with_no_expiration",
+          "test_create_pat_rejects_invalid_scope",
+          "test_delete_pat_one_shot_hard_delete",
+          "test_update_pat_changes_name_and_scopes",
+          "test_pat_list_returns_utc_aware_iso_timestamps",
+          "test_user_a_cannot_see_user_b_pat",
+          "test_pat_cannot_call_profile_me",
+          "test_pat_cannot_create_another_pat",
+          "test_mcp_endpoint_rejects_missing_auth",
+          "test_mcp_endpoint_rejects_jwt_access_token",
+          "test_mcp_endpoint_rejects_garbage_pat",
+          "test_mcp_endpoint_rejects_revoked_pat",
+          "test_pat_token_hash_matches_sha256_hex"
+        ],
+        "asserts": 40
+      },
+      "test_profile_primary_currency.py": {
+        "sha256": "6ce679f9b5103bfc45c7447bcb3a768e39ce39f0b05198e6593376b2093c2118",
+        "functions": [
+          "test_primary_currency_roundtrip_and_normalize",
+          "test_primary_currency_partial_update_keeps_value",
+          "test_primary_currency_invalid_422"
+        ],
+        "asserts": 5
+      },
+      "test_projection_consistency.py": {
+        "sha256": "8dbb3d8d5ca7b4a0ecb49039f6f3cd847d83dc85e172adf277f54a3996734553",
+        "functions": [
+          "test_web_batch_preserves_existing_projection_timestamp",
+          "test_mobile_push_tx_creates_projection_row",
+          "test_optional_transaction_fields_preserve_omissions_and_propagate_explicit_clears",
+          "test_mobile_push_transaction_type_change_clears_stale_transfer_accounts",
+          "test_mobile_push_tx_delete_removes_projection_row",
+          "test_mobile_account_rename_cascades_tx_projection",
+          "test_mobile_category_rename_cascades_tx_projection",
+          "test_mobile_tag_rename_cascades_tx_projection",
+          "test_mobile_tag_rename_cascades_when_transaction_only_has_tag_name",
+          "test_mobile_partial_push_receipt_keeps_transaction_instant",
+          "test_mobile_tag_delete_removes_only_its_references_across_owner_ledgers",
+          "test_web_create_tx_creates_projection_row",
+          "test_web_delete_tx_removes_projection_row",
+          "test_web_delete_ledger_truncates_projection",
+          "test_projection_count_matches_snapshot_after_mixed_writes",
+          "test_projection_isolated_per_ledger",
+          "test_mobile_push_budget_creates_projection_row",
+          "test_mobile_push_budget_partial_update_keeps_existing_fields",
+          "test_mobile_push_mixed_entities_in_one_batch"
+        ],
+        "asserts": 76
+      },
+      "test_recurring_app_cloud.py": {
+        "sha256": "225fc8c9833a98fcdc0b26b7d8c6d6b65a2a77d7a2a6bbc3257d0260264f9205",
+        "functions": [
+          "test_app_web_and_mcp_share_a_rule_and_check_revisions",
+          "test_cloud_occurrence_retries_emit_one_sync_transaction_and_move_the_next_month",
+          "test_list_distinguishes_a_handoff_cursor_from_an_actual_local_posting_date",
+          "test_rescheduling_respects_posted_periods_but_keeps_the_first_unposted_period",
+          "test_two_phone_handoffs_reconcile_the_same_period_and_resume_after_lost_receipt",
+          "test_legacy_push_stays_pending_and_modern_manual_transactions_still_sync",
+          "test_worker_overlap_and_crash_after_post_recover_one_receipt",
+          "test_automatic_adoption_uses_shared_transaction_identity_and_preserves_cloud_edits",
+          "test_replayed_receipt_does_not_reupload_a_deleted_occurrence",
+          "test_migration_preserves_several_postings_from_one_local_history",
+          "test_old_app_can_sync_with_existing_mcp_rules_and_delete_transactions",
+          "test_restore_cannot_revive_deleted_cloud_occurrence_or_drop_rest_of_batch",
+          "test_recurring_execution_adds_the_mcp_tag_only_for_mcp_rules",
+          "test_app_recurring_tag_ids_survive_renames_and_allow_clearing",
+          "test_rule_dates_and_pending_occurrence_keep_the_same_instant_in_a_non_utc_db_session"
+        ],
+        "asserts": 97
+      },
+      "test_restore_device_history.py": {
+        "sha256": "b253df9b128dbaa0e24d20c1617f4835f1db76054b16204c687492d520afb20f",
+        "functions": [
+          "test_paginated_device_restore_and_incremental_echo_filter",
+          "test_incremental_pull_includes_restore_published_without_a_device"
+        ],
+        "asserts": 16
+      },
+      "test_security_scopes.py": {
+        "sha256": "2fa9365d4ed76f52797e7348aad418b420b61f42c09322bb9d8fa4d838e553bd",
+        "functions": [
+          "test_access_token_contains_scopes_and_client_type",
+          "test_refresh_token_contains_web_scopes"
+        ],
+        "asserts": 8
+      },
+      "test_shared_ledger_delete_cleanup.py": {
+        "sha256": "8a15f829eb345a7aa34b628d00430d372969c2950090fca14c03ecdcb38a6d3d",
+        "functions": [
+          "test_ledger_gc_cleans_editor_attachment_orphan",
+          "test_ledger_gc_preserves_if_other_tx_in_ledger_refs",
+          "test_ledger_gc_does_not_cross_ledger_boundary",
+          "test_compact_removes_upserts_keeps_delete",
+          "test_compact_isolates_other_entities",
+          "test_compact_no_events_returns_zero",
+          "test_delete_tx_cleans_editor_attachment_and_compacts_log",
+          "test_delete_user_account_compacts",
+          "test_delete_user_tag_compacts",
+          "test_delete_user_category_compacts",
+          "test_delete_budget_compacts"
+        ],
+        "asserts": 29
+      },
+      "test_shared_ledger_e2e.py": {
+        "sha256": "6f3918402ae21ec39e4ec1281bd37a4c56d74d0c1219d5377d5b4f794c8f2e1f",
+        "functions": [
+          "test_invite_accept_flow",
+          "test_shared_resources_endpoint",
+          "test_editor_cannot_patch_ledger_meta",
+          "test_owner_remove_editor"
+        ],
+        "asserts": 21
+      },
+      "test_spa_static_boundary.py": {
+        "sha256": "96ef720225c2325166c6acb624f848cc4af3af9f8aa8ae5d9f915c9f87b15e56",
+        "functions": [
+          "test_path_escape_is_rejected",
+          "test_data_dir_secrets_never_leak",
+          "test_legitimate_requests_unchanged"
+        ],
+        "asserts": 8
+      },
+      "test_sqlite_wal.py": {
+        "sha256": "9eaa80b2b6c926de383e1cd3f2c09b9b23c7fcc5224e692e3c92a48e44b7d024",
+        "functions": [
+          "test_engine_uses_wal_mode",
+          "test_concurrent_reader_writer_no_lock"
+        ],
+        "asserts": 6
+      },
+      "test_sync_concurrency.py": {
+        "sha256": "6f400830a124873e1d39fbd9b83c82fc64d5b779dfc6dea2b92db14b534d3aa3",
+        "functions": [
+          "test_lww_device_id_tie_break_is_deterministic",
+          "test_lww_idempotent_replay_does_not_duplicate",
+          "test_sequential_individual_changes_all_land_in_snapshot",
+          "test_operation_receipts_distinguish_same_second_writes_replay_and_batch_rejection"
+        ],
+        "asserts": 33
+      },
+      "test_sync_exclude_flags.py": {
+        "sha256": "20ca0d643282f28ee0f727f52df2095bade6f923828a5d3a7c4605bca12382d5",
+        "functions": [
+          "test_push_transaction_persists_exclude_flags",
+          "test_partial_update_preserves_exclude_flags",
+          "test_full_snapshot_preserves_both_exclude_flags"
+        ],
+        "asserts": 20
+      },
+      "test_sync_publication.py": {
+        "sha256": "a7b3c594661150aa62eb5fa385f5649e4db3e90be8467ccd819c20cbb2b848f4",
+        "functions": [
+          "test_projection_upsert_compiles_with_the_bound_database",
+          "test_relay_prunes_expired_frames_and_limits_backlog",
+          "test_cross_worker_frames_are_ordered_scoped_and_subscribe_from_now",
+          "test_relay_retention_gap_reconnects_a_slow_subscriber",
+          "test_mobile_push_and_web_delete_do_not_block_one_worker_event_loop",
+          "test_delayed_shared_resource_frames_use_current_projection_and_membership"
+        ],
+        "asserts": 20
+      },
+      "test_transaction_ledger_move.py": {
+        "sha256": "523f167e9fa7ae2cbbaf4bdc6af31a56ec16faa50d3201f4575ab09f2820797d",
+        "functions": [
+          "test_move_idempotent_sync_and_preserves_shared_original",
+          "test_conflict_in_one_row_keeps_whole_batch_in_source",
+          "test_move_rejects_shared_and_cross_currency_targets"
+        ],
+        "asserts": 25
+      },
+      "test_two_factor_auth.py": {
+        "sha256": "7349de640555619113fb6903a0beacd7ebcebb829e0702a9dbc1f034d03f12b0",
+        "functions": [
+          "test_setup_returns_secret_and_qr",
+          "test_confirm_with_invalid_code_fails",
+          "test_confirm_with_valid_code_enables_2fa",
+          "test_login_with_2fa_returns_challenge",
+          "test_verify_with_correct_totp_returns_token",
+          "test_verify_with_recovery_code_consumes_it",
+          "test_disable_clears_2fa",
+          "test_regenerate_invalidates_old_codes",
+          "test_setup_when_already_enabled_returns_409",
+          "test_login_without_2fa_returns_token_directly",
+          "test_disable_with_wrong_password_fails",
+          "test_verify_with_invalid_challenge_token_fails"
+        ],
+        "asserts": 44
+      },
+      "test_tx_account_syncid_fallback.py": {
+        "sha256": "93adaddb5839cbf9b15bc64b369195a59b830da220ed084b8f47c766a186f3ba",
+        "functions": [
+          "test_mobile_push_tx_name_only_resolves_account",
+          "test_web_write_tx_name_only_resolves_account",
+          "test_name_only_ambiguous_stays_null",
+          "test_partial_update_keeps_account_sync_id",
+          "test_transfer_from_to_resolved",
+          "test_backfill_statements_semantics"
+        ],
+        "asserts": 25
+      },
+      "test_tx_batch_delete.py": {
+        "sha256": "069a9418a119fc68febd68a474fd651f09028bd86069f19c5ea48ee49f7d20f3",
+        "functions": [
+          "test_batch_delete_happy_path",
+          "test_batch_delete_partial_failure_with_fake_ids",
+          "test_batch_delete_cross_ledger_returns_not_found",
+          "test_batch_delete_max_size_limit",
+          "test_batch_delete_idempotency_replay",
+          "test_csv_export_by_tx_ids",
+          "test_csv_export_by_empty_tx_ids_returns_only_header",
+          "test_csv_export_tx_ids_ignores_other_filters"
+        ],
+        "asserts": 28
+      },
+      "test_tx_multi_currency.py": {
+        "sha256": "1981f8452dbf1f550d05e315bebf66f90cf75037a0ad7c506db20e689b02b595",
+        "functions": [
+          "test_projection_has_currency_columns",
+          "test_backfill_statement_semantics",
+          "test_upsert_tx_writes_currency_fields",
+          "test_upsert_tx_legacy_payload_leaves_null",
+          "test_mobile_push_transaction_partial_update_keeps_native_amount",
+          "test_merge_scales_native_on_amount_change_foreign",
+          "test_mutator_amount_change_syncs_native_same_currency",
+          "test_mutator_amount_change_scales_native_foreign",
+          "test_mutator_amount_change_ignores_legacy_item",
+          "test_mutator_explicit_native_amount_wins",
+          "test_mutator_amount_unchanged_keeps_native",
+          "test_merge_follows_amount_same_currency",
+          "test_ledger_totals_use_native_amount",
+          "test_single_currency_ledger_totals_unchanged",
+          "test_coalesce_fallback_for_null_native",
+          "test_analytics_use_native_amount",
+          "test_budget_usage_uses_native_amount",
+          "test_mutator_create_with_currency_fields",
+          "test_web_create_tx_with_currency_lands_in_projection",
+          "test_ledger_totals_exclude_flagged_transactions",
+          "test_projection_row_to_tx_dict_carries_currency_fields",
+          "test_web_ledger_currency_change_recalcs_projection",
+          "test_csv_export_includes_currency_column",
+          "test_import_recognizes_currency_column",
+          "test_snapshot_builder_keeps_currency_fields",
+          "test_read_transactions_expose_currency_fields",
+          "test_account_dimension_keeps_amount"
+        ],
+        "asserts": 86
+      },
+      "test_tx_read_id_resolution.py": {
+        "sha256": "f3cffbb05f1323a0d0cb1f517ff37bdd9eb797b1be013023978223c602a8d7c7",
+        "functions": [
+          "test_tag_rename_reflects_in_tx_via_id_resolution",
+          "test_account_rename_reflects_in_tx_via_id_resolution",
+          "test_legacy_tx_without_ids_falls_back_to_name",
+          "test_tag_id_not_found_falls_back_to_stored_names"
+        ],
+        "asserts": 9
+      },
+      "test_user_global_sync.py": {
+        "sha256": "d191d81de5e5b5cd496b7887ce8de2cbe91a463b0842720506801bc38dac886a",
+        "functions": [
+          "test_user_global_category_push_writes_to_user_projection",
+          "test_full_cursor_includes_latest_user_dictionary_change",
+          "test_user_global_push_account_and_tag_too",
+          "test_user_global_push_ledger_id_field_ignored_when_set",
+          "test_pull_user_global_sentinel_returns_user_scope_only",
+          "test_user_global_rename_cascades_across_ledgers",
+          "test_sync_changes_user_id_is_caller_not_ledger_owner"
+        ],
+        "asserts": 27
+      },
+      "test_version_compatibility.py": {
+        "sha256": "e2705b8f6fb4fa5067828dfbc158bb748021ac89d243763afc85f35cc21d40af",
+        "functions": [
+          "test_parse_semver_and_comparison",
+          "test_resolve_app_version_prefers_version_file_over_pinned_env",
+          "test_resolve_app_version_without_file_falls_back_to_env",
+          "test_resolve_app_version_invalid_file_falls_through_to_env",
+          "test_resolve_app_version_no_file_no_env_uses_fallback",
+          "test_load_baked_version_rejects_missing_or_malformed_file",
+          "test_min_recommended_are_hardcoded_and_ignore_pinned_env",
+          "test_public_version_reports_baked_file_over_pinned_old_env",
+          "test_public_version_exposes_app_compatibility_policy",
+          "test_sync_refreshes_device_app_version_from_header",
+          "test_sync_rejects_app_below_min_version_with_426"
+        ],
+        "asserts": 61
+      },
+      "test_workspace_accounts_balance_rounding.py": {
+        "sha256": "a7f27079fdddf9ee7f666ff75d67cccda70b2d2298f42ab0b9f253d0182abbe9",
+        "functions": [
+          "test_workspace_accounts_negative_tail_balance_is_positive_zero",
+          "test_workspace_accounts_positive_tail_balance_is_zero",
+          "test_workspace_accounts_group_sum_tail_subtotal_rounds",
+          "test_workspace_accounts_half_up_at_two_decimals",
+          "test_workspace_accounts_zero_decimal_currency_keeps_fractional_amount",
+          "test_ledger_list_totals_round_subtail"
+        ],
+        "asserts": 25
+      },
+      "test_workspace_anomaly_months.py": {
+        "sha256": "23818666ded47160e165c82c46add2c9666f8d5bdb9bb91e8f787e5e60c6605b",
+        "functions": [
+          "test_less_than_3_months_returns_empty",
+          "test_uniform_months_no_anomaly",
+          "test_clear_anomaly_with_attribution",
+          "test_threshold_boundary_mult_not_met",
+          "test_threshold_boundary_abs_not_met",
+          "test_unique_category_marked_with_null_multiplier",
+          "test_multiple_anomalies_sorted_by_deviation",
+          "test_zero_expense_months_excluded_from_baseline"
+        ],
+        "asserts": 23
+      },
+      "test_workspace_csv_export.py": {
+        "sha256": "963059dc69adc0e5a32ab2ae628db258001d0323e4afc62e86f9056e6a131a69",
+        "functions": [
+          "test_csv_header_and_bom_default_en",
+          "test_csv_header_localized_zh_cn",
+          "test_csv_header_localized_zh_tw",
+          "test_csv_type_label_zh_cn",
+          "test_csv_type_label_en",
+          "test_csv_subcategory_split_for_level2",
+          "test_csv_subcategory_empty_for_level1",
+          "test_csv_transfer_columns",
+          "test_csv_escape_special_chars",
+          "test_csv_filename_chinese_rfc5987",
+          "test_csv_filename_no_dates_uses_timestamp",
+          "test_csv_filename_with_period_uses_dates",
+          "test_csv_tz_offset_local_time",
+          "test_csv_filter_passthrough_tx_type",
+          "test_csv_filter_passthrough_q"
+        ],
+        "asserts": 40
+      },
+      "test_write_no_strict_base.py": {
+        "sha256": "ef4928b9dc14a7c07a55cfb2fa08a03e5db69f8b7cc8ea2bee3f22f8a4f880c8",
+        "functions": [
+          "test_write_ignores_stale_base_change_id_by_default",
+          "test_write_409_when_strict_flag_is_on"
+        ],
+        "asserts": 9
+      },
+      "test_write_tx_exclude_flags.py": {
+        "sha256": "2d162699b6509dee94cc4e537d4722dc4adc9f993942d69d64aa6042546db811",
+        "functions": [
+          "test_web_create_tx_with_exclude_flags",
+          "test_web_update_tx_toggle_flag"
+        ],
+        "asserts": 22
+      }
+    },
+    "routes": [
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource"
+      },
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/{_resource_path:path}"
+      },
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/{full_path:path}"
+      },
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/healthz"
+      },
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/metrics"
+      },
+      {
+        "file": "src/main.py",
+        "method": "GET",
+        "path": "/ready"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "DELETE",
+        "path": "/remotes/{remote_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "DELETE",
+        "path": "/restores/{run_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "DELETE",
+        "path": "/schedules/{schedule_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/rclone-config"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/remotes"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/remotes/{remote_id}/reveal"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/restores"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/restores/{run_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/runs"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/runs/{run_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "GET",
+        "path": "/schedules"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "PATCH",
+        "path": "/remotes/{remote_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "PATCH",
+        "path": "/schedules/{schedule_id}"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "POST",
+        "path": "/remotes"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "POST",
+        "path": "/remotes/{remote_id}/test"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "POST",
+        "path": "/runs/{run_id}/prepare-restore"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "POST",
+        "path": "/schedules"
+      },
+      {
+        "file": "src/routers/admin_backup.py",
+        "method": "POST",
+        "path": "/schedules/{schedule_id}/run-now"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "DELETE",
+        "path": "/users/{user_id}"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/backups/artifacts"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/data-cleanup/scan"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/debug/snapshot/{ledger_external_id}"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/devices"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/devices/online"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/health"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/logs"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/overview"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/rag/status"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/sync/errors"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "GET",
+        "path": "/users"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "PATCH",
+        "path": "/users/{user_id}"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/backups/create"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/backups/restore"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/backups/upload-db"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/backups/upload-snapshot"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/data-cleanup/clean"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/rag/refresh"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/users"
+      },
+      {
+        "file": "src/routers/admin.py",
+        "method": "POST",
+        "path": "/users/{user_id}/password"
+      },
+      {
+        "file": "src/routers/ai/ask.py",
+        "method": "GET",
+        "path": "/docs-index/status"
+      },
+      {
+        "file": "src/routers/ai/ask.py",
+        "method": "POST",
+        "path": "/ask"
+      },
+      {
+        "file": "src/routers/ai/parse_tx_image.py",
+        "method": "POST",
+        "path": "/parse-tx-image"
+      },
+      {
+        "file": "src/routers/ai/parse_tx_text.py",
+        "method": "POST",
+        "path": "/parse-tx-text"
+      },
+      {
+        "file": "src/routers/ai/test_provider.py",
+        "method": "POST",
+        "path": "/test-provider"
+      },
+      {
+        "file": "src/routers/attachments.py",
+        "method": "GET",
+        "path": "/{file_id}"
+      },
+      {
+        "file": "src/routers/attachments.py",
+        "method": "GET",
+        "path": "/{file_id}/thumbnail"
+      },
+      {
+        "file": "src/routers/attachments.py",
+        "method": "POST",
+        "path": "/batch-exists"
+      },
+      {
+        "file": "src/routers/attachments.py",
+        "method": "POST",
+        "path": "/category-icons/upload"
+      },
+      {
+        "file": "src/routers/attachments.py",
+        "method": "POST",
+        "path": "/upload"
+      },
+      {
+        "file": "src/routers/auth.py",
+        "method": "POST",
+        "path": "/login"
+      },
+      {
+        "file": "src/routers/auth.py",
+        "method": "POST",
+        "path": "/logout"
+      },
+      {
+        "file": "src/routers/auth.py",
+        "method": "POST",
+        "path": "/refresh"
+      },
+      {
+        "file": "src/routers/auth.py",
+        "method": "POST",
+        "path": "/register"
+      },
+      {
+        "file": "src/routers/devices.py",
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "file": "src/routers/devices.py",
+        "method": "GET",
+        "path": "/{device_id}/sync-health"
+      },
+      {
+        "file": "src/routers/devices.py",
+        "method": "POST",
+        "path": "/{device_id}/revoke"
+      },
+      {
+        "file": "src/routers/import_data/endpoints.py",
+        "method": "DELETE",
+        "path": "/{token}"
+      },
+      {
+        "file": "src/routers/import_data/endpoints.py",
+        "method": "POST",
+        "path": "/{token}/execute"
+      },
+      {
+        "file": "src/routers/import_data/endpoints.py",
+        "method": "POST",
+        "path": "/{token}/preview"
+      },
+      {
+        "file": "src/routers/import_data/endpoints.py",
+        "method": "POST",
+        "path": "/upload"
+      },
+      {
+        "file": "src/routers/invites.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_external_id}/invites/{code}"
+      },
+      {
+        "file": "src/routers/invites.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/invites"
+      },
+      {
+        "file": "src/routers/invites.py",
+        "method": "POST",
+        "path": "/invites/{code}/accept"
+      },
+      {
+        "file": "src/routers/invites.py",
+        "method": "POST",
+        "path": "/invites/{code}/preview"
+      },
+      {
+        "file": "src/routers/invites.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_external_id}/invites"
+      },
+      {
+        "file": "src/routers/mcp_calls.py",
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "file": "src/routers/member_stats.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/member-stats"
+      },
+      {
+        "file": "src/routers/members.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_external_id}/members/{user_id}"
+      },
+      {
+        "file": "src/routers/members.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/members"
+      },
+      {
+        "file": "src/routers/members.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_external_id}/members/{user_id}"
+      },
+      {
+        "file": "src/routers/members.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_external_id}/transfer"
+      },
+      {
+        "file": "src/routers/notifications.py",
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "file": "src/routers/notifications.py",
+        "method": "POST",
+        "path": "/read"
+      },
+      {
+        "file": "src/routers/pats.py",
+        "method": "DELETE",
+        "path": "/{pat_id}"
+      },
+      {
+        "file": "src/routers/pats.py",
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "file": "src/routers/pats.py",
+        "method": "PATCH",
+        "path": "/{pat_id}"
+      },
+      {
+        "file": "src/routers/pats.py",
+        "method": "POST",
+        "path": "/"
+      },
+      {
+        "file": "src/routers/profile.py",
+        "method": "GET",
+        "path": "/avatar/{user_id}"
+      },
+      {
+        "file": "src/routers/profile.py",
+        "method": "GET",
+        "path": "/me"
+      },
+      {
+        "file": "src/routers/profile.py",
+        "method": "PATCH",
+        "path": "/me"
+      },
+      {
+        "file": "src/routers/profile.py",
+        "method": "POST",
+        "path": "/avatar"
+      },
+      {
+        "file": "src/routers/read/attachment_gallery.py",
+        "method": "GET",
+        "path": "/workspace/attachments"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/accounts"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/budgets"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/budgets/usage"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/categories"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/stats"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/tags"
+      },
+      {
+        "file": "src/routers/read/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/transactions"
+      },
+      {
+        "file": "src/routers/read/rates.py",
+        "method": "GET",
+        "path": "/exchange-rate-overrides"
+      },
+      {
+        "file": "src/routers/read/rates.py",
+        "method": "GET",
+        "path": "/exchange-rates"
+      },
+      {
+        "file": "src/routers/read/summary.py",
+        "method": "GET",
+        "path": "/summary"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/accounts"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/analytics"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/categories"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/ledger-counts"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/net-worth-history"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/tags"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/transactions"
+      },
+      {
+        "file": "src/routers/read/workspace.py",
+        "method": "GET",
+        "path": "/workspace/transactions.csv"
+      },
+      {
+        "file": "src/routers/recurring.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_id}/recurring-rules"
+      },
+      {
+        "file": "src/routers/recurring.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/recurring-rules"
+      },
+      {
+        "file": "src/routers/shared_resources.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/shared-resources"
+      },
+      {
+        "file": "src/routers/sync/full.py",
+        "method": "GET",
+        "path": "/full"
+      },
+      {
+        "file": "src/routers/sync/ledgers.py",
+        "method": "GET",
+        "path": "/ledgers"
+      },
+      {
+        "file": "src/routers/sync/pull.py",
+        "method": "GET",
+        "path": "/pull"
+      },
+      {
+        "file": "src/routers/sync/push.py",
+        "method": "POST",
+        "path": "/push"
+      },
+      {
+        "file": "src/routers/two_factor.py",
+        "method": "GET",
+        "path": "/status"
+      },
+      {
+        "file": "src/routers/two_factor.py",
+        "method": "POST",
+        "path": "/confirm"
+      },
+      {
+        "file": "src/routers/two_factor.py",
+        "method": "POST",
+        "path": "/disable"
+      },
+      {
+        "file": "src/routers/two_factor.py",
+        "method": "POST",
+        "path": "/recovery-codes/regenerate"
+      },
+      {
+        "file": "src/routers/two_factor.py",
+        "method": "POST",
+        "path": "/setup"
+      },
+      {
+        "file": "src/routers/two_factor.py",
+        "method": "POST",
+        "path": "/verify"
+      },
+      {
+        "file": "src/routers/write/accounts.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_id}/accounts/{account_id}"
+      },
+      {
+        "file": "src/routers/write/accounts.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_id}/accounts/{account_id}"
+      },
+      {
+        "file": "src/routers/write/accounts.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/accounts"
+      },
+      {
+        "file": "src/routers/write/budgets.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_id}/budgets/{budget_id}"
+      },
+      {
+        "file": "src/routers/write/budgets.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_id}/budgets/{budget_id}"
+      },
+      {
+        "file": "src/routers/write/budgets.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/budgets"
+      },
+      {
+        "file": "src/routers/write/categories.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_id}/categories/{category_id}"
+      },
+      {
+        "file": "src/routers/write/categories.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_id}/categories/{category_id}"
+      },
+      {
+        "file": "src/routers/write/categories.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/categories"
+      },
+      {
+        "file": "src/routers/write/exchange_rate_overrides.py",
+        "method": "DELETE",
+        "path": "/exchange-rate-overrides"
+      },
+      {
+        "file": "src/routers/write/exchange_rate_overrides.py",
+        "method": "PUT",
+        "path": "/exchange-rate-overrides"
+      },
+      {
+        "file": "src/routers/write/ledgers.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_id}"
+      },
+      {
+        "file": "src/routers/write/ledgers.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_id}/meta"
+      },
+      {
+        "file": "src/routers/write/ledgers.py",
+        "method": "POST",
+        "path": "/ledgers"
+      },
+      {
+        "file": "src/routers/write/tags.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_id}/tags/{tag_id}"
+      },
+      {
+        "file": "src/routers/write/tags.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_id}/tags/{tag_id}"
+      },
+      {
+        "file": "src/routers/write/tags.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/tags"
+      },
+      {
+        "file": "src/routers/write/transactions_batch_delete.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/transactions/batch/delete"
+      },
+      {
+        "file": "src/routers/write/transactions_batch.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/transactions/batch"
+      },
+      {
+        "file": "src/routers/write/transactions_move.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/transactions/batch/move"
+      },
+      {
+        "file": "src/routers/write/transactions_move.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/transactions/batch/move/prepare"
+      },
+      {
+        "file": "src/routers/write/transactions.py",
+        "method": "DELETE",
+        "path": "/ledgers/{ledger_id}/transactions/{tx_id}"
+      },
+      {
+        "file": "src/routers/write/transactions.py",
+        "method": "PATCH",
+        "path": "/ledgers/{ledger_id}/transactions/{tx_id}"
+      },
+      {
+        "file": "src/routers/write/transactions.py",
+        "method": "POST",
+        "path": "/ledgers/{ledger_id}/transactions"
+      },
+      {
+        "file": "src/routers/ws.py",
+        "method": "WEBSOCKET",
+        "path": "/ws"
+      }
+    ]
+  },
+  "testCoverage": {
+    "test_account_billing_day_rule_sync.py": {
+      "targets": [
+        "tests/account-billing-day-rule-sync.test.ts"
+      ]
+    },
+    "test_account_hidden_sync.py": {
+      "targets": [
+        "tests/account-hidden-sync.test.ts",
+        "tests/idempotency-replay.test.ts"
+      ]
+    },
+    "test_admin_users_and_devices_api.py": {
+      "targets": [
+        "tests/admin-users-devices.test.ts"
+      ]
+    },
+    "test_ai_ask.py": {
+      "targets": [
+        "tests/ai-ask.test.ts"
+      ]
+    },
+    "test_ai_parse_currency.py": {
+      "targets": [
+        "tests/ai-parse-currency.test.ts"
+      ]
+    },
+    "test_ai_parse_tx.py": {
+      "targets": [
+        "tests/ai-batch-create.test.ts",
+        "tests/ai-parse-tx-e2e.test.ts"
+      ]
+    },
+    "test_ai_provider_client_adaptive.py": {
+      "targets": [
+        "tests/ai-provider-adaptive.test.ts"
+      ]
+    },
+    "test_ai_test_provider.py": {
+      "targets": [
+        "tests/ai-test-provider.test.ts"
+      ]
+    },
+    "test_analytics_exclude_flags.py": {
+      "targets": [
+        "tests/analytics-exclude-flags.test.ts"
+      ]
+    },
+    "test_analytics_month_start_day.py": {
+      "targets": [
+        "tests/analytics-month-start-day.test.ts"
+      ]
+    },
+    "test_app_scope_guardrail.py": {
+      "targets": [
+        "tests/app-scope-guardrail.test.ts"
+      ]
+    },
+    "test_attachment_gallery.py": {
+      "targets": [
+        "tests/attachment-gallery.test.ts"
+      ]
+    },
+    "test_attachment_gc.py": {
+      "targets": [
+        "tests/attachment-gc.test.ts",
+        "tests/deferred-attachment-gc.test.ts"
+      ]
+    },
+    "test_auth_validation.py": {
+      "targets": [
+        "tests/auth-validation.test.ts"
+      ]
+    },
+    "test_authz_isolation.py": {
+      "targets": [
+        "tests/authz-isolation.test.ts"
+      ]
+    },
+    "test_backup_admin_api.py": {
+      "targets": [
+        "tests/admin-backup-api.test.ts"
+      ]
+    },
+    "test_backup_artifacts.py": {
+      "targets": [
+        "tests/backup-artifacts.test.ts"
+      ]
+    },
+    "test_backup_rclone_runner.py": {
+      "exception": "上游依赖 rclone 子进程与本地产物目录；Workers 备份由 JS backup-executor 直连 S3/WebDAV/SFTP/FTP 等远端，无 rclone 进程（平台架构差异）"
+    },
+    "test_backup_restore.py": {
+      "targets": [
+        "tests/integration/admin-restore-normalize-realsql.test.ts",
+        "tests/backup-artifacts.test.ts"
+      ],
+      "exception": "上游 restore_runner 基于本地文件系统 + rclone 状态机，Workers serverless 以 D1 快照同步恢复实现；恢复行为由 targets 覆盖（平台架构差异）"
+    },
+    "test_backup_retention.py": {
+      "targets": [
+        "tests/backup-retention.test.ts"
+      ]
+    },
+    "test_balance_adjustment.py": {
+      "targets": [
+        "tests/integration/balance-adjustment.test.ts"
+      ]
+    },
+    "test_budget_crud.py": {
+      "targets": [
+        "tests/budget-crud.test.ts"
+      ]
+    },
+    "test_budget_recurring_reserve.py": {
+      "targets": [
+        "tests/budget-recurring-reserve.test.ts"
+      ]
+    },
+    "test_budget_usage_exclude_flags.py": {
+      "targets": [
+        "tests/budget-usage-exclude-flags.test.ts"
+      ]
+    },
+    "test_category_delete_validation.py": {
+      "targets": [
+        "tests/category-delete-validation.test.ts"
+      ]
+    },
+    "test_category_icon_resolver.py": {
+      "targets": [
+        "tests/category-icon-resolver.test.ts"
+      ]
+    },
+    "test_category_icon_write_defaults.py": {
+      "targets": [
+        "tests/category-icon-write-defaults.test.ts"
+      ]
+    },
+    "test_category_parent_links.py": {
+      "targets": [
+        "tests/integration/category-parent-realsql.test.ts",
+        "tests/parent-category-recording.test.ts",
+        "tests/category-sync-integrity.test.ts"
+      ]
+    },
+    "test_category_parent_migration.py": {
+      "targets": [
+        "tests/integration/category-parent-realsql.test.ts",
+        "tests/integration/schema-v3-migration.test.ts"
+      ]
+    },
+    "test_category_sync_integrity.py": {
+      "targets": [
+        "tests/category-sync-integrity.test.ts"
+      ]
+    },
+    "test_data_cleanup.py": {
+      "targets": [
+        "tests/data-cleanup.test.ts"
+      ]
+    },
+    "test_db_connection_lifecycle.py": {
+      "exception": "上游测试 SQLAlchemy Session/连接池生命周期与后台线程模型；Workers D1 为请求级无状态连接（平台架构差异）"
+    },
+    "test_db_snapshot.py": {
+      "exception": "上游用本地 SQLite VACUUM INTO 生成 db.sqlite3 并清空排除表；Workers 通过 D1 export + sql.js 导出快照（排除表清单在 src/lib/sqlite-writer.ts 对齐）（平台架构差异）"
+    },
+    "test_docs_hybrid_search.py": {
+      "targets": [
+        "tests/rag-hybrid-search.test.ts"
+      ]
+    },
+    "test_docs_refresh.py": {
+      "targets": [
+        "tests/rag-refresh.test.ts"
+      ]
+    },
+    "test_exchange_rate_proxy.py": {
+      "targets": [
+        "tests/exchange-rate-proxy.test.ts"
+      ]
+    },
+    "test_exchange_rate_sync.py": {
+      "targets": [
+        "tests/exchange-rate-sync.test.ts"
+      ]
+    },
+    "test_exchange_rate_web_write.py": {
+      "targets": [
+        "tests/exchange-rate-web-write.test.ts"
+      ]
+    },
+    "test_health.py": {
+      "targets": [
+        "tests/health.test.ts"
+      ]
+    },
+    "test_import_csv.py": {
+      "targets": [
+        "tests/import-csv.test.ts"
+      ]
+    },
+    "test_invite_rate_limit.py": {
+      "targets": [
+        "tests/invite-rate-limit.test.ts"
+      ]
+    },
+    "test_issue31_phantom_ledger.py": {
+      "targets": [
+        "tests/issue31-phantom-ledger-realsql.test.ts"
+      ]
+    },
+    "test_issue31_write_perf.py": {
+      "targets": [
+        "tests/issue31-write-perf.test.ts"
+      ]
+    },
+    "test_ledger_delete.py": {
+      "targets": [
+        "tests/ledger-delete-realsql.test.ts"
+      ]
+    },
+    "test_ledger_meta_update.py": {
+      "targets": [
+        "tests/ledger-meta-update.test.ts"
+      ]
+    },
+    "test_ledger_month_start_day.py": {
+      "targets": [
+        "tests/ledger-month-start-day.test.ts"
+      ]
+    },
+    "test_mcp_attachments.py": {
+      "targets": [
+        "tests/mcp-attachments.test.ts",
+        "tests/mcp-gallery.test.ts"
+      ]
+    },
+    "test_mcp_call_log.py": {
+      "targets": [
+        "tests/mcp-calls.test.ts"
+      ]
+    },
+    "test_mcp_complete.py": {
+      "targets": [
+        "tests/mcp-complete.test.ts"
+      ]
+    },
+    "test_mcp_local_files.py": {
+      "exception": "上游 scripts/mcp_local_files.py 是本地 MCP 客户端桥接（直接读客户端文件）；Workers MCP 由客户端上传 base64（upload_attachment），相关行为由 tests/mcp-attachments.test.ts、tests/mcp-file-tools.test.ts 覆盖（平台架构差异）"
+    },
+    "test_mcp_sse_handshake.py": {
+      "targets": [
+        "tests/mcp-sse-handshake.test.ts"
+      ]
+    },
+    "test_mcp_streamable_http.py": {
+      "targets": [
+        "tests/mcp-streamable-contract.test.ts",
+        "tests/mcp-sse.test.ts"
+      ]
+    },
+    "test_mcp_tools.py": {
+      "targets": [
+        "tests/mcp-tools.test.ts",
+        "tests/mcp-semantic-read-tools.test.ts"
+      ]
+    },
+    "test_mcp_transaction_timezone.py": {
+      "targets": [
+        "tests/mcp-timezone.test.ts"
+      ]
+    },
+    "test_mcp_workflows.py": {
+      "targets": [
+        "tests/mcp-workflows.test.ts"
+      ]
+    },
+    "test_net_worth_history.py": {
+      "targets": [
+        "tests/net-worth-history.test.ts"
+      ]
+    },
+    "test_notifications.py": {
+      "targets": [
+        "tests/integration/notifications-realsql.test.ts",
+        "tests/notifications-move-differential.test.ts"
+      ]
+    },
+    "test_parent_category_recording.py": {
+      "targets": [
+        "tests/parent-category-recording.test.ts"
+      ]
+    },
+    "test_pats_api.py": {
+      "targets": [
+        "tests/pats-api.test.ts"
+      ]
+    },
+    "test_profile_primary_currency.py": {
+      "targets": [
+        "tests/profile-primary-currency.test.ts"
+      ]
+    },
+    "test_projection_consistency.py": {
+      "targets": [
+        "tests/projection-consistency.test.ts"
+      ]
+    },
+    "test_recurring_app_cloud.py": {
+      "targets": [
+        "tests/recurring-handoff-2.test.ts",
+        "tests/recurring-handoff.test.ts"
+      ]
+    },
+    "test_restore_device_history.py": {
+      "targets": [
+        "tests/sync-restore-device.test.ts"
+      ]
+    },
+    "test_security_scopes.py": {
+      "targets": [
+        "tests/security-scopes.test.ts"
+      ]
+    },
+    "test_shared_ledger_delete_cleanup.py": {
+      "targets": [
+        "tests/shared-ledger-delete-cleanup.test.ts"
+      ]
+    },
+    "test_shared_ledger_e2e.py": {
+      "targets": [
+        "tests/shared-ledger-e2e.test.ts"
+      ]
+    },
+    "test_spa_static_boundary.py": {
+      "targets": [
+        "tests/spa-middleware.test.ts"
+      ]
+    },
+    "test_sqlite_wal.py": {
+      "exception": "上游本地 SQLite 的 WAL/busy_timeout PRAGMA 配置；Workers D1 托管数据库不支持/不需要本地 WAL 文件配置（平台架构差异）"
+    },
+    "test_sync_concurrency.py": {
+      "targets": [
+        "tests/sync-concurrency-realsql.test.ts",
+        "tests/sync-operation-receipts.test.ts"
+      ]
+    },
+    "test_sync_exclude_flags.py": {
+      "targets": [
+        "tests/sync-exclude-flags-realsql.test.ts"
+      ]
+    },
+    "test_sync_publication.py": {
+      "targets": [
+        "tests/ws-relay.test.ts"
+      ]
+    },
+    "test_transaction_ledger_move.py": {
+      "targets": [
+        "tests/integration/transactions-move-realsql.test.ts",
+        "tests/integration/transactions-move-attachments-realsql.test.ts",
+        "tests/notifications-move-differential.test.ts"
+      ]
+    },
+    "test_two_factor_auth.py": {
+      "targets": [
+        "tests/two-factor-e2e.test.ts",
+        "tests/two-factor-challenge.test.ts",
+        "tests/two-factor-crypto.test.ts",
+        "tests/two-factor-differential.test.ts"
+      ]
+    },
+    "test_tx_account_syncid_fallback.py": {
+      "targets": [
+        "tests/tx-account-syncid-fallback.test.ts"
+      ]
+    },
+    "test_tx_batch_delete.py": {
+      "targets": [
+        "tests/tx-batch-delete.test.ts"
+      ]
+    },
+    "test_tx_multi_currency.py": {
+      "targets": [
+        "tests/tx-multi-currency.test.ts"
+      ]
+    },
+    "test_tx_read_id_resolution.py": {
+      "targets": [
+        "tests/tx-read-id-resolution.test.ts"
+      ]
+    },
+    "test_user_global_sync.py": {
+      "targets": [
+        "tests/user-global-sync.test.ts"
+      ]
+    },
+    "test_version_compatibility.py": {
+      "targets": [
+        "tests/version-compatibility.test.ts"
+      ]
+    },
+    "test_workspace_accounts_balance_rounding.py": {
+      "targets": [
+        "tests/money-rounding.test.ts"
+      ]
+    },
+    "test_workspace_anomaly_months.py": {
+      "targets": [
+        "tests/workspace-anomaly-months.test.ts"
+      ]
+    },
+    "test_workspace_csv_export.py": {
+      "targets": [
+        "tests/csv-export-realsql.test.ts"
+      ]
+    },
+    "test_write_no_strict_base.py": {
+      "targets": [
+        "tests/write-no-strict-base.test.ts"
+      ]
+    },
+    "test_write_tx_exclude_flags.py": {
+      "targets": [
+        "tests/write-tx-exclude-flags-realsql.test.ts"
+      ]
+    }
+  },
+  "routeCoverage": {
+    "src/main.py::GET /.well-known/oauth-protected-resource": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/.well-known/oauth-protected-resource"
+    },
+    "src/main.py::GET /.well-known/oauth-protected-resource/{_resource_path:path}": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/.well-known/oauth-protected-resource/*"
+    },
+    "src/main.py::GET /{full_path:path}": {
+      "exception": "Workers 由 spaMiddleware (app.use(\"*\", spaMiddleware)) + 静态资源兜底 SPA，不注册独立 GET 路由（平台适配）"
+    },
+    "src/main.py::GET /healthz": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/healthz"
+    },
+    "src/main.py::GET /metrics": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/metrics"
+    },
+    "src/main.py::GET /ready": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/ready"
+    },
+    "src/routers/admin_backup.py::DELETE /remotes/{remote_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "DELETE",
+      "local_path": "/remotes/:id"
+    },
+    "src/routers/admin_backup.py::DELETE /restores/{run_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "DELETE",
+      "local_path": "/restores/:id"
+    },
+    "src/routers/admin_backup.py::DELETE /schedules/{schedule_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "DELETE",
+      "local_path": "/schedules/:id"
+    },
+    "src/routers/admin_backup.py::GET /rclone-config": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/rclone-config"
+    },
+    "src/routers/admin_backup.py::GET /remotes": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/remotes"
+    },
+    "src/routers/admin_backup.py::GET /remotes/{remote_id}/reveal": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/remotes/:id/reveal"
+    },
+    "src/routers/admin_backup.py::GET /restores": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/restores"
+    },
+    "src/routers/admin_backup.py::GET /restores/{run_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/restores/:id"
+    },
+    "src/routers/admin_backup.py::GET /runs": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/runs"
+    },
+    "src/routers/admin_backup.py::GET /runs/{run_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/runs/:id"
+    },
+    "src/routers/admin_backup.py::GET /schedules": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "GET",
+      "local_path": "/schedules"
+    },
+    "src/routers/admin_backup.py::PATCH /remotes/{remote_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "PATCH",
+      "local_path": "/remotes/:id"
+    },
+    "src/routers/admin_backup.py::PATCH /schedules/{schedule_id}": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "PATCH",
+      "local_path": "/schedules/:id"
+    },
+    "src/routers/admin_backup.py::POST /remotes": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/remotes"
+    },
+    "src/routers/admin_backup.py::POST /remotes/{remote_id}/test": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/remotes/:id/test"
+    },
+    "src/routers/admin_backup.py::POST /runs/{run_id}/prepare-restore": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/runs/:runId/prepare-restore"
+    },
+    "src/routers/admin_backup.py::POST /schedules": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/schedules"
+    },
+    "src/routers/admin_backup.py::POST /schedules/{schedule_id}/run-now": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/schedules/:id/run-now"
+    },
+    "src/routers/admin.py::DELETE /users/{user_id}": {
+      "target": "src/routes/admin.ts",
+      "local_method": "DELETE",
+      "local_path": "/users/:id"
+    },
+    "src/routers/admin.py::GET /backups/artifacts": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/backups/artifacts"
+    },
+    "src/routers/admin.py::GET /data-cleanup/scan": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/data-cleanup/scan"
+    },
+    "src/routers/admin.py::GET /debug/snapshot/{ledger_external_id}": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/debug/snapshot/:ledgerExternalId"
+    },
+    "src/routers/admin.py::GET /devices": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/devices"
+    },
+    "src/routers/admin.py::GET /devices/online": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/devices/online"
+    },
+    "src/routers/admin.py::GET /health": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/health"
+    },
+    "src/routers/admin.py::GET /logs": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/logs"
+    },
+    "src/routers/admin.py::GET /overview": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/overview"
+    },
+    "src/routers/admin.py::GET /rag/status": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/rag/status"
+    },
+    "src/routers/admin.py::GET /sync/errors": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/sync/errors"
+    },
+    "src/routers/admin.py::GET /users": {
+      "target": "src/routes/admin.ts",
+      "local_method": "GET",
+      "local_path": "/users"
+    },
+    "src/routers/admin.py::PATCH /users/{user_id}": {
+      "target": "src/routes/admin.ts",
+      "local_method": "PATCH",
+      "local_path": "/users/:id"
+    },
+    "src/routers/admin.py::POST /backups/create": {
+      "target": "src/routes/admin.ts",
+      "local_method": "POST",
+      "local_path": "/backups/create"
+    },
+    "src/routers/admin.py::POST /backups/restore": {
+      "target": "src/routes/admin.ts",
+      "local_method": "POST",
+      "local_path": "/backups/restore"
+    },
+    "src/routers/admin.py::POST /backups/upload-db": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/backups/upload-db"
+    },
+    "src/routers/admin.py::POST /backups/upload-snapshot": {
+      "target": "src/routes/admin_backup.ts",
+      "local_method": "POST",
+      "local_path": "/backups/upload-snapshot"
+    },
+    "src/routers/admin.py::POST /data-cleanup/clean": {
+      "target": "src/routes/admin.ts",
+      "local_method": "POST",
+      "local_path": "/data-cleanup/clean"
+    },
+    "src/routers/admin.py::POST /rag/refresh": {
+      "target": "src/routes/admin.ts",
+      "local_method": "POST",
+      "local_path": "/rag/refresh"
+    },
+    "src/routers/admin.py::POST /users": {
+      "target": "src/routes/admin.ts",
+      "local_method": "POST",
+      "local_path": "/users"
+    },
+    "src/routers/admin.py::POST /users/{user_id}/password": {
+      "target": "src/routes/admin.ts",
+      "local_method": "POST",
+      "local_path": "/users/:id/password"
+    },
+    "src/routers/ai/ask.py::GET /docs-index/status": {
+      "target": "src/routes/ai.ts",
+      "local_method": "GET",
+      "local_path": "/docs-index/status"
+    },
+    "src/routers/ai/ask.py::POST /ask": {
+      "target": "src/routes/ai.ts",
+      "local_method": "POST",
+      "local_path": "/ask"
+    },
+    "src/routers/ai/parse_tx_image.py::POST /parse-tx-image": {
+      "target": "src/routes/ai.ts",
+      "local_method": "POST",
+      "local_path": "/parse-tx-image"
+    },
+    "src/routers/ai/parse_tx_text.py::POST /parse-tx-text": {
+      "target": "src/routes/ai.ts",
+      "local_method": "POST",
+      "local_path": "/parse-tx-text"
+    },
+    "src/routers/ai/test_provider.py::POST /test-provider": {
+      "target": "src/routes/ai.ts",
+      "local_method": "POST",
+      "local_path": "/test-provider"
+    },
+    "src/routers/attachments.py::GET /{file_id}": {
+      "target": "src/routes/attachments.ts",
+      "local_method": "GET",
+      "local_path": "/:id"
+    },
+    "src/routers/attachments.py::GET /{file_id}/thumbnail": {
+      "target": "src/routes/attachments.ts",
+      "local_method": "GET",
+      "local_path": "/:id/thumbnail"
+    },
+    "src/routers/attachments.py::POST /batch-exists": {
+      "target": "src/routes/attachments.ts",
+      "local_method": "POST",
+      "local_path": "/batch-exists"
+    },
+    "src/routers/attachments.py::POST /category-icons/upload": {
+      "target": "src/routes/attachments.ts",
+      "local_method": "POST",
+      "local_path": "/category-icons/upload"
+    },
+    "src/routers/auth.py::POST /login": {
+      "target": "src/routes/auth.ts",
+      "local_method": "POST",
+      "local_path": "/login"
+    },
+    "src/routers/auth.py::POST /logout": {
+      "target": "src/routes/auth.ts",
+      "local_method": "POST",
+      "local_path": "/logout"
+    },
+    "src/routers/auth.py::POST /refresh": {
+      "target": "src/routes/auth.ts",
+      "local_method": "POST",
+      "local_path": "/refresh"
+    },
+    "src/routers/auth.py::POST /register": {
+      "target": "src/routes/auth.ts",
+      "local_method": "POST",
+      "local_path": "/register"
+    },
+    "src/routers/devices.py::GET /{device_id}/sync-health": {
+      "target": "src/routes/devices.ts",
+      "local_method": "GET",
+      "local_path": "/:id/sync-health"
+    },
+    "src/routers/devices.py::POST /{device_id}/revoke": {
+      "target": "src/routes/devices.ts",
+      "local_method": "POST",
+      "local_path": "/:id/revoke"
+    },
+    "src/routers/import_data/endpoints.py::POST /{token}/execute": {
+      "target": "src/routes/import_data.ts",
+      "local_method": "POST",
+      "local_path": "/:token/execute"
+    },
+    "src/routers/import_data/endpoints.py::POST /{token}/preview": {
+      "target": "src/routes/import_data.ts",
+      "local_method": "POST",
+      "local_path": "/:token/preview"
+    },
+    "src/routers/invites.py::DELETE /ledgers/{ledger_external_id}/invites/{code}": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:id/invites/:code"
+    },
+    "src/routers/invites.py::GET /ledgers/{ledger_external_id}/invites": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:id/invites"
+    },
+    "src/routers/invites.py::POST /invites/{code}/accept": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "POST",
+      "local_path": "/invites/:code/accept"
+    },
+    "src/routers/invites.py::POST /invites/{code}/preview": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "POST",
+      "local_path": "/invites/:code/preview"
+    },
+    "src/routers/invites.py::POST /ledgers/{ledger_external_id}/invites": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:id/invites"
+    },
+    "src/routers/member_stats.py::GET /ledgers/{ledger_external_id}/member-stats": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:id/member-stats"
+    },
+    "src/routers/members.py::DELETE /ledgers/{ledger_external_id}/members/{user_id}": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:id/members/:memberUserId"
+    },
+    "src/routers/members.py::GET /ledgers/{ledger_external_id}/members": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:id/members"
+    },
+    "src/routers/members.py::PATCH /ledgers/{ledger_external_id}/members/{user_id}": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:id/members/:memberUserId"
+    },
+    "src/routers/members.py::POST /ledgers/{ledger_external_id}/transfer": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:id/transfer"
+    },
+    "src/routers/notifications.py::POST /read": {
+      "target": "src/routes/notifications.ts",
+      "local_method": "POST",
+      "local_path": "/read"
+    },
+    "src/routers/pats.py::PATCH /{pat_id}": {
+      "target": "src/routes/pats.ts",
+      "local_method": "PATCH",
+      "local_path": "/:id"
+    },
+    "src/routers/profile.py::GET /me": {
+      "target": "src/routes/profile.ts",
+      "local_method": "GET",
+      "local_path": "/me"
+    },
+    "src/routers/profile.py::PATCH /me": {
+      "target": "src/routes/profile.ts",
+      "local_method": "PATCH",
+      "local_path": "/me"
+    },
+    "src/routers/profile.py::POST /avatar": {
+      "target": "src/routes/profile.ts",
+      "local_method": "POST",
+      "local_path": "/avatar"
+    },
+    "src/routers/read/attachment_gallery.py::GET /workspace/attachments": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/workspace/attachments"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/accounts": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/accounts"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/budgets": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/budgets"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/budgets/usage": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/budgets/usage"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/categories": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/categories"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/stats": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/stats"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/tags": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/tags"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers/{ledger_external_id}/transactions": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/transactions"
+    },
+    "src/routers/read/rates.py::GET /exchange-rate-overrides": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/exchange-rate-overrides"
+    },
+    "src/routers/read/rates.py::GET /exchange-rates": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/exchange-rates"
+    },
+    "src/routers/read/workspace.py::GET /workspace/transactions": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/workspace/transactions"
+    },
+    "src/routers/recurring.py::GET /ledgers/{ledger_id}/recurring-rules": {
+      "target": "src/routes/recurring.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerId/recurring-rules"
+    },
+    "src/routers/recurring.py::POST /ledgers/{ledger_id}/recurring-rules": {
+      "target": "src/routes/recurring.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/recurring-rules"
+    },
+    "src/routers/shared_resources.py::GET /ledgers/{ledger_external_id}/shared-resources": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:id/shared-resources"
+    },
+    "src/routers/sync/full.py::GET /full": {
+      "target": "src/routes/sync/snapshot.ts",
+      "local_method": "GET",
+      "local_path": "/full"
+    },
+    "src/routers/sync/pull.py::GET /pull": {
+      "target": "src/routes/sync/snapshot.ts",
+      "local_method": "GET",
+      "local_path": "/pull"
+    },
+    "src/routers/sync/push.py::POST /push": {
+      "target": "src/routes/sync/push.ts",
+      "local_method": "POST",
+      "local_path": "/push"
+    },
+    "src/routers/two_factor.py::GET /status": {
+      "target": "src/routes/two_factor.ts",
+      "local_method": "GET",
+      "local_path": "/status"
+    },
+    "src/routers/two_factor.py::POST /confirm": {
+      "target": "src/routes/two_factor.ts",
+      "local_method": "POST",
+      "local_path": "/confirm"
+    },
+    "src/routers/two_factor.py::POST /disable": {
+      "target": "src/routes/two_factor.ts",
+      "local_method": "POST",
+      "local_path": "/disable"
+    },
+    "src/routers/two_factor.py::POST /recovery-codes/regenerate": {
+      "target": "src/routes/two_factor.ts",
+      "local_method": "POST",
+      "local_path": "/recovery-codes/regenerate"
+    },
+    "src/routers/two_factor.py::POST /setup": {
+      "target": "src/routes/two_factor.ts",
+      "local_method": "POST",
+      "local_path": "/setup"
+    },
+    "src/routers/two_factor.py::POST /verify": {
+      "target": "src/routes/two_factor.ts",
+      "local_method": "POST",
+      "local_path": "/verify"
+    },
+    "src/routers/write/accounts.py::DELETE /ledgers/{ledger_id}/accounts/{account_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:ledgerId/accounts/:id"
+    },
+    "src/routers/write/accounts.py::PATCH /ledgers/{ledger_id}/accounts/{account_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:ledgerId/accounts/:id"
+    },
+    "src/routers/write/accounts.py::POST /ledgers/{ledger_id}/accounts": {
+      "target": "src/routes/write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/accounts"
+    },
+    "src/routers/write/budgets.py::DELETE /ledgers/{ledger_id}/budgets/{budget_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:ledgerId/budgets/:id"
+    },
+    "src/routers/write/budgets.py::PATCH /ledgers/{ledger_id}/budgets/{budget_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:ledgerId/budgets/:id"
+    },
+    "src/routers/write/budgets.py::POST /ledgers/{ledger_id}/budgets": {
+      "target": "src/routes/write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/budgets"
+    },
+    "src/routers/write/categories.py::DELETE /ledgers/{ledger_id}/categories/{category_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:ledgerId/categories/:id"
+    },
+    "src/routers/write/categories.py::PATCH /ledgers/{ledger_id}/categories/{category_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:ledgerId/categories/:id"
+    },
+    "src/routers/write/categories.py::POST /ledgers/{ledger_id}/categories": {
+      "target": "src/routes/write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/categories"
+    },
+    "src/routers/write/exchange_rate_overrides.py::DELETE /exchange-rate-overrides": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/exchange-rate-overrides"
+    },
+    "src/routers/write/exchange_rate_overrides.py::PUT /exchange-rate-overrides": {
+      "target": "src/routes/write.ts",
+      "local_method": "PUT",
+      "local_path": "/exchange-rate-overrides"
+    },
+    "src/routers/write/ledgers.py::DELETE /ledgers/{ledger_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:ledgerId"
+    },
+    "src/routers/write/ledgers.py::PATCH /ledgers/{ledger_id}/meta": {
+      "target": "src/routes/write.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:ledgerId/meta"
+    },
+    "src/routers/write/ledgers.py::POST /ledgers": {
+      "target": "src/routes/write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers"
+    },
+    "src/routers/write/tags.py::DELETE /ledgers/{ledger_id}/tags/{tag_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:ledgerId/tags/:id"
+    },
+    "src/routers/write/tags.py::PATCH /ledgers/{ledger_id}/tags/{tag_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:ledgerId/tags/:id"
+    },
+    "src/routers/write/tags.py::POST /ledgers/{ledger_id}/tags": {
+      "target": "src/routes/write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/tags"
+    },
+    "src/routers/write/transactions_batch_delete.py::POST /ledgers/{ledger_id}/transactions/batch/delete": {
+      "target": "src/routes/batch_write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/transactions/batch/delete"
+    },
+    "src/routers/write/transactions_batch.py::POST /ledgers/{ledger_id}/transactions/batch": {
+      "target": "src/routes/batch_write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/transactions/batch"
+    },
+    "src/routers/write/transactions_move.py::POST /ledgers/{ledger_id}/transactions/batch/move": {
+      "target": "src/routes/transactions_move.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/transactions/batch/move"
+    },
+    "src/routers/write/transactions_move.py::POST /ledgers/{ledger_id}/transactions/batch/move/prepare": {
+      "target": "src/routes/transactions_move.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/transactions/batch/move/prepare"
+    },
+    "src/routers/write/transactions.py::DELETE /ledgers/{ledger_id}/transactions/{tx_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "DELETE",
+      "local_path": "/ledgers/:ledgerId/transactions/:id"
+    },
+    "src/routers/write/transactions.py::PATCH /ledgers/{ledger_id}/transactions/{tx_id}": {
+      "target": "src/routes/write.ts",
+      "local_method": "PATCH",
+      "local_path": "/ledgers/:ledgerId/transactions/:id"
+    },
+    "src/routers/write/transactions.py::POST /ledgers/{ledger_id}/transactions": {
+      "target": "src/routes/write.ts",
+      "local_method": "POST",
+      "local_path": "/ledgers/:ledgerId/transactions"
+    },
+    "src/main.py::GET /": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/"
+    },
+    "src/routers/devices.py::GET /": {
+      "target": "src/routes/devices.ts",
+      "local_method": "GET",
+      "local_path": "/"
+    },
+    "src/routers/notifications.py::GET /": {
+      "target": "src/routes/notifications.ts",
+      "local_method": "GET",
+      "local_path": "/"
+    },
+    "src/routers/mcp_calls.py::GET /": {
+      "target": "src/routes/mcp_calls.ts",
+      "local_method": "GET",
+      "local_path": "/"
+    },
+    "src/routers/pats.py::POST /": {
+      "target": "src/routes/pats.ts",
+      "local_method": "POST",
+      "local_path": "/"
+    },
+    "src/routers/pats.py::GET /": {
+      "target": "src/routes/pats.ts",
+      "local_method": "GET",
+      "local_path": "/"
+    },
+    "src/routers/pats.py::DELETE /{pat_id}": {
+      "target": "src/routes/pats.ts",
+      "local_method": "DELETE",
+      "local_path": "/:id"
+    },
+    "src/routers/attachments.py::POST /upload": {
+      "target": "src/routes/attachments.ts",
+      "local_method": "POST",
+      "local_path": "/upload"
+    },
+    "src/routers/import_data/endpoints.py::POST /upload": {
+      "target": "src/routes/import_data.ts",
+      "local_method": "POST",
+      "local_path": "/upload"
+    },
+    "src/routers/import_data/endpoints.py::DELETE /{token}": {
+      "target": "src/routes/import_data.ts",
+      "local_method": "DELETE",
+      "local_path": "/:token"
+    },
+    "src/routers/read/ledgers.py::GET /ledgers": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers"
+    },
+    "src/routers/sync/ledgers.py::GET /ledgers": {
+      "target": "src/routes/sync/snapshot.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers"
+    },
+    "src/routers/profile.py::GET /avatar/{user_id}": {
+      "target": "src/index.ts",
+      "local_method": "GET",
+      "local_path": "/api/v1/profile/avatar/:userId",
+      "note": "本地公开头像下载路由直接注册在 src/index.ts 且带 /api/v1/profile 前缀"
+    },
+    "src/routers/read/summary.py::GET /summary": {
+      "target": "src/routes/summary.ts",
+      "local_method": "GET",
+      "local_path": "/",
+      "note": "本地 summaryRouter 挂在 /api/v1/read/summary，路由本身为 /"
+    },
+    "src/routers/read/workspace.py::GET /workspace/transactions.csv": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/transactions.csv",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/read/workspace.py::GET /workspace/accounts": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/accounts",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/read/workspace.py::GET /workspace/categories": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/categories",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/read/workspace.py::GET /workspace/tags": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/tags",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/read/workspace.py::GET /workspace/ledger-counts": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/ledger-counts",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/read/workspace.py::GET /workspace/analytics": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/analytics",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/read/workspace.py::GET /workspace/net-worth-history": {
+      "target": "src/routes/workspace.ts",
+      "local_method": "GET",
+      "local_path": "/net-worth-history",
+      "note": "本地 workspaceRouter 挂在 /api/v1/read/workspace，路由本身无 /workspace 前缀"
+    },
+    "src/routers/ws.py::WEBSOCKET /ws": {
+      "target": "src/routes/websocket.ts",
+      "local_method": "GET",
+      "local_path": "/",
+      "note": "Workers WS upgrade 路由为 wsRouter GET / 挂在 /ws"
+    }
+  }
+}
