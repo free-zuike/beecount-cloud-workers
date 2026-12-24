@@ -122,11 +122,17 @@ describe('删 tx 清理路径(移植上游 test_shared_ledger_delete_cleanup.py)
     await pushTx('tx-X', 'L1', { syncId: 'tx-X', type: 'expense', amount: 20, happenedAt: new Date().toISOString() });
     expect(changesFor('tx-X').filter(c => c.action === 'upsert').length).toBe(2);
 
-    // web DELETE
-    const delRes = await app.request('/api/v1/write/ledgers/L1/transactions/tx-X', {
-      method: 'DELETE',
+    // 移动端 /sync/push delete（对齐上游 sync_applier._delete_tx → 压缩 upsert）
+    const delRes = await app.request('/api/v1/sync/push', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Test-User': 'owner', 'X-Device-ID': 'dev-owner' },
-      body: JSON.stringify({ base_change_id: 0 }),
+      body: JSON.stringify({
+        device_id: 'dev-owner',
+        changes: [{
+          ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-X',
+          action: 'delete', payload: {}, updated_at: new Date(Date.now() + 5000).toISOString(),
+        }],
+      }),
     }, { DB: db });
     expect(delRes.status).toBe(200);
 
@@ -153,10 +159,16 @@ describe('删 tx 清理路径(移植上游 test_shared_ledger_delete_cleanup.py)
       }),
     }, { DB: db });
 
-    const delRes = await app.request('/api/v1/write/ledgers/L1/transactions/tx-X', {
-      method: 'DELETE',
+    const delRes = await app.request('/api/v1/sync/push', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Test-User': 'owner', 'X-Device-ID': 'dev-owner' },
-      body: JSON.stringify({ base_change_id: 0 }),
+      body: JSON.stringify({
+        device_id: 'dev-owner',
+        changes: [{
+          ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-X',
+          action: 'delete', payload: {}, updated_at: new Date(Date.now() + 5000).toISOString(),
+        }],
+      }),
     }, { DB: db });
     expect(delRes.status).toBe(200);
 

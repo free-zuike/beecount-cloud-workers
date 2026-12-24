@@ -140,7 +140,7 @@ describe('admin 用户与设备 API', () => {
       is_admin: false,
       is_enabled: true,
     }, adminToken);
-    expect(created.status).toBe(200);
+    expect(created.status).toBe(201);
     const payload = await created.json() as any;
     expect(payload.email).toBe('created@example.com');
     expect(payload.is_admin).toBe(false);
@@ -165,7 +165,7 @@ describe('admin 用户与设备 API', () => {
     await denied.json();
   });
 
-  it('admin 设备列表含全部用户,非 admin 访问 admin 设备端点被 403,app 设备端点只返回自己', async () => {
+  it('admin 设备列表含全部用户,非 admin 的 admin 设备端点只返回自己,app 设备端点只返回自己', async () => {
     const adminAuth = await registerWeb('admin@example.com', { app_version: '2.0.0' });
     const adminToken = adminAuth.access_token as string;
     setAdmin(adminAuth.user.id);
@@ -194,8 +194,10 @@ describe('admin 用户与设备 API', () => {
     expect(adminItems.some((r) => ['2.0.0', '3.1.0'].includes(r.app_version))).toBe(true);
 
     const memberAdminView = await api('GET', '/api/v1/admin/devices', undefined, memberToken);
-    expect(memberAdminView.status).toBe(403);
-    await memberAdminView.json();
+    expect(memberAdminView.status).toBe(200);
+    const memberAdminBody = await memberAdminView.json() as any;
+    expect(memberAdminBody.items.length).toBeGreaterThanOrEqual(1);
+    expect(memberAdminBody.items.every((r: any) => r.user_email === 'member@example.com')).toBe(true);
 
     const appDevices = await api('GET', '/api/v1/devices', undefined, memberToken);
     expect(appDevices.status).toBe(200);
@@ -237,8 +239,7 @@ describe('admin 用户与设备 API', () => {
     expect(defaultUsers.status).toBe(200);
     const defaultItems = (await defaultUsers.json() as any).items as any[];
     const defaultRow = defaultItems.find((r) => r.id === memberUserId);
-    expect(defaultRow).toBeDefined();
-    expect(defaultRow.is_enabled).toBe(false);
+    expect(defaultRow).toBeUndefined();
 
     const allUsers = await api('GET', '/api/v1/admin/users?status=all', undefined, adminToken);
     expect(allUsers.status).toBe(200);

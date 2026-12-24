@@ -3,6 +3,7 @@
  */
 import { nullOr, asStr, convertBooleans, safeJsonStringify, type LatestChangeRow, type SyncChangeOutWinner } from './shared';
 import { serverLogger } from '../../lib/logger';
+import { toPydanticUtcIso } from '../../lib/datetime';
 
 // ---------------------------------------------------------------------------
 // #150：逐项回执辅助（对齐上游 sync_applier.py merge_with_existing + push.py _winner）
@@ -301,7 +302,7 @@ export async function buildWinner(
     entity_sync_id: row.entity_sync_id,
     action: row.action,
     payload,
-    updated_at: row.updated_at,
+    updated_at: (toPydanticUtcIso(row.updated_at) ?? row.updated_at) as string,
     updated_by_device_id: row.updated_by_device_id,
     scope: row.scope,
   };

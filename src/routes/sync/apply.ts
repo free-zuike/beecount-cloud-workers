@@ -7,6 +7,7 @@ import { isAttachmentStillReferenced } from '../../lib/attachment-reference';
 import { normalizeTransactionAccounts, type TxAccountColumns } from '../../lib/transaction-normalization';
 import { serverLogger } from '../../lib/logger';
 import { nullOr, asStr, safeJsonStringify, resolveTagsCsv, convertBooleans, nowUtc } from './shared';
+import { parseUtcMs } from '../../lib/datetime';
 import { attachmentLocalNames } from './winner';
 import type { PushApplyContext } from './preload';
 import {
@@ -41,15 +42,26 @@ export async function applyUserChangeToProjection(
 
   if (action === 'delete') {
     if (entity_type === 'category') {
-      // 删除前收集图标信息（有预载字典时不查库）
-      const catIcon = r2
-        ? (categoryDict
-            ? { icon_cloud_file_id: (categoryDict.get(entity_sync_id)?.icon_cloud_file_id ?? null) as string | null }
-            : await db.prepare(
-                'SELECT icon_cloud_file_id FROM user_category_projection WHERE sync_id = ? AND user_id = ?'
-              ).bind(entity_sync_id, userId).first<{ icon_cloud_file_id: string | null }>())
-        : null;
-      const fileId = catIcon?.icon_cloud_file_id;
+      // 对齐上游 collect_category_icon_fileids：自身 + parent_name 指向本分类的子分类图标
+      const ownRow = categoryDict
+        ? (categoryDict.get(entity_sync_id) ?? null)
+        : await db.prepare(
+            'SELECT name, icon_cloud_file_id FROM user_category_projection WHERE sync_id = ? AND user_id = ?'
+          ).bind(entity_sync_id, userId).first<{ name: string | null; icon_cloud_file_id: string | null }>();
+      const fileIds = new Set<string>();
+      const selfIcon = (ownRow as { icon_cloud_file_id?: string | null } | null)?.icon_cloud_file_id;
+      if (typeof selfIcon === 'string' && selfIcon.trim()) fileIds.add(selfIcon.trim());
+      const ownName = (ownRow as { name?: string | null } | null)?.name;
+      if (typeof ownName === 'string' && ownName) {
+        const childIcons = await db.prepare(
+          'SELECT icon_cloud_file_id FROM user_category_projection WHERE user_id = ? AND parent_name = ? AND sync_id != ?',
+        ).bind(userId, ownName, entity_sync_id).all<{ icon_cloud_file_id: string | null }>();
+        for (const c of childIcons.results) {
+          if (typeof c.icon_cloud_file_id === 'string' && c.icon_cloud_file_id.trim()) {
+            fileIds.add(c.icon_cloud_file_id.trim());
+          }
+        }
+      }
       categoryDict?.delete(entity_sync_id);
 
       // 删投影 + 紧凑化历史（同事务原子）
@@ -62,22 +74,27 @@ export async function applyUserChangeToProjection(
       ]);
 
       // gc 孤立图标（best-effort，投影已删后才能检查引用）
-      if (fileId) {
+      for (const fileId of fileIds) {
         try {
           const stillUsed = await db.prepare(
             'SELECT COUNT(*) as cnt FROM user_category_projection WHERE icon_cloud_file_id = ? AND user_id = ?'
           ).bind(fileId, userId).first<{ cnt: number }>();
-          if (!stillUsed || stillUsed.cnt === 0) {
-            const iconRow = await db.prepare(
-              "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
-            ).bind(fileId).first<{ storage_path: string }>();
-            if (iconRow?.storage_path) {
-              // 统一删除入口：覆盖 R2 + WebDAV/S3/B2/FTP/SFTP 所有远端 + 前缀/旧路径兼容
-              await deleteFromStorage(db, { R2: r2 }, iconRow.storage_path.replace(/^beecount\//, ''));
-            }
-            await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+          if (stillUsed && stillUsed.cnt > 0) continue;
+          const txRef = await db.prepare(
+            `SELECT COUNT(*) as cnt FROM read_tx_projection
+             WHERE user_id = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
+               OR INSTR(pending_attachment_gc_json, ?) > 0)`,
+          ).bind(userId, `"cloudFileId":"${fileId}"`, `"cloudFileId": "${fileId}"`, `"${fileId}":`)
+            .first<{ cnt: number }>();
+          if (txRef && txRef.cnt > 0) continue;
+          const iconRow = await db.prepare(
+            "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
+          ).bind(fileId).first<{ storage_path: string }>();
+          if (iconRow?.storage_path) {
+            await deleteFromStorage(db, { R2: r2 }, iconRow.storage_path.replace(/^beecount\//, ''));
           }
-        } catch {}
+          await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+        } catch { /* best-effort */ }
       }
     } else if (entity_type === 'account') {
       await pushWrites([
@@ -88,7 +105,56 @@ export async function applyUserChangeToProjection(
         ).bind(userId, entity_type, entity_sync_id),
       ]);
     } else if (entity_type === 'tag') {
+      // 对齐上游 projection.delete_tag：detach 该用户所有账本交易里的 tag 引用
+      const prevTag = await db.prepare(
+        'SELECT name FROM user_tag_projection WHERE user_id = ? AND sync_id = ?',
+      ).bind(userId, entity_sync_id).first<{ name: string | null }>();
+      const oldName = typeof prevTag?.name === 'string' ? prevTag.name : null;
+      const txRows = await db.prepare(
+        'SELECT ledger_id, sync_id, tags_csv, tag_sync_ids_json FROM read_tx_projection WHERE user_id = ?',
+      ).bind(userId).all<{ ledger_id: string; sync_id: string; tags_csv: string | null; tag_sync_ids_json: string | null }>();
+      const detachStmts: any[] = [];
+      for (const row of txRows.results) {
+        if (row.tag_sync_ids_json) {
+          let ids: unknown;
+          try { ids = JSON.parse(row.tag_sync_ids_json); } catch { continue; }
+          if (!Array.isArray(ids) || !ids.includes(entity_sync_id)) continue;
+          const remaining = ids.filter((item) => item !== entity_sync_id);
+          const newIdsJson = remaining.length > 0 ? safeJsonStringify(remaining) : null;
+          let newTags = row.tags_csv;
+          if (oldName && row.tags_csv) {
+            const names = row.tags_csv.split(',').map((v) => v.trim());
+            const kept = names.filter((name) => name && name !== oldName);
+            newTags = kept.length > 0 ? kept.join(',') : null;
+          }
+          detachStmts.push(
+            db.prepare('UPDATE read_tx_projection SET tags_csv = ?, tag_sync_ids_json = ? WHERE ledger_id = ? AND sync_id = ?')
+              .bind(newTags, newIdsJson, row.ledger_id, row.sync_id),
+          );
+          ctx?.existingTx.get(row.ledger_id)?.set(row.sync_id, {
+            ...(ctx.existingTx.get(row.ledger_id)?.get(row.sync_id) ?? {}),
+            tags_csv: newTags,
+            tag_sync_ids_json: newIdsJson,
+            sync_id: row.sync_id,
+          });
+        } else if (oldName && row.tags_csv && row.tags_csv.includes(oldName)) {
+          const names = row.tags_csv.split(',').map((v) => v.trim());
+          const kept = names.filter((name) => name && name !== oldName);
+          const newTags = kept.length > 0 ? kept.join(',') : null;
+          if (newTags === (row.tags_csv || null)) continue;
+          detachStmts.push(
+            db.prepare('UPDATE read_tx_projection SET tags_csv = ? WHERE ledger_id = ? AND sync_id = ?')
+              .bind(newTags, row.ledger_id, row.sync_id),
+          );
+          ctx?.existingTx.get(row.ledger_id)?.set(row.sync_id, {
+            ...(ctx.existingTx.get(row.ledger_id)?.get(row.sync_id) ?? {}),
+            tags_csv: newTags,
+            sync_id: row.sync_id,
+          });
+        }
+      }
       await pushWrites([
+        ...detachStmts,
         db.prepare('DELETE FROM user_tag_projection WHERE sync_id = ? AND user_id = ?')
           .bind(entity_sync_id, userId),
         db.prepare(
@@ -230,19 +296,52 @@ export async function applyUserChangeToProjection(
 
     await pushWrites(stmts);
   } else if (entity_type === 'account') {
-    // APP 用 camelCase，原版用 snake_case
-    const accountType = (payload as any).accountType ?? payload.account_type ?? (payload as any).type ?? null;
-    const initialBalance = (payload as any).initialBalance ?? payload.initial_balance ?? 0;
-    const creditLimit = (payload as any).creditLimit ?? payload.credit_limit ?? null;
-    const billingDay = (payload as any).billingDay ?? payload.billing_day ?? null;
-    const paymentDueDay = (payload as any).paymentDueDay ?? payload.payment_due_day ?? null;
-    const bankName = (payload as any).bankName ?? payload.bank_name ?? null;
-    const cardLastFour = (payload as any).cardLastFour ?? payload.card_last_four ?? null;
-    // #155：账单日归属偏好（值域防御：非法枚举落 NULL，对齐上游 _opt_billing_day_rule）
+    const isNonNull = (v: unknown): boolean => v !== null && v !== undefined;
+    const pyStr = (v: unknown): string | null => {
+      if (v === null || v === undefined) return null;
+      const text = String(v).trim();
+      return text ? text : null;
+    };
+    const asNum = (v: unknown, def = 0): number => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : def;
+      if (typeof v === 'boolean') return v ? 1 : 0;
+      if (typeof v === 'string' && v.trim() !== '') {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : def;
+      }
+      return def;
+    };
+    const optNum = (v: unknown): number | null => {
+      if (!isNonNull(v)) return null;
+      if (typeof v === 'boolean') return v ? 1 : 0;
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+      const n = Number(String(v).trim());
+      return Number.isFinite(n) ? n : null;
+    };
+    const optInt = (v: unknown): number | null => {
+      if (!isNonNull(v)) return null;
+      if (typeof v === 'boolean') return v ? 1 : 0;
+      if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) : null;
+      const text = String(v).trim();
+      return /^[+-]?\d+$/.test(text) ? Number(text) : null;
+    };
+    const asBoolLike = (v: unknown, def: boolean): boolean => {
+      if (v === null || v === undefined) return def;
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'number') return v !== 0;
+      if (typeof v === 'string') return new Set(['true', '1', 'yes', 'y', 't']).has(v.trim().toLowerCase());
+      return def;
+    };
+    const pickPayload = (...keys: string[]): { found: boolean; value: unknown } => {
+      for (const key of keys) {
+        if (Object.prototype.hasOwnProperty.call(payload, key) && isNonNull((payload as any)[key])) {
+          return { found: true, value: (payload as any)[key] };
+        }
+      }
+      return { found: false, value: undefined };
+    };
     const normalizeRule = (raw: unknown): string | null =>
       raw === 'next_cycle' || raw === 'current_cycle' ? raw : null;
-    const billingDayRuleRaw = (payload as any).billingDayRule ?? payload.billing_day_rule;
-    const billingDayRule = normalizeRule(billingDayRuleRaw);
 
     // 合并 rename 检查和现有行查询为一次 SELECT（有预载时直接取）
     const existingRow = (userGlobalMap
@@ -261,41 +360,55 @@ export async function applyUserChangeToProjection(
       bank_name: string | null; card_last_four: string | null; hidden: number | null;
     } | null;
 
-    // Rename cascade + 投影 upsert 同事务原子写入
-    const newName = (payload.name as string) ?? null;
+    // 对齐 _merge_from_spec：非 None payload 覆盖旧值；upsert 时再按列类型强转。
+    const namePick = pickPayload('name');
+    const typePick = pickPayload('type', 'accountType', 'account_type');
+    const currencyPick = pickPayload('currency');
+    const initPick = pickPayload('initialBalance', 'initial_balance');
+    const notePick = pickPayload('note');
+    const creditPick = pickPayload('creditLimit', 'credit_limit');
+    const billingPick = pickPayload('billingDay', 'billing_day');
+    const duePick = pickPayload('paymentDueDay', 'payment_due_day');
+    const rulePick = pickPayload('billingDayRule', 'billing_day_rule');
+    const bankPick = pickPayload('bankName', 'bank_name');
+    const lastFourPick = pickPayload('cardLastFour', 'card_last_four');
+    const hiddenPick = pickPayload('hidden');
+
+    const merged = {
+      name: pyStr(namePick.found ? namePick.value : existingRow?.name),
+      account_type: pyStr(typePick.found ? typePick.value : existingRow?.account_type),
+      currency: pyStr(currencyPick.found ? currencyPick.value : existingRow?.currency),
+      initial_balance: asNum(initPick.found ? initPick.value : existingRow?.initial_balance, 0),
+      note: pyStr(notePick.found ? notePick.value : existingRow?.note),
+      credit_limit: optNum(creditPick.found ? creditPick.value : existingRow?.credit_limit),
+      billing_day: optInt(billingPick.found ? billingPick.value : existingRow?.billing_day),
+      payment_due_day: optInt(duePick.found ? duePick.value : existingRow?.payment_due_day),
+      billing_day_rule: normalizeRule(rulePick.found ? rulePick.value : existingRow?.billing_day_rule),
+      bank_name: pyStr(bankPick.found ? bankPick.value : existingRow?.bank_name),
+      card_last_four: pyStr(lastFourPick.found ? lastFourPick.value : existingRow?.card_last_four),
+      hidden: asBoolLike(hiddenPick.found ? hiddenPick.value : existingRow?.hidden, false) ? 1 : 0,
+    };
+
     const stmts2: any[] = [];
-    if (newName && existingRow?.name && existingRow.name !== newName) {
+    const payloadNewName = pyStr(payload.name);
+    const oldName = pyStr(existingRow?.name);
+    if (payloadNewName && oldName && oldName !== payloadNewName) {
       stmts2.push(
         db.prepare('UPDATE read_tx_projection SET account_name = ? WHERE user_id = ? AND account_sync_id = ?')
-          .bind(newName, userId, entity_sync_id),
+          .bind(payloadNewName, userId, entity_sync_id),
         db.prepare('UPDATE read_tx_projection SET from_account_name = ? WHERE user_id = ? AND from_account_sync_id = ?')
-          .bind(newName, userId, entity_sync_id),
+          .bind(payloadNewName, userId, entity_sync_id),
         db.prepare('UPDATE read_tx_projection SET to_account_name = ? WHERE user_id = ? AND to_account_sync_id = ?')
-          .bind(newName, userId, entity_sync_id),
+          .bind(payloadNewName, userId, entity_sync_id),
       );
     }
 
-    const merged = {
-      name: newName ?? existingRow?.name ?? null,
-      account_type: accountType ?? existingRow?.account_type ?? null,
-      currency: payload.currency ?? existingRow?.currency ?? null,
-      initial_balance: initialBalance ?? existingRow?.initial_balance ?? 0,
-      note: payload.note ?? existingRow?.note ?? null,
-      credit_limit: creditLimit ?? existingRow?.credit_limit ?? null,
-      billing_day: billingDay ?? existingRow?.billing_day ?? null,
-      payment_due_day: paymentDueDay ?? existingRow?.payment_due_day ?? null,
-      billing_day_rule: billingDayRuleRaw !== undefined ? billingDayRule : (existingRow?.billing_day_rule ?? null),
-      bank_name: bankName ?? existingRow?.bank_name ?? null,
-      card_last_four: cardLastFour ?? existingRow?.card_last_four ?? null,
-      hidden: (payload as any).hidden ?? existingRow?.hidden ?? 0,
-    };
-
     if (ctx) {
-      if (ctx.accountNames && newName && existingRow?.name && existingRow.name !== newName) {
-        ctx.accountNames.set(existingRow.name, (ctx.accountNames.get(existingRow.name) ?? []).filter((id) => id !== entity_sync_id));
-        const newList = ctx.accountNames.get(newName) ?? [];
+      if (ctx.accountNames && payloadNewName && oldName && oldName !== payloadNewName) {
+        ctx.accountNames.set(oldName, (ctx.accountNames.get(oldName) ?? []).filter((id) => id !== entity_sync_id));
+        const newList = ctx.accountNames.get(payloadNewName) ?? [];
         if (!newList.includes(entity_sync_id)) newList.push(entity_sync_id);
-        ctx.accountNames.set(newName, newList);
+        ctx.accountNames.set(payloadNewName, newList);
       }
       userGlobalMap?.set(entity_sync_id, {
         ...(existingRow ?? {}),
@@ -307,36 +420,28 @@ export async function applyUserChangeToProjection(
     }
 
     if (existingRow) {
-      // 动态 UPDATE，只更新提供的字段
-      const sets: string[] = [];
-      const vals: unknown[] = [];
-      if (payload.name !== undefined) { sets.push('name = ?'); vals.push(payload.name); }
-      if ((payload as any).accountType !== undefined || payload.account_type !== undefined || (payload as any).type !== undefined) { sets.push('account_type = ?'); vals.push(accountType); }
-      if (payload.currency !== undefined) { sets.push('currency = ?'); vals.push(payload.currency); }
-      if ((payload as any).initialBalance !== undefined || payload.initial_balance !== undefined) { sets.push('initial_balance = ?'); vals.push(initialBalance); }
-      if (payload.note !== undefined) { sets.push('note = ?'); vals.push(payload.note); }
-      if ((payload as any).creditLimit !== undefined || payload.credit_limit !== undefined) { sets.push('credit_limit = ?'); vals.push(creditLimit); }
-      if ((payload as any).billingDay !== undefined || payload.billing_day !== undefined) { sets.push('billing_day = ?'); vals.push(billingDay); }
-      if ((payload as any).paymentDueDay !== undefined || payload.payment_due_day !== undefined) { sets.push('payment_due_day = ?'); vals.push(paymentDueDay); }
-      if ((payload as any).billingDayRule !== undefined || payload.billing_day_rule !== undefined) { sets.push('billing_day_rule = ?'); vals.push(billingDayRule); }
-      if ((payload as any).bankName !== undefined || payload.bank_name !== undefined) { sets.push('bank_name = ?'); vals.push(bankName); }
-      if ((payload as any).cardLastFour !== undefined || payload.card_last_four !== undefined) { sets.push('card_last_four = ?'); vals.push(cardLastFour); }
-      if ((payload as any).hidden !== undefined) { sets.push('hidden = ?'); vals.push((payload as any).hidden ? 1 : 0); }
-      sets.push('source_change_id = ?');
-      vals.push(change.change_id ?? 0);
-      vals.push(entity_sync_id, userId);
       stmts2.push(
         db.prepare(
-          `UPDATE user_account_projection SET ${sets.join(', ')} WHERE sync_id = ? AND user_id = ?`
-        ).bind(...vals),
+          `UPDATE user_account_projection SET
+           name = ?, account_type = ?, currency = ?, initial_balance = ?,
+           note = ?, credit_limit = ?, billing_day = ?, payment_due_day = ?,
+           billing_day_rule = ?, bank_name = ?, card_last_four = ?, hidden = ?,
+           source_change_id = ?
+           WHERE sync_id = ? AND user_id = ?`,
+        ).bind(
+          merged.name, merged.account_type, merged.currency, merged.initial_balance,
+          merged.note, merged.credit_limit, merged.billing_day, merged.payment_due_day,
+          merged.billing_day_rule, merged.bank_name, merged.card_last_four, merged.hidden,
+          change.change_id ?? 0, entity_sync_id, userId,
+        ),
       );
     } else {
       stmts2.push(
         db.prepare(
-          `INSERT OR REPLACE INTO user_account_projection
+          `INSERT INTO user_account_projection
            (sync_id, user_id, name, account_type, currency, initial_balance,
             note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, source_change_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           entity_sync_id, userId, merged.name, merged.account_type,
           merged.currency, merged.initial_balance, merged.note,
@@ -349,57 +454,54 @@ export async function applyUserChangeToProjection(
 
     await pushWrites(stmts2);
   } else if (entity_type === 'tag') {
-    // Rename cascade：标签改名时更新 read_tx_projection 的 tags_csv
-    const newName = (payload.name as string) ?? null;
-    if (newName) {
-      const prevRow = (userGlobalMap
-        ? (userGlobalMap.get(entity_sync_id) ?? null)
-        : await db.prepare('SELECT name FROM user_tag_projection WHERE sync_id = ? AND user_id = ?')
-            .bind(entity_sync_id, userId).first<{ name: string | null }>()) as { name: string | null } | null;
-      const oldName = prevRow?.name;
-      if (oldName && oldName !== newName) {
-        // 对齐上游 rename_cascade_tag：两条查询取并集——
-        // 1) tag_sync_ids_json 精确引用了该 tag sync_id (mobile/web 完整数据)
-        // 2) tags_csv 包含旧名称但 tag_sync_ids_json 为空 (legacy/不完整数据,issue #5)
-        const likePattern = `%"${entity_sync_id}"%`;
-        const likeName = `%${oldName}%`;
-        const txRows = await db.prepare(
-          `SELECT ledger_id, sync_id, tags_csv FROM read_tx_projection
-           WHERE user_id = ? AND tag_sync_ids_json LIKE ?`
-        ).bind(userId, likePattern).all<{ ledger_id: string; sync_id: string; tags_csv: string | null }>();
-        const nameOnlyRows = await db.prepare(
-          `SELECT ledger_id, sync_id, tags_csv FROM read_tx_projection
-           WHERE user_id = ? AND tags_csv LIKE ? AND tag_sync_ids_json IS NULL`
-        ).bind(userId, likeName).all<{ ledger_id: string; sync_id: string; tags_csv: string | null }>();
-        // 去重合并(理论上不重叠,防御性)
-        const seen = new Set<string>();
-        const allRows: Array<{ ledger_id: string; sync_id: string; tags_csv: string | null }> = [];
-        for (const row of [...txRows.results, ...nameOnlyRows.results]) {
-          const key = `${row.ledger_id}:${row.sync_id}`;
-          if (!seen.has(key)) { seen.add(key); allRows.push(row); }
-        }
-        for (const tx of allRows) {
-          if (!tx.tags_csv) continue;
-          const parts = tx.tags_csv.split(',').map(p => p.trim());
-          const replaced = parts.map(p => p === oldName ? newName : p);
-          if (replaced.join(',') !== parts.join(',')) {
-            await db.prepare('UPDATE read_tx_projection SET tags_csv = ? WHERE ledger_id = ? AND sync_id = ?')
-              .bind(replaced.join(','), tx.ledger_id, tx.sync_id).run();
-          }
-        }
-      }
-    }
-
-    // merge_with_existing
+    const pyStr = (v: unknown): string | null => {
+      if (v === null || v === undefined) return null;
+      const text = String(v).trim();
+      return text ? text : null;
+    };
     const existingRow = (userGlobalMap
       ? (userGlobalMap.get(entity_sync_id) ?? null)
       : await db.prepare(
           'SELECT name, color FROM user_tag_projection WHERE sync_id = ? AND user_id = ?'
         ).bind(entity_sync_id, userId).first<{ name: string | null; color: string | null }>()) as { name: string | null; color: string | null } | null;
 
+    const oldName = pyStr(existingRow?.name);
+    const payloadNewName = Object.prototype.hasOwnProperty.call(payload, 'name')
+      && payload.name !== null && payload.name !== undefined ? pyStr(payload.name) : null;
+    // Rename cascade：标签改名时更新 read_tx_projection 的 tags_csv
+    if (payloadNewName && oldName && oldName !== payloadNewName) {
+      const likePattern = `%"${entity_sync_id}"%`;
+      const likeName = `%${oldName}%`;
+      const txRows = await db.prepare(
+        `SELECT ledger_id, sync_id, tags_csv FROM read_tx_projection
+         WHERE user_id = ? AND tag_sync_ids_json LIKE ?`
+      ).bind(userId, likePattern).all<{ ledger_id: string; sync_id: string; tags_csv: string | null }>();
+      const nameOnlyRows = await db.prepare(
+        `SELECT ledger_id, sync_id, tags_csv FROM read_tx_projection
+         WHERE user_id = ? AND tags_csv LIKE ? AND tag_sync_ids_json IS NULL`
+      ).bind(userId, likeName).all<{ ledger_id: string; sync_id: string; tags_csv: string | null }>();
+      const seen = new Set<string>();
+      const allRows: Array<{ ledger_id: string; sync_id: string; tags_csv: string | null }> = [];
+      for (const row of [...txRows.results, ...nameOnlyRows.results]) {
+        const key = `${row.ledger_id}:${row.sync_id}`;
+        if (!seen.has(key)) { seen.add(key); allRows.push(row); }
+      }
+      for (const tx of allRows) {
+        if (!tx.tags_csv) continue;
+        const parts = tx.tags_csv.split(',').map((part) => part.trim()).filter(Boolean);
+        const replaced = parts.map((part) => (part === oldName ? payloadNewName : part));
+        if (replaced.join(',') !== parts.join(',')) {
+          await db.prepare('UPDATE read_tx_projection SET tags_csv = ? WHERE ledger_id = ? AND sync_id = ?')
+            .bind(replaced.join(','), tx.ledger_id, tx.sync_id).run();
+          const cached = ctx?.existingTx.get(tx.ledger_id)?.get(tx.sync_id);
+          if (cached) cached.tags_csv = replaced.join(',');
+        }
+      }
+    }
+
     const merged = {
-      name: payload.name ?? existingRow?.name ?? null,
-      color: payload.color ?? existingRow?.color ?? null,
+      name: pyStr(payload.name !== null && payload.name !== undefined ? payload.name : existingRow?.name),
+      color: pyStr(payload.color !== null && payload.color !== undefined ? payload.color : existingRow?.color),
     };
 
     if (ctx) {
@@ -414,24 +516,16 @@ export async function applyUserChangeToProjection(
     }
 
     if (existingRow) {
-      // 动态 UPDATE，只更新提供的字段
-      const sets: string[] = [];
-      const vals: unknown[] = [];
-      if (payload.name !== undefined) { sets.push('name = ?'); vals.push(payload.name); }
-      if (payload.color !== undefined) { sets.push('color = ?'); vals.push(payload.color); }
-      sets.push('source_change_id = ?');
-      vals.push(change.change_id ?? 0);
-      vals.push(entity_sync_id, userId);
       await pushWrites([
         db.prepare(
-          `UPDATE user_tag_projection SET ${sets.join(', ')} WHERE sync_id = ? AND user_id = ?`
-        ).bind(...vals),
+          'UPDATE user_tag_projection SET name = ?, color = ?, source_change_id = ? WHERE sync_id = ? AND user_id = ?',
+        ).bind(merged.name, merged.color, change.change_id ?? 0, entity_sync_id, userId),
       ]);
     } else {
       await pushWrites([
         db.prepare(
-          `INSERT OR REPLACE INTO user_tag_projection (sync_id, user_id, name, color, source_change_id)
-           VALUES (?, ?, ?, ?, ?)`
+          `INSERT INTO user_tag_projection (sync_id, user_id, name, color, source_change_id)
+           VALUES (?, ?, ?, ?, ?)`,
         ).bind(entity_sync_id, userId, merged.name, merged.color, change.change_id ?? 0),
       ]);
     }
@@ -498,21 +592,20 @@ export async function applyChangeToProjection(
   // 处理 ledger / ledger_snapshot upsert - 创建或更新账本元数据
   if ((change.entity_type === 'ledger' || change.entity_type === 'ledger_snapshot') && change.action === 'upsert') {
     const payload = change.payload as Record<string, unknown>;
-    const name = (payload.ledgerName ?? payload.ledger_name ?? payload.name ?? null) as string | null;
-    const currency = (payload.currency ?? null) as string | null;
-    // 对齐原版 test_ledger_month_start_day.py：仅 number 生效（bool 忽略）、clamp 1-28
+    const rawName = payload.ledgerName ?? payload.ledger_name ?? payload.name ?? null;
+    const rawCurrency = payload.currency ?? null;
     const rawMsd = payload.monthStartDay ?? payload.month_start_day ?? null;
-    const monthStartDay = typeof rawMsd === 'number' && Number.isFinite(rawMsd)
-      ? Math.min(Math.max(Math.trunc(rawMsd), 1), 28)
-      : null;
-
-    // 只要有任一字段就更新 ledgers 表
-    if (name || currency || monthStartDay) {
+    const newName = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : null;
+    const newCurrency = typeof rawCurrency === 'string' && rawCurrency.trim()
+      ? rawCurrency.trim().slice(0, 16) : null;
+    const newMonthStartDay = typeof rawMsd === 'number' && Number.isInteger(rawMsd)
+      ? Math.max(1, Math.min(28, rawMsd)) : null;
+    if (newName !== null || newCurrency !== null || newMonthStartDay !== null) {
       const sets: string[] = [];
       const vals: unknown[] = [];
-      if (name) { sets.push('name = ?'); vals.push(name); }
-      if (currency) { sets.push('currency = ?'); vals.push(currency); }
-      if (monthStartDay) { sets.push('month_start_day = ?'); vals.push(monthStartDay); }
+      if (newName !== null) { sets.push('name = ?'); vals.push(newName); }
+      if (newCurrency !== null) { sets.push('currency = ?'); vals.push(newCurrency); }
+      if (newMonthStartDay !== null) { sets.push('month_start_day = ?'); vals.push(newMonthStartDay); }
       vals.push(ledgerId);
       await db.prepare(`UPDATE ledgers SET ${sets.join(', ')} WHERE id = ?`).bind(...vals).run();
     }
@@ -591,7 +684,7 @@ export async function applyChangeToProjection(
         // R2 删除是外部副作用，无法事务化，做 best-effort。
         for (const fileId of fileIdsToClean) {
           const attFile = await db.prepare(
-            "SELECT storage_path, sha256 FROM attachment_files WHERE id = ? AND attachment_kind = 'transaction'"
+            'SELECT storage_path, sha256 FROM attachment_files WHERE id = ?'
           ).bind(fileId).first<{ storage_path: string; sha256: string | null }>();
           if (!attFile) continue;
 
@@ -601,6 +694,7 @@ export async function applyChangeToProjection(
             fileId,
             sha256: attFile.sha256,
             scope: { ledgerId },
+            exclude: { ledgerId, syncId: change.entity_sync_id },
           });
           if (stillReferenced) continue;
 
@@ -614,7 +708,7 @@ export async function applyChangeToProjection(
         // 按 sha256 查找 Flutter App 端创建的附件（fileName 格式，无 cloudFileId）并清理
         for (const sha of shaHashesToClean) {
           const attFile = await db.prepare(
-            "SELECT id, storage_path, sha256 FROM attachment_files WHERE sha256 = ? AND attachment_kind = 'transaction' LIMIT 1"
+            'SELECT id, storage_path, sha256 FROM attachment_files WHERE sha256 = ? LIMIT 1'
           ).bind(sha).first<{ id: string; storage_path: string; sha256: string | null }>();
           if (!attFile) continue;
           // 检查是否仍被其他交易引用（cloudFileId 主判据；该 sha 单行时 fileName 引用也计入，
@@ -624,6 +718,7 @@ export async function applyChangeToProjection(
             fileId: attFile.id,
             sha256: attFile.sha256 ?? sha,
             scope: { ledgerId },
+            exclude: { ledgerId, syncId: change.entity_sync_id },
           });
           if (stillReferenced) continue;
           if (attFile.storage_path) {
@@ -633,17 +728,7 @@ export async function applyChangeToProjection(
           await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(attFile.id).run();
         }
 
-        // 与原版 _compact_entity_upsert_events 对齐：清理 upsert 历史
-        const compactStmt = db.prepare(
-          `DELETE FROM sync_changes WHERE ledger_id = ? AND entity_type = 'transaction' AND entity_sync_id = ? AND action != 'delete'`
-        ).bind(ledgerId, change.entity_sync_id);
-        if (ctx) ctx.batchCollector.push(compactStmt);
-        else await compactStmt.run();
       } else {
-        const tagPayload = (payload.tags as string) ?? null;
-        const tagIdsPayload = Array.isArray(payload.tagIds) ? payload.tagIds as string[] : null;
-        const resolvedTagsCsv = await resolveTagsCsv(db, tagPayload, tagIdsPayload, ctx?.tagNames);
-
         // 合并已有行（与原版 _merge_from_spec 对齐；有预载时直接取）
         const existingTx = (ctx?.existingTx.get(ledgerId)
           ? (ctx.existingTx.get(ledgerId)!.get(change.entity_sync_id) ?? null)
@@ -657,54 +742,161 @@ export async function applyChangeToProjection(
            FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?`
         ).bind(ledgerId, change.entity_sync_id).first<Record<string, unknown>>()) as Record<string, unknown> | null;
 
-        const txMerged = {
-          tx_type: (payload as any).type ?? payload.tx_type ?? payload.txType ?? existingTx?.tx_type ?? 'expense',
-          amount: (payload as any).amount ?? existingTx?.amount ?? 0,
-          happened_at: (payload as any).happenedAt ?? payload.happened_at ?? existingTx?.happened_at ?? nowUtc(),
-          note: nullOr((payload as any).note ?? existingTx?.note),
-          category_sync_id: nullOr((payload as any).categoryId ?? existingTx?.category_sync_id),
-          category_name: nullOr((payload as any).categoryName ?? existingTx?.category_name),
-          category_kind: nullOr((payload as any).categoryKind ?? existingTx?.category_kind),
-          account_sync_id: nullOr((payload as any).accountId ?? existingTx?.account_sync_id),
-          account_name: nullOr((payload as any).accountName ?? existingTx?.account_name),
-          from_account_sync_id: nullOr((payload as any).fromAccountId ?? existingTx?.from_account_sync_id),
-          from_account_name: nullOr((payload as any).fromAccountName ?? existingTx?.from_account_name),
-          to_account_sync_id: nullOr((payload as any).toAccountId ?? existingTx?.to_account_sync_id),
-          to_account_name: nullOr((payload as any).toAccountName ?? existingTx?.to_account_name),
-          tags_csv: resolvedTagsCsv ?? (existingTx?.tags_csv as string) ?? null,
-          tag_sync_ids_json: (payload as any).tagIds ? safeJsonStringify((payload as any).tagIds) : (existingTx?.tag_sync_ids_json as string) ?? null,
-          attachments_json: (payload as any).attachments ? safeJsonStringify((payload as any).attachments) : (existingTx?.attachments_json as string) ?? null,
-          tx_index: (payload as any).txIndex ?? existingTx?.tx_index ?? 0,
-          created_by_user_id: (payload as any).createdByUserId ?? existingTx?.created_by_user_id ?? userId,
-          last_edited_by_user_id: (payload as any).updatedByUserId ?? existingTx?.last_edited_by_user_id ?? userId,
-          exclude_from_stats: (payload as any).excludeFromStats ?? existingTx?.exclude_from_stats ?? 0,
-          exclude_from_budget: (payload as any).excludeFromBudget ?? existingTx?.exclude_from_budget ?? 0,
-          currency_code: (payload as any).currencyCode ?? existingTx?.currency_code ?? null,
-          native_amount: (payload as any).nativeAmount ?? existingTx?.native_amount ?? null,
+        const asNum = (v: unknown, def = 0): number => {
+          if (typeof v === 'number') return Number.isFinite(v) ? v : def;
+          if (typeof v === 'boolean') return v ? 1 : 0;
+          if (typeof v === 'string' && v.trim() !== '') {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : def;
+          }
+          return def;
+        };
+        const asNumOrNull = (v: unknown): number | null => {
+          if (v === null || v === undefined) return null;
+          if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+          if (typeof v === 'boolean') return v ? 1 : 0;
+          const n = Number(String(v));
+          return Number.isFinite(n) ? n : null;
+        };
+        const asBoolLike = (v: unknown, def: boolean): boolean => {
+          if (v === null || v === undefined) return def;
+          if (typeof v === 'boolean') return v;
+          if (typeof v === 'number') return v !== 0;
+          if (typeof v === 'string') return new Set(['true', '1', 'yes', 'y', 't']).has(v.trim().toLowerCase());
+          return def;
+        };
+        const asIntLike = (v: unknown, def = 0): number => {
+          if (v === null || v === undefined) return def;
+          if (typeof v === 'boolean') return v ? 1 : 0;
+          if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) : def;
+          const text = String(v).trim();
+          if (!/^[+-]?\d+$/.test(text)) return def;
+          return Number(text);
+        };
+        const p = payload as Record<string, any>;
+        const hasKey = (k: string) => Object.prototype.hasOwnProperty.call(p, k);
+        const hasTagsPayload = hasKey('tags') || hasKey('tagIds');
+
+        let mergedTagsCsv: string | null;
+        let mergedTagIdsJson: string | null;
+        if (hasTagsPayload) {
+          // 对齐上游 merge_with_existing(transaction)：tags / tagIds 是同一关系的
+          // 两个视图，任一出现时另一个缺失即清空（旧客户端只带名字不能保留过期 ID）。
+          const rawTags = p.tags;
+          if (Array.isArray(rawTags)) {
+            const joined = rawTags.map((t) => String(t).trim()).filter(Boolean).join(',');
+            mergedTagsCsv = joined
+              ? await resolveTagsCsv(db, joined, Array.isArray(p.tagIds) ? p.tagIds as string[] : null, ctx?.tagNames)
+              : null;
+          } else if (rawTags === null || rawTags === undefined) {
+            mergedTagsCsv = null;
+          } else {
+            const joined = String(rawTags).trim();
+            if (!joined) {
+              mergedTagsCsv = null;
+            } else {
+              const parts = joined.split(',').map((t) => t.trim()).filter(Boolean);
+              if (parts.some((t) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t))) {
+                mergedTagsCsv = await resolveTagsCsv(
+                  db, joined, Array.isArray(p.tagIds) ? p.tagIds as string[] : null, ctx?.tagNames,
+                );
+              } else {
+                mergedTagsCsv = joined;
+              }
+            }
+          }
+          const rawTagIds = p.tagIds;
+          mergedTagIdsJson = Array.isArray(rawTagIds) && rawTagIds.length > 0
+            ? safeJsonStringify(rawTagIds) : null;
+        } else {
+          mergedTagsCsv = (existingTx?.tags_csv as string | null) ?? null;
+          mergedTagIdsJson = (existingTx?.tag_sync_ids_json as string | null) ?? null;
+        }
+
+        const payloadCreator = asStr(p.createdByUserId);
+        const payloadUpdatedBy = asStr(p.updatedByUserId);
+        // 对齐 _merge_from_spec：payload 中非 None 的键覆盖旧值，None/缺键保留旧值。
+        const mergedStr = (key: string, existingVal: unknown): string | null => {
+          if (hasKey(key) && p[key] !== null && p[key] !== undefined) return asStr(p[key]);
+          return (existingVal as string | null) ?? null;
+        };
+        const existingCreator = (existingTx?.created_by_user_id as string | null) ?? null;
+        const existingLastEdited = (existingTx?.last_edited_by_user_id as string | null) ?? null;
+        const mergedCreatedBy = payloadCreator ?? existingCreator;
+        const mergedUpdatedBy = payloadUpdatedBy ?? existingLastEdited;
+        const mergedTypeRaw = hasKey('type') && p.type !== null && p.type !== undefined ? p.type : existingTx?.tx_type;
+        const txType = asStr(p.txType) || asStr(p.tx_type) || asStr(mergedTypeRaw) || 'expense';
+        let happenedAtRaw: unknown = existingTx?.happened_at ?? null;
+        if (p.happenedAt !== null && p.happenedAt !== undefined) happenedAtRaw = p.happenedAt;
+        else if (p.happened_at !== null && p.happened_at !== undefined) happenedAtRaw = p.happened_at;
+        const happenedAtText = typeof happenedAtRaw === 'string' ? happenedAtRaw.trim() : '';
+        const happenedAt = happenedAtText && parseUtcMs(happenedAtText) !== null ? happenedAtText : nowUtc();
+        let attachmentsJson: string | null;
+        if (p.attachments !== null && p.attachments !== undefined) {
+          attachmentsJson = Array.isArray(p.attachments) && p.attachments.length > 0
+            ? safeJsonStringify(p.attachments) : null;
+        } else {
+          attachmentsJson = (existingTx?.attachments_json as string | null) ?? null;
+        }
+        let txIndexCandidate: unknown;
+        if (p.txIndex) txIndexCandidate = p.txIndex;
+        else if (p.tx_index) txIndexCandidate = p.tx_index;
+        else if (p.txIndex === 0) txIndexCandidate = 0;
+        else if (existingTx?.tx_index !== null && existingTx?.tx_index !== undefined) txIndexCandidate = existingTx.tx_index;
+        else txIndexCandidate = 0;
+
+        const txMerged: Record<string, any> = {
+          tx_type: txType,
+          amount: p.amount !== null && p.amount !== undefined
+            ? asNum(p.amount, 0) : asNum(existingTx?.amount, 0),
+          happened_at: happenedAt,
+          note: hasKey('note') ? (asStr(p.note)) : ((existingTx?.note as string | null) ?? null),
+          category_sync_id: mergedStr('categoryId', existingTx?.category_sync_id),
+          category_name: mergedStr('categoryName', existingTx?.category_name),
+          category_kind: mergedStr('categoryKind', existingTx?.category_kind),
+          account_sync_id: mergedStr('accountId', existingTx?.account_sync_id),
+          account_name: mergedStr('accountName', existingTx?.account_name),
+          from_account_sync_id: mergedStr('fromAccountId', existingTx?.from_account_sync_id),
+          from_account_name: mergedStr('fromAccountName', existingTx?.from_account_name),
+          to_account_sync_id: mergedStr('toAccountId', existingTx?.to_account_sync_id),
+          to_account_name: mergedStr('toAccountName', existingTx?.to_account_name),
+          tags_csv: mergedTagsCsv,
+          tag_sync_ids_json: mergedTagIdsJson,
+          attachments_json: attachmentsJson,
+          tx_index: asIntLike(txIndexCandidate, 0),
+          created_by_user_id: existingCreator ?? payloadCreator ?? payloadUpdatedBy,
+          last_edited_by_user_id: mergedUpdatedBy ?? mergedCreatedBy,
+          exclude_from_stats: asBoolLike(
+            p.excludeFromStats !== undefined && p.excludeFromStats !== null
+              ? p.excludeFromStats : existingTx?.exclude_from_stats, false) ? 1 : 0,
+          exclude_from_budget: asBoolLike(
+            p.excludeFromBudget !== undefined && p.excludeFromBudget !== null
+              ? p.excludeFromBudget : existingTx?.exclude_from_budget, false) ? 1 : 0,
+          currency_code: mergedStr('currencyCode', existingTx?.currency_code),
+          native_amount: p.nativeAmount !== undefined && p.nativeAmount !== null
+            ? asNumOrNull(p.nativeAmount) : ((existingTx?.native_amount as number | null) ?? null),
           pending_attachment_gc_json: null as string | null,
           attachment_gc_after: null as string | null,
         };
 
-        // 与原版 _sync_native_amount_after_merge 对齐：amount 改变时联动 nativeAmount
-        // - 同币种(native==amount,隐含汇率 1)→ native 跟随新 amount
-        // - 外币(native != amount)→ 按隐含汇率等比缩放(保持记账时汇率)
-        // - old_amount == 0 无法推汇率 → 退化 = 新 amount(1:1)
-        // - amount 未变 → 保留旧折算(merge 已补,不动)
-        if (existingTx && (payload as any).amount !== undefined && (payload as any).nativeAmount === undefined) {
+        // 与原版 _sync_native_amount_after_merge 对齐
+        if (existingTx && existingTx.native_amount !== null && existingTx.native_amount !== undefined
+          && p.amount !== null && p.amount !== undefined
+          && (p.nativeAmount === null || p.nativeAmount === undefined)) {
           const oldAmount = Number(existingTx.amount ?? 0);
           const oldNative = Number(existingTx.native_amount ?? 0);
           const newAmount = Number(txMerged.amount);
-          if (oldAmount !== 0 && newAmount !== oldAmount) {
-            txMerged.native_amount = oldNative === oldAmount ? newAmount : oldNative / oldAmount * newAmount;
+          if (newAmount !== oldAmount) {
+            txMerged.native_amount = oldAmount === 0 || oldNative === oldAmount
+              ? newAmount
+              : oldNative / oldAmount * newAmount;
           }
         }
 
-        // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列，
-        // 防 partial merge 恢复旧转账关联（新建与合并都经过）。
+        // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列
         normalizeTransactionAccounts(txMerged.tx_type as string, txMerged as TxAccountColumns);
 
         // #41 对齐上游：只带账户名不带 accountId 时，按用户级唯一同名补全 account_sync_id
-        //（同名歧义/无此账户 → 保持 NULL）
         const resolveAccountIdByName = async (name: string | null | undefined): Promise<string | null | undefined> => {
           if (!name) return undefined;
           if (ctx?.accountNames) {
@@ -746,8 +938,13 @@ export async function applyChangeToProjection(
         }
         const newLocalNames = attachmentLocalNames(txMerged.attachments_json as string);
         const removedFids = [...knownHeld.keys()].filter(fid => !newLocalNames.has(fid));
-        const incomingAttachments = Array.isArray((payload as any).attachments) ? (payload as any).attachments as Array<Record<string, unknown>> : [];
-        const incompleteUpload = incomingAttachments.some(a => a && typeof a === 'object' && !a.cloudFileId);
+        let mergedAttachments: unknown = [];
+        try {
+          const parsed = JSON.parse((txMerged.attachments_json as string) || '[]');
+          if (Array.isArray(parsed)) mergedAttachments = parsed;
+        } catch { /* ignore */ }
+        const incompleteUpload = Array.isArray(mergedAttachments)
+          && (mergedAttachments as Array<Record<string, unknown>>).some(a => a && typeof a === 'object' && !a.cloudFileId);
         const holdFids = incompleteUpload ? removedFids : [];
         let attachmentGcAfter: string | null = null;
         if (holdFids.length > 0) {
@@ -763,10 +960,14 @@ export async function applyChangeToProjection(
           for (const fileId of removedFids) {
             try {
               const attFile = await db.prepare(
-                "SELECT storage_path, sha256 FROM attachment_files WHERE id = ? AND attachment_kind = 'transaction'"
+                'SELECT storage_path, sha256 FROM attachment_files WHERE id = ?'
               ).bind(fileId).first<{ storage_path: string | null; sha256: string | null }>();
               if (!attFile) continue;
-              const stillReferenced = await isAttachmentStillReferenced({ db, fileId, sha256: attFile.sha256, scope: { userId } });
+              const stillReferenced = await isAttachmentStillReferenced({
+                db, fileId, sha256: attFile.sha256, scope: { userId },
+                checkCategoryIcon: true,
+                exclude: { ledgerId, syncId: change.entity_sync_id },
+              });
               if (stillReferenced) continue;
               if (attFile.storage_path) {
                 await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
@@ -1050,8 +1251,13 @@ export async function applyChangeToProjection(
     }
 
     case 'budget': {
+      const pushWrites = async (stmts: any[]) => {
+        if (stmts.length === 0) return;
+        if (ctx) ctx.batchCollector.push(...stmts);
+        else await db.batch(stmts);
+      };
       if (change.action === 'delete') {
-        await db.batch([
+        await pushWrites([
           db.prepare('DELETE FROM read_budget_projection WHERE ledger_id = ? AND sync_id = ?')
             .bind(ledgerId, change.entity_sync_id),
           db.prepare(
@@ -1059,40 +1265,62 @@ export async function applyChangeToProjection(
           ).bind(ledgerId, change.entity_sync_id),
         ]);
       } else {
-        // 合并已有行（与原版 _merge_from_spec 对齐）
         const existing = await db.prepare(
           'SELECT budget_type, category_sync_id, amount, period, start_day, enabled FROM read_budget_projection WHERE ledger_id = ? AND sync_id = ?'
-        ).bind(ledgerId, change.entity_sync_id).first<{ budget_type: string; category_sync_id: string | null; amount: number; period: string; start_day: number; enabled: number }>();
-
-        const merged = {
-          budget_type: (payload as any).type ?? existing?.budget_type ?? 'total',
-          category_sync_id: nullOr((payload as any).categoryId ?? existing?.category_sync_id),
-          amount: (payload as any).amount ?? existing?.amount ?? 0,
-          period: (payload as any).period ?? existing?.period ?? 'monthly',
-          start_day: (payload as any).startDay ?? existing?.start_day ?? 1,
-          enabled: (payload as any).enabled ?? (existing ? existing.enabled === 1 : true),
+        ).bind(ledgerId, change.entity_sync_id).first<{ budget_type: string | null; category_sync_id: string | null; amount: number | null; period: string | null; start_day: number | null; enabled: number | null }>();
+        const bp = payload as Record<string, any>;
+        const pick = (key: string, existingVal: unknown): unknown => (
+          Object.prototype.hasOwnProperty.call(bp, key) && bp[key] !== null && bp[key] !== undefined
+            ? bp[key] : existingVal
+        );
+        const asStr = (v: unknown): string | null => {
+          if (v === null || v === undefined) return null;
+          const text = String(v).trim();
+          return text ? text : null;
         };
+        const asNum = (v: unknown): number => {
+          if (v === null || v === undefined) return 0;
+          if (typeof v === 'boolean') return v ? 1 : 0;
+          const n = Number(String(v));
+          return Number.isFinite(n) ? n : 0;
+        };
+        const asIntDefault = (v: unknown, def: number): number => {
+          if (v === null || v === undefined) return def;
+          if (typeof v === 'boolean') return v ? 1 : 0;
+          if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) : def;
+          const text = String(v).trim();
+          return /^[+-]?\d+$/.test(text) ? Number(text) : def;
+        };
+        const asBool = (v: unknown, def: boolean): boolean => {
+          if (v === null || v === undefined) return def;
+          if (typeof v === 'boolean') return v;
+          if (typeof v === 'number') return v !== 0;
+          if (typeof v === 'string') return new Set(['true', '1', 'yes', 'y', 't']).has(v.trim().toLowerCase());
+          return def;
+        };
+        const mergedType = asStr(pick('type', existing?.budget_type));
+        const mergedCategory = asStr(pick('categoryId', existing?.category_sync_id));
+        const amountRaw = pick('amount', existing?.amount);
+        const mergedAmount = amountRaw === null || amountRaw === undefined ? null : asNum(amountRaw);
+        const mergedPeriod = asStr(pick('period', existing?.period));
+        const startDayRaw = pick('startDay', existing?.start_day);
+        const mergedStartDay = startDayRaw === null || startDayRaw === undefined ? null : asIntDefault(startDayRaw, 1);
+        const enabledRaw = pick('enabled', existing?.enabled);
+        const mergedEnabled = asBool(enabledRaw, true);
 
-        await db
-          .prepare(
+        await pushWrites([
+          db.prepare(
             `INSERT OR REPLACE INTO read_budget_projection
              (ledger_id, sync_id, user_id, budget_type, category_sync_id, amount,
               period, start_day, enabled, source_change_id)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            ledgerId,
-            change.entity_sync_id,
-            userId,
-            merged.budget_type,
-            merged.category_sync_id,
-            merged.amount,
-            merged.period,
-            merged.start_day,
-            merged.enabled ? 1 : 0,
+          ).bind(
+            ledgerId, change.entity_sync_id, userId,
+            mergedType, mergedCategory, mergedAmount,
+            mergedPeriod, mergedStartDay, mergedEnabled ? 1 : 0,
             change.change_id,
-          )
-          .run();
+          ),
+        ]);
       }
       break;
     }

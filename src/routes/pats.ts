@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { httpError, validationError } from '../lib/http-error';
 import { requireAnyScopes } from '../middleware/scope';
+import { toPythonUtcIso } from '../lib/datetime';
 
 // ===========================
 // 辅助函数
@@ -69,8 +70,8 @@ const PatCreateSchema = z.object({
 
 /** 更新 PAT 请求 */
 const PatUpdateSchema = z.object({
-  name: z.string().min(1).max(128).optional(),
-  scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).optional(),
+  name: z.string().min(1).max(128).nullable().optional(),
+  scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).nullable().optional(),
 });
 
 function patJsonValidator<T extends z.ZodTypeAny>(schema: T) {
@@ -87,6 +88,11 @@ function patJsonValidator<T extends z.ZodTypeAny>(schema: T) {
 /** 对齐 Python json.dumps(list[str]) 的 scopes_json 存储格式。 */
 function dumpScopesJson(scopes: string[]): string {
   return `[${scopes.map(s => JSON.stringify(s)).join(', ')}]`;
+}
+
+
+function patTs(value: string | null | undefined): string | null {
+  return value === null || value === undefined ? null : (toPythonUtcIso(value) as string);
 }
 
 function parseScopesJson(raw: string | null | undefined): string[] {
@@ -171,11 +177,11 @@ patsRouter.get('/', async (c) => {
     name: row.name,
     prefix: row.prefix,
     scopes: parseScopesJson(row.scopes_json),
-    expires_at: row.expires_at,
-    last_used_at: row.last_used_at,
+    expires_at: patTs(row.expires_at),
+    last_used_at: patTs(row.last_used_at),
     last_used_ip: row.last_used_ip,
-    revoked_at: row.revoked_at,
-    created_at: row.created_at,
+    revoked_at: patTs(row.revoked_at),
+    created_at: patTs(row.created_at) as string,
   }));
 
   return c.json(result);
@@ -249,8 +255,8 @@ patsRouter.post('/', patJsonValidator(PatCreateSchema), async (c) => {
     token,
     prefix,
     scopes: req.scopes,
-    expires_at: expiresAt,
-    created_at: serverNow,
+    expires_at: patTs(expiresAt),
+    created_at: patTs(serverNow) as string,
   }, 201);
 });
 
@@ -307,7 +313,7 @@ patsRouter.patch('/:id', patJsonValidator(PatUpdateSchema), async (c) => {
     }
   }
 
-  if (req.scopes !== undefined) {
+  if (req.scopes != null) {
     if (req.scopes.length === 0) {
       return httpError(c, 422, 'At least one scope required');
     }
@@ -355,11 +361,11 @@ patsRouter.patch('/:id', patJsonValidator(PatUpdateSchema), async (c) => {
     name: updatedPat.name,
     prefix: updatedPat.prefix,
     scopes: parseScopesJson(updatedPat.scopes_json),
-    expires_at: updatedPat.expires_at,
-    last_used_at: updatedPat.last_used_at,
+    expires_at: patTs(updatedPat.expires_at),
+    last_used_at: patTs(updatedPat.last_used_at),
     last_used_ip: updatedPat.last_used_ip,
-    created_at: updatedPat.created_at,
-    revoked_at: updatedPat.revoked_at,
+    created_at: patTs(updatedPat.created_at) as string,
+    revoked_at: patTs(updatedPat.revoked_at),
   });
 });
 

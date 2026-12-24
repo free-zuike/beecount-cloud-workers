@@ -57,9 +57,13 @@ export const authMiddleware = async (c: any, next: Next) => {
     console.log(`[AUTH-MW] Token rejected for ${path}: validation failed`);
     return httpError(c, 401, 'Invalid token');
   }
+  if ('wrongType' in validationResult && validationResult.wrongType) {
+    return httpError(c, 401, 'Invalid token type');
+  }
   if ('expired' in validationResult && validationResult.expired) {
     console.log(`[AUTH-MW] Token expired for ${path}`);
-    return httpError(c, 401, 'Token expired');
+    // 对齐上游 decode_token：过期 access token 统一报 Invalid token
+    return httpError(c, 401, 'Invalid token');
   }
   if (!('userId' in validationResult) || !validationResult.userId) {
     return httpError(c, 401, 'Invalid token');

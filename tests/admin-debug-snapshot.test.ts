@@ -83,10 +83,10 @@ describe('admin 诊断端点 /admin/debug/snapshot/:ledger_external_id', () => {
     expect(r.body.snapshot).toEqual({
       exists: true,
       change_id: snapshotChangeId,
-      updated_at: '2026-06-01T00:00:00.000Z',
+      updated_at: '2026-06-01T00:00:00',
       source: 'web',
       entity_counts: { accounts: 2, categories: 3, tags: 1, items: 4 },
-      raw_preview: JSON.stringify(snapshotPayload).slice(0, 500),
+      raw_preview: '{"content": "{\\"accounts\\":[{},{}],\\"categories\\":[{},{},{}],\\"tags\\":[{}],\\"items\\":[{},{},{},{}]}", "metadata": {"source": "web"}}',
     });
     expect(r.body.recent_changes.count).toBe(3);
     expect(r.body.recent_changes.entity_type_distribution).toEqual({ category: 1, ledger_snapshot: 1, transaction: 1 });
@@ -96,7 +96,7 @@ describe('admin 诊断端点 /admin/debug/snapshot/:ledger_external_id', () => {
       entity_type: 'category',
       entity_sync_id: 'cat_1',
       action: 'upsert',
-      updated_at: '2026-06-01T00:00:00.000Z',
+      updated_at: '2026-06-01T00:00:00',
       updated_by_device_id: 'dev-a',
     });
   });
@@ -109,8 +109,10 @@ describe('admin 诊断端点 /admin/debug/snapshot/:ledger_external_id', () => {
     // 默认 20 条
     expect((await get('/api/v1/admin/debug/snapshot/lg-ext')).body.recent_changes.count).toBe(20);
     expect((await get('/api/v1/admin/debug/snapshot/lg-ext?recent_changes=5')).body.recent_changes.count).toBe(5);
-    // 越界按文件内既有约定夹到范围内
-    expect((await get('/api/v1/admin/debug/snapshot/lg-ext?recent_changes=500')).body.recent_changes.count).toBe(25);
+    // FastAPI Query(ge=1, le=100) 越界 -> 422 验证 envelope
+    const tooBig = await get('/api/v1/admin/debug/snapshot/lg-ext?recent_changes=500');
+    expect(tooBig.status).toBe(422);
+    expect(tooBig.body.error?.code).toBe('VALIDATION_ERROR');
 
     const empty = await get('/api/v1/admin/debug/snapshot/lg-empty');
     expect(empty.body.snapshot).toEqual({ exists: false });

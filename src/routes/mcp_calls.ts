@@ -17,6 +17,7 @@
 import { Hono } from 'hono';
 import { validationError } from '../lib/http-error';
 import { requireAnyScopes } from '../middleware/scope';
+import { toPythonUtcIso } from '../lib/datetime';
 
 type Bindings = {
   DB: D1Database;
@@ -56,15 +57,14 @@ mcpCallsRouter.get('/', async (c) => {
     const raw = c.req.query(name);
     if (raw === undefined) return def;
     const trimmed = raw.trim();
-    const parsed = Number(trimmed);
-    if (!trimmed || !Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    if (!/^[+-]?\d+$/.test(trimmed)) {
       return validationError(c, [{
         type: 'int_parsing', loc: ['query', name],
         msg: 'Input should be a valid integer, unable to parse string as an integer',
         input: raw,
       }]);
     }
-    return parsed;
+    return Number(trimmed);
   };
   const limitParsed = parseIntQuery('limit', 50);
   if (limitParsed instanceof Response) return limitParsed;
@@ -86,7 +86,7 @@ mcpCallsRouter.get('/', async (c) => {
   }
   if (offsetParsed < 0) {
     return validationError(c, [{
-      type: 'greater_than_or_equal', loc: ['query', 'offset'],
+      type: 'greater_than_equal', loc: ['query', 'offset'],
       msg: 'Input should be greater than or equal to 0',
       input: String(offsetParsed),
     }]);
@@ -169,7 +169,7 @@ mcpCallsRouter.get('/', async (c) => {
       client_label: clientLabel,
       client_active: clientActive,
       client_ip: row.client_ip,
-      called_at: row.called_at,
+      called_at: toPythonUtcIso(row.called_at) ?? row.called_at,
     };
   });
 

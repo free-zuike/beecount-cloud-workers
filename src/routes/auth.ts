@@ -323,7 +323,7 @@ authRouter.post('/login', zValidator('json', z.object({
   // Create or update device（使用 upsert 处理跨用户冲突）
   const resolvedDeviceId = await upsertDevice(
     db, user.id, deviceId || randomUUID(), deviceName, platform,
-    appVersion ?? undefined, osVersion ?? undefined, deviceModel ?? undefined, clientIp
+    appVersion ?? undefined, osVersion ?? undefined, deviceModel ?? undefined, c.req.header('CF-Connecting-IP') || null
   );
 
   const accessToken = await createAccessToken(user.id, jwtSecret, tokenScopes, 3600, 'access', clientType);
@@ -396,7 +396,7 @@ authRouter.post('/refresh', authJsonValidator(z.object({
     }
 
     // 与原版对齐：检查设备状态 + 更新 last_seen_at
-    const clientIp = c.req.header('CF-Connecting-IP') || 'unknown';
+    const clientIp = c.req.header('CF-Connecting-IP');
     const refreshStmts: any[] = [];
     const device = await db
       .prepare('SELECT id, revoked_at FROM devices WHERE id = ? AND user_id = ?')
@@ -407,14 +407,14 @@ authRouter.post('/refresh', authJsonValidator(z.object({
         return httpError(c, 401, 'Device revoked');
       }
       refreshStmts.push(
-        db.prepare('UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE id = ?')
-          .bind(nowUtc(), clientIp, resolvedDeviceId),
+        db.prepare('UPDATE devices SET last_seen_at = ?, last_ip = COALESCE(?, last_ip) WHERE id = ?')
+          .bind(nowUtc(), clientIp ?? null, resolvedDeviceId),
       );
     } else {
       // 设备不存在时创建（与原版对齐，单条写入，保持 batch 外）
       resolvedDeviceId = await upsertDevice(
         db, tokenUserId, resolvedDeviceId, 'Unknown Device', 'unknown',
-        undefined, undefined, undefined, clientIp,
+        undefined, undefined, undefined, clientIp ?? null,
       );
     }
 
@@ -462,7 +462,7 @@ authRouter.post('/refresh', authJsonValidator(z.object({
 // Get current user (Web UI 使用) — 直接验证 token，因为 authMiddleware 跳过 auth 路由
 
 // POST /auth/logout — 吊销 refresh token（与原版对齐：需有效 token 鉴权）
-authRouter.post('/logout', authJsonValidator(z.object({ refresh_token: z.string().optional() })), async (c) => {
+authRouter.post('/logout', authJsonValidator(z.object({ refresh_token: z.string().nullable().optional() })), async (c) => {
   const db = c.env.DB;
   const jwtSecret = c.env.JWT_SECRET;
   const body = c.req.valid('json');
@@ -478,6 +478,9 @@ authRouter.post('/logout', authJsonValidator(z.object({ refresh_token: z.string(
     return httpError(c, 403, 'PAT can only be used for MCP endpoints');
   }
   const result = await validateAccessToken(logoutToken, jwtSecret);
+  if (result && 'wrongType' in result && result.wrongType) {
+    return httpError(c, 401, 'Invalid token type');
+  }
   if (!result || !('userId' in result)) {
     return httpError(c, 401, 'Invalid token');
   }

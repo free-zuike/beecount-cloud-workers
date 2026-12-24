@@ -15,6 +15,7 @@
 import { Hono } from 'hono';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
+import { toPydanticUtcIso } from '../lib/datetime';
 
 
 function nowUtc(): string {
@@ -79,6 +80,19 @@ summaryRouter.get('/', async (c) => {
     return httpError(c, 404, 'Ledger not found');
   }
 
+  // 对齐上游 _require_ledger：最新 ledger_snapshot 是删除 tombstone → 404
+  const tombstone = await db
+    .prepare(
+      `SELECT action FROM sync_changes
+       WHERE ledger_id = ? AND entity_type = 'ledger_snapshot'
+       ORDER BY change_id DESC LIMIT 1`
+    )
+    .bind(ledger.id)
+    .first<{ action: string }>();
+  if (tombstone?.action === 'delete') {
+    return httpError(c, 404, 'Ledger not found');
+  }
+
   // 对齐上游 _projection_totals(_shared.py:429):
   // tx_count/latest 不过滤标记笔;income/expense 排除 exclude_from_stats;
   // balance 用全部收支差(native_amount 回退 amount,「余额=钱的位置」口径)
@@ -110,7 +124,7 @@ summaryRouter.get('/', async (c) => {
     income_total: roundCurrencyAmount(stats?.income_total ?? 0, ledger.currency),
     expense_total: roundCurrencyAmount(stats?.expense_total ?? 0, ledger.currency),
     balance: roundCurrencyAmount(stats?.balance_all ?? 0, ledger.currency),
-    latest_happened_at: stats?.last_tx_at ?? null,
+    latest_happened_at: stats?.last_tx_at ? toPydanticUtcIso(stats.last_tx_at) : null,
   });
 });
 

@@ -184,10 +184,12 @@ describe('Ledger and net-worth currency semantics remain unchanged', () => {
     sqlite.exec(`INSERT INTO user_profiles VALUES ('user-1', 'CNY');
       INSERT INTO user_exchange_rate_projection VALUES ('user-1', 'CNY', 'USD', '7.2');`);
     const history = await get<{ series: { bucket: string; net_worth: number }[] }>('/api/v1/read/workspace/net-worth-history');
-    expect(history.series).toHaveLength(2);
+    // 对齐上游：稀疏序列补齐到当前月（缺月沿用上月末值）
+    expect(history.series.length).toBeGreaterThanOrEqual(2);
     expect(history.series[0].bucket).toBe('2026-01');
     expect(history.series[0].net_worth).toBeCloseTo(6480); // (1000 - 100) USD * 7.2
     expect(history.series[1].bucket).toBe('2026-02');
     expect(history.series[1].net_worth).toBeCloseTo(6840); // (1000 - 100 + 50) USD * 7.2
+    expect(history.series[history.series.length - 1].net_worth).toBeCloseTo(6840);
   });
 });

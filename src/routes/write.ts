@@ -25,13 +25,14 @@
  *
  * @module routes/write
  */
+import { toPydanticUtcIso } from '../lib/datetime';
 
 import { Hono } from 'hono';
 
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { newSyncId } from '../lib/sync-id';
 import { resolveCategoryParent } from '../lib/category-parent';
-import { ensureMaterialCategoryIcon } from '../services/category_icon';
+import { ensureMaterialCategoryIcon, isMaterialIconType } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
@@ -41,7 +42,8 @@ import { deleteFromStorage } from '../lib/storage-adapter';
 import { isAttachmentStillReferenced } from '../lib/attachment-reference';
 import { idempotencyMiddleware } from '../lib/idempotency';
 import { apiValidator } from '../lib/api-validator';
-import { httpError } from '../lib/http-error';
+import { httpError, validationError } from '../lib/http-error';
+import { getRateSnapshot } from '../mcp/exchange-rate';
 
 /** 空串/undefined/null 统一归一为 null —— 对齐原版：无值字段是 NULL 而非空字符串 */
 function nullOr(v: unknown): unknown {
@@ -76,8 +78,8 @@ async function gcOrphanAttachmentsByFileIds(
 ): Promise<void> {
   try {
     const attRows = await db.prepare(
-      'SELECT id, storage_path, sha256 FROM attachment_files WHERE ledger_id = ? AND attachment_kind = ?'
-    ).bind(ledger.id, 'transaction').all<{ id: string; storage_path: string; sha256: string | null }>();
+      'SELECT id, storage_path, sha256 FROM attachment_files WHERE ledger_id = ?'
+    ).bind(ledger.id).all<{ id: string; storage_path: string; sha256: string | null }>();
     for (const fid of fileIds) {
       const att = attRows.results.find(r => r.id === fid);
       if (!att) continue;
@@ -202,9 +204,36 @@ async function resolveTagsCsv(db: D1Database, tags: string | string[] | null, ta
   return resolved.length > 0 ? resolved.join(',') : null;
 }
 
+/** Python datetime.isoformat() 风格 UTC 时间：+00:00 后缀，毫秒非 0 补 6 位微秒 */
+function toUtcIso(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().replace('Z', '+00:00');
+  const iso = d.toISOString();
+  return iso.replace(/\.(\d{3})Z$/, (_m, ms: string) =>
+    ms === '000' ? '+00:00' : `.${ms}000+00:00`,
+  );
+}
+
 /** 获取当前 UTC 时间 */
 function nowUtc(): string {
-  return new Date().toISOString();
+  return toUtcIso(new Date());
+}
+
+/** 给单个用户所有 WS 连接广播（DO + isolate 本地 ws-manager）。 */
+async function broadcastToUser(c: any, userId: string, payload: Record<string, unknown>): Promise<void> {
+  try {
+    const doId = c.env.BEECOUNT_DO.idFromName(`ws-${userId}`);
+    const doStub = c.env.BEECOUNT_DO.get(doId);
+    await doStub.fetch(new Request('https://dummy/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: JSON.stringify(payload) }),
+    }));
+  } catch { /* best-effort */ }
+  try {
+    const { getWsManager } = await import('../lib/ws-manager');
+    await getWsManager().broadcastToUser(userId, payload);
+  } catch { /* best-effort */ }
 }
 
 /** 序列化为 JSON */
@@ -212,12 +241,23 @@ function safeJsonStringify(obj: unknown): string {
   return JSON.stringify(obj);
 }
 
-/** 查找账本：JOIN ledger_members 支持共享账本，只查 external_id（对齐原版 get_accessible_ledger_by_external_id） */
-async function findLedger(db: D1Database, userId: string, ledgerId: string): Promise<{ id: string; external_id: string } | null> {
+/** 写请求设备 id：缺省 web-console（对齐上游 Header alias） */
+function writeDeviceId(c: any): string {
+  return c.req.header('X-Device-ID') || 'web-console';
+}
+
+/** 取合法写账本：按 LedgerMember 角色过滤，忽略已软删账本（对齐 get_accessible_ledger_by_external_id）。 */
+async function findLedger(
+  db: D1Database,
+  userId: string,
+  ledgerId: string,
+  roles: 'owner' | 'write' = 'write',
+): Promise<{ id: string; external_id: string } & Record<string, unknown> | null> {
+  const roleClause = roles === 'owner' ? "lm.role = 'owner'" : "lm.role IN ('owner', 'editor')";
   const row = await db.prepare(
-    `SELECT l.id, l.external_id FROM ledgers l
+    `SELECT l.* FROM ledgers l
      JOIN ledger_members lm ON l.id = lm.ledger_id
-     WHERE l.external_id = ? AND lm.user_id = ?
+     WHERE l.external_id = ? AND lm.user_id = ? AND ${roleClause}
        AND NOT EXISTS (
          SELECT 1 FROM sync_changes sc
          WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -225,11 +265,313 @@ async function findLedger(db: D1Database, userId: string, ledgerId: string): Pro
            AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                                WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
        )`
-  ).bind(ledgerId, userId).first<{ id: string; external_id: string }>();
+  ).bind(ledgerId, userId).first<{ id: string; external_id: string } & Record<string, unknown>>();
   return row ?? null;
 }
 
+/** Python strip + 必填名归一化；空值抛 ValueError 对应 400。 */
+function normalizeName(raw: unknown): string | null {
+  const value = raw == null ? '' : String(raw).trim();
+  return value ? value : null;
+}
+
+/** Python _to_float / _to_optional_float 近似 */
+function pyFloatOrNull(raw: unknown): number | null {
+  if (raw == null) return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function pyFloat(raw: unknown): number {
+  const n = pyFloatOrNull(raw);
+  return n ?? 0;
+}
+
+function pyIntOrNull(raw: unknown): number | null {
+  if (raw == null || typeof raw === 'boolean') return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? Math.trunc(raw) : null;
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return null;
+    if (/^[+-]?[0-9]+$/.test(s)) return parseInt(s, 10);
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.trunc(n) : null;
+  }
+  return null;
+}
+
+/** Python _as_str：空串转 null */
+function asStrOrNull(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  return s ? s : null;
+}
+
+/** Python _normalize_tx_tags（字符串/数组、trim、保序去重） */
+function normalizeTxTags(raw: unknown): string | null {
+  if (raw == null) return null;
+  let parts: string[];
+  if (Array.isArray(raw)) {
+    parts = raw.map((v) => String(v).trim()).filter(Boolean);
+  } else if (typeof raw === 'string') {
+    parts = raw.split(',').map((v) => v.trim()).filter(Boolean);
+  } else {
+    return null;
+  }
+  const dedup = [...new Set(parts)];
+  return dedup.length ? dedup.join(',') : null;
+}
+
+/** Python _to_iso8601：naive 视作 UTC，输出 +00:00 ISO。无效字符串回退当前时间。 */
+function toIso8601(raw: unknown): string {
+  if (raw instanceof Date) return toUtcIso(raw);
+  if (typeof raw === 'string' && raw.trim()) {
+    let value = raw.trim();
+    if (value.endsWith('Z')) value = value.slice(0, -1) + '+00:00';
+    // 单个数字时区、无时区按 UTC
+    if (!/[zZ]$/.test(value) && !/[+-]\d{2}:?\d{2}$/.test(value)) value += 'Z';
+    const d = new Date(value);
+    if (!Number.isNaN(d.getTime())) return toUtcIso(d);
+  }
+  return toUtcIso(new Date());
+}
+
+/** Python json.dumps(sort_keys=True, ensure_ascii=False) 默认分隔符 (", ", ": ") */
+function pyJsonDumps(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(pyJsonDumps).join(', ')}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).sort().map(k => `${JSON.stringify(k)}: ${pyJsonDumps(obj[k])}`).join(', ')}}`;
+}
+
+/** 投影交易行 → 上游 snapshot item（条件键语义，对齐 snapshot_builder.build）。 */
+function txSnapshotItem(row: Record<string, any>): Record<string, any> {
+  const item: Record<string, any> = {
+    syncId: row.sync_id,
+    type: row.tx_type,
+    amount: Number(row.amount ?? 0),
+    happenedAt: toIso8601(row.happened_at),
+    excludeFromStats: Boolean(row.exclude_from_stats),
+    excludeFromBudget: Boolean(row.exclude_from_budget),
+  };
+  if (row.note !== null && row.note !== undefined) item.note = row.note;
+  if (row.category_sync_id) item.categoryId = row.category_sync_id;
+  if (row.category_name) item.categoryName = row.category_name;
+  if (row.category_kind) item.categoryKind = row.category_kind;
+  if (row.account_sync_id) item.accountId = row.account_sync_id;
+  if (row.account_name) item.accountName = row.account_name;
+  if (row.from_account_sync_id) item.fromAccountId = row.from_account_sync_id;
+  if (row.from_account_name) item.fromAccountName = row.from_account_name;
+  if (row.to_account_sync_id) item.toAccountId = row.to_account_sync_id;
+  if (row.to_account_name) item.toAccountName = row.to_account_name;
+  if (row.tags_csv) item.tags = row.tags_csv;
+  if (row.tag_sync_ids_json) {
+    try {
+      const ids = JSON.parse(String(row.tag_sync_ids_json));
+      if (Array.isArray(ids) && ids.length > 0) item.tagIds = ids;
+    } catch { /* ignore */ }
+  }
+  if (row.attachments_json) {
+    try {
+      const atts = JSON.parse(String(row.attachments_json));
+      if (Array.isArray(atts) && atts.length > 0) item.attachments = atts;
+    } catch { /* ignore */ }
+  }
+  if (row.tx_index) item.txIndex = row.tx_index;
+  if (row.created_by_user_id) item.createdByUserId = row.created_by_user_id;
+  if (row.currency_code) item.currencyCode = row.currency_code;
+  if (row.native_amount !== null && row.native_amount !== undefined) item.nativeAmount = Number(row.native_amount);
+  return item;
+}
+
+/** 对齐 transaction_normalization.normalize_transaction_accounts（camelCase item）。 */
+function normalizeCamelTxAccounts(item: Record<string, any>): Record<string, any> {
+  const kind = item.txType || item.tx_type || item.type || 'expense';
+  if (kind === 'transfer') {
+    item.accountId = null;
+    item.accountName = null;
+  } else {
+    item.fromAccountId = null;
+    item.fromAccountName = null;
+    item.toAccountId = null;
+    item.toAccountName = null;
+  }
+  return item;
+}
+
+/** 上游 full_transaction_change：note/tags/tagIds 显式默认 + 账户规范化。 */
+function fullTxChange(item: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { note: null, tags: '', tagIds: [], ...item };
+  return normalizeCamelTxAccounts(out);
+}
+
+/** 投影交易行 → 规范完整 SyncChange payload。 */
+function txChangePayloadFromRow(row: Record<string, any>): string {
+  return safeJsonStringify(fullTxChange(txSnapshotItem(row)));
+}
+
+/** 写 SyncChange（含 scope/device/user）并返回 change_id */
+async function insertChange(
+  db: D1Database,
+  opts: {
+    userId: string; ledgerId: string | null; scope: 'user' | 'ledger';
+    entityType: string; entitySyncId: string; action: 'upsert' | 'delete';
+    payloadJson: string; now: string; actorUserId: string; deviceId: string;
+  },
+): Promise<number> {
+  const res = await db.prepare(
+    `INSERT INTO sync_changes
+     (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    opts.userId, opts.ledgerId, opts.entityType, opts.entitySyncId, opts.action,
+    opts.payloadJson, opts.now, opts.actorUserId, opts.deviceId, opts.scope,
+  ).run();
+  return res.meta.last_row_id as number;
+}
+
+/** 账号投影行 → snapshot item（条件键，对齐 snapshot_builder.build）。 */
+function accountSnapshotItem(row: Record<string, any>): Record<string, any> {
+  const item: Record<string, any> = { syncId: row.sync_id, name: row.name ?? '' };
+  if (row.account_type) item.type = row.account_type;
+  if (row.currency) item.currency = row.currency;
+  if (row.initial_balance !== null && row.initial_balance !== undefined) item.initialBalance = Number(row.initial_balance);
+  if (row.note) item.note = row.note;
+  if (row.credit_limit !== null && row.credit_limit !== undefined) item.creditLimit = Number(row.credit_limit);
+  if (row.billing_day !== null && row.billing_day !== undefined) item.billingDay = Number(row.billing_day);
+  if (row.payment_due_day !== null && row.payment_due_day !== undefined) item.paymentDueDay = Number(row.payment_due_day);
+  if (row.billing_day_rule) item.billingDayRule = row.billing_day_rule;
+  if (row.bank_name) item.bankName = row.bank_name;
+  if (row.card_last_four) item.cardLastFour = row.card_last_four;
+  item.hidden = Boolean(row.hidden);
+  return item;
+}
+
+/** 创建账户请求 → snapshot item（对齐 snapshot_mutator.create_account）。 */
+function accountCreateItem(req: Record<string, any>, name: string, syncId: string, userId: string): Record<string, any> {
+  const rule = req.billing_day_rule === 'next_cycle' || req.billing_day_rule === 'current_cycle'
+    ? req.billing_day_rule : null;
+  return {
+    syncId,
+    name,
+    type: asStrOrNull(req.account_type),
+    currency: asStrOrNull(req.currency),
+    initialBalance: pyFloatOrNull(req.initial_balance) ?? 0,
+    note: asStrOrNull(req.note),
+    creditLimit: pyFloatOrNull(req.credit_limit),
+    billingDay: req.billing_day ?? null,
+    paymentDueDay: req.payment_due_day ?? null,
+    billingDayRule: rule,
+    bankName: asStrOrNull(req.bank_name),
+    cardLastFour: asStrOrNull(req.card_last_four),
+    hidden: req.hidden != null ? Boolean(req.hidden) : false,
+    createdByUserId: userId,
+    updatedByUserId: userId,
+  };
+}
+
+/** 分类投影行 → snapshot item（条件键）。 */
+function categorySnapshotItem(row: Record<string, any>): Record<string, any> {
+  const item: Record<string, any> = { syncId: row.sync_id, name: row.name ?? '' };
+  if (row.kind) item.kind = row.kind;
+  if (row.level !== null && row.level !== undefined) item.level = Number(row.level);
+  if (row.sort_order !== null && row.sort_order !== undefined) item.sortOrder = Number(row.sort_order);
+  if (row.icon) item.icon = row.icon;
+  if (row.icon_type) item.iconType = row.icon_type;
+  if (row.custom_icon_path) item.customIconPath = row.custom_icon_path;
+  if (row.icon_cloud_file_id) item.iconCloudFileId = row.icon_cloud_file_id;
+  if (row.icon_cloud_sha256) item.iconCloudSha256 = row.icon_cloud_sha256;
+  if (row.parent_name) item.parentName = row.parent_name;
+  if (row.parent_sync_id) item.parentSyncId = row.parent_sync_id;
+  return item;
+}
+
+/** 标签投影行 → snapshot item。 */
+function tagSnapshotItem(row: Record<string, any>): Record<string, any> {
+  const item: Record<string, any> = { syncId: row.sync_id, name: row.name ?? '' };
+  if (row.color) item.color = row.color;
+  return item;
+}
+
+/** 预算投影行 → snapshot item（条件键，对齐 snapshot_builder.build）。 */
+function budgetSnapshotItem(row: Record<string, any>, ledgerExternalId: string): Record<string, any> {
+  const item: Record<string, any> = { syncId: row.sync_id, ledgerSyncId: ledgerExternalId };
+  if (row.budget_type) item.type = row.budget_type;
+  if (row.category_sync_id) item.categoryId = row.category_sync_id;
+  if (row.amount !== null && row.amount !== undefined) item.amount = Number(row.amount);
+  if (row.period) item.period = row.period;
+  if (row.start_day !== null && row.start_day !== undefined) item.startDay = Number(row.start_day);
+  item.enabled = Boolean(row.enabled);
+  return item;
+}
+
+/** 分类/标签/预算共用的父级判定（对齐 snapshot_mutator._category_is_child）。 */
+function isChildCategory(row: Record<string, any>, parent: Record<string, any>): boolean {
+  if (row.sync_id === parent.sync_id) return false;
+  const parentId = String(row.parent_sync_id ?? '').trim();
+  if (parentId) return parentId === parent.sync_id;
+  const parentName = String(parent.name ?? '');
+  return Boolean(parentName)
+    && row.kind === parent.kind
+    && String(row.parent_name ?? '').trim() === parentName.trim();
+}
+
+/** 对齐 snapshot_mutator._set_category_parent。返回 false 表示非法（400）。 */
+function setCategoryParent(
+  categories: Array<Record<string, any>>,
+  category: Record<string, any>,
+  payload: Record<string, any>,
+  creating: boolean,
+): boolean {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(payload, k);
+  const explicit = creating || has('parent_sync_id') || has('parent_name');
+  let parentId = String(category.parentSyncId ?? '').trim();
+  let parentName = String(category.parentName ?? '').trim();
+  if (has('parent_sync_id')) {
+    parentId = String(payload.parent_sync_id ?? '').trim();
+    parentName = String(payload.parent_name ?? '').trim();
+  } else if (has('parent_name')) {
+    const newName = String(payload.parent_name ?? '').trim();
+    if (newName !== parentName) parentId = '';
+    parentName = newName;
+  }
+
+  const candidates = categories.filter(row =>
+    row.syncId !== category.syncId
+    && row.kind === category.kind
+    && (row.level ?? 1) === 1
+    && !row.parentSyncId && !row.parentName,
+  );
+  let matches: Array<Record<string, any>>;
+  if (parentId) matches = candidates.filter(row => row.syncId === parentId);
+  else if (parentName) matches = candidates.filter(row => String(row.name ?? '').trim() === parentName);
+  else matches = [];
+
+  if (parentId || parentName) {
+    if (matches.length !== 1) {
+      if (explicit) return false;
+      return true; // 未解析历史行保留，不猜父级
+    }
+    if (payload.level === 1) return false; // top-level category cannot have a parent
+    category.parentSyncId = matches[0].syncId;
+    category.parentName = matches[0].name;
+    category.level = 2;
+  } else if (explicit) {
+    if (category.level === 2) return false; // child category requires a parent
+    category.parentSyncId = null;
+    category.parentName = null;
+  }
+  return true;
+}
+
 // ===========================
+// Schema 定义// ===========================
 // Schema 定义
 // ===========================
 
@@ -244,9 +586,9 @@ const WriteLedgerCreateSchema = z.object({
 /** 更新账本元信息请求 */
 const WriteLedgerMetaUpdateSchema = z.object({
   base_change_id: z.number().int().min(0).default(0),
-  ledger_name: z.string().min(1).max(255).optional(),
-  currency: z.string().min(1).max(16).optional(),
-  month_start_day: z.number().int().min(1).max(28).optional(),
+  ledger_name: z.string().min(1).max(255).nullable().optional(),
+  currency: z.string().min(1).max(16).nullable().optional(),
+  month_start_day: z.number().int().min(1).max(28).nullable().optional(),
 });
 
 /** 基础写请求（包含 base_change_id） */
@@ -257,7 +599,7 @@ const WriteBaseSchema = z.object({
 
 /** 删除交易请求（expected_revision 对齐原版 _commit_write_fast_tx 乐观锁） */
 const WriteTransactionDeleteSchema = WriteBaseSchema.extend({
-  expected_revision: z.number().nullable().optional(),
+  expected_revision: z.number().int().min(0).nullable().optional(),
 });
 
 /** 创建交易请求 */
@@ -311,7 +653,7 @@ const WriteTransactionUpdateSchema = WriteBaseSchema.extend({
   currencyCode: z.string().nullable().optional(),
   native_amount: z.number().nullable().optional(),
   nativeAmount: z.number().nullable().optional(),
-  expected_revision: z.number().nullable().optional(),
+  expected_revision: z.number().int().min(0).nullable().optional(),
 });
 
 /** 创建账户请求 */
@@ -468,9 +810,11 @@ writeRouter.use('*', async (c, next) => {
   const led = await db.prepare('SELECT id FROM ledgers WHERE external_id = ?').bind(ledgerExt).first<{ id: string }>();
   if (!led) return next();
   const latest = await db.prepare('SELECT MAX(change_id) AS m FROM sync_changes WHERE ledger_id = ?').bind(led.id).first<{ m: number | null }>();
-  if ((body.base_change_id as number) < (latest?.m ?? 0)) {
+  if ((body.base_change_id as number) !== (latest?.m ?? 0)) {
     // 对齐原版 strict_base_change_id 的 409：detail 是 {"message": "Write conflict",
     // "latest_change_id": N}，经 _http_exception_handler 展开成顶层额外字段
+    const latestTsRow = await db.prepare('SELECT updated_at FROM sync_changes WHERE ledger_id = ? ORDER BY change_id DESC LIMIT 1')
+      .bind(led.id).first<{ updated_at: string | null }>();
     return c.json({
       error: {
         code: 'WRITE_CONFLICT',
@@ -479,6 +823,7 @@ writeRouter.use('*', async (c, next) => {
       },
       detail: 'Write conflict',
       latest_change_id: latest?.m ?? 0,
+      latest_server_timestamp: latestTsRow?.updated_at ?? null,
     }, 409);
   }
   return next();
@@ -496,87 +841,67 @@ writeRouter.use('*', async (c, next) => {
  * - 自动生成内部 ID
  * - 同步写入 ledgers 表和 SyncChange 表
  */
-writeRouter.post('/ledgers', zValidator('json', WriteLedgerCreateSchema), async (c) => {
+writeRouter.post('/ledgers', apiValidator('json', WriteLedgerCreateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  serverLogger.info('src.routers.write', '[WRITE] /ledgers POST called, userId:', userId, 'req:', JSON.stringify(req));
+  let ledgerExternalId = (req.ledger_id ?? `ledger_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`).trim();
+  if (!ledgerExternalId) return httpError(c, 400, 'Ledger id is required');
 
-  // 如果没有提供 ledger_id，生成一个唯一的
-  let ledgerExternalId = req.ledger_id;
-  if (!ledgerExternalId) {
-    // 生成一个友好的唯一 ID
-    const randBytes = new Uint8Array(6);
-    crypto.getRandomValues(randBytes);
-    const randStr = Array.from(randBytes).map(b => b.toString(16).padStart(2, '0')).join('');
-    ledgerExternalId = 'ledger_' + Date.now() + '_' + randStr;
-    serverLogger.info('src.routers.write', '[WRITE] Generated new ledgerExternalId:', ledgerExternalId);
-  }
-
-  const syncId = randomUUID();
-
-  // 检查是否已存在
   const existing = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
+    .prepare('SELECT id FROM ledgers WHERE user_id = ? AND external_id = ?')
     .bind(userId, ledgerExternalId)
-    .first<{ id: string; external_id: string }>();
+    .first<{ id: string }>();
+  if (existing) return httpError(c, 409, 'Ledger already exists');
 
-  serverLogger.info('src.routers.write', '[WRITE] Existing ledger check:', existing);
+  const rawName = normalizeName(req.ledger_name);
+  if (!rawName) return httpError(c, 400, 'Ledger name is required');
+  const name = rawName.slice(0, 255);
+  const rawCurrency = (req.currency ?? 'CNY').trim().toUpperCase();
+  const currency = (rawCurrency || 'CNY').slice(0, 16);
+  const monthStartDay = req.month_start_day ?? 1;
+  const ledgerId = crypto.randomUUID();
 
-  if (existing) {
-    serverLogger.info('src.routers.write', '[WRITE] Ledger already exists, returning 409');
-    return httpError(c, 409, 'Ledger already exists');
-  }
-
-  // 创建账本（ledgers + ledger_members + sync_changes 同事务原子写入，对齐原版单 commit）
-  const ledgerId = randomUUID();
-  serverLogger.info('src.routers.write', '[WRITE] Creating ledger, ledgerId:', ledgerId, 'externalId:', ledgerExternalId, 'name:', req.ledger_name);
-  
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO ledgers (id, user_id, external_id, name, currency, month_start_day, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(ledgerId, userId, ledgerExternalId, req.ledger_name, req.currency, req.month_start_day ?? 1, serverNow),
-    // 与原版对齐：创建者自动 owner（否则 ledger_members 找不到成员）
+    ).bind(ledgerId, userId, ledgerExternalId, name, currency, monthStartDay, serverNow),
     db.prepare(
       `INSERT INTO ledger_members (ledger_id, user_id, role, joined_at)
        VALUES (?, ?, 'owner', ?)`
-    )
-      .bind(ledgerId, userId, serverNow),
-    // 写入 SyncChange（与原版对齐：entity_type = 'ledger'）
+    ).bind(ledgerId, userId, serverNow),
     db.prepare(
       `INSERT INTO sync_changes
-       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
-        userId,
-        ledgerId,
-        'ledger',
-        ledgerExternalId,
-        'upsert',
-        safeJsonStringify({ ledgerName: req.ledger_name, currency: req.currency, monthStartDay: req.month_start_day ?? 1 }),
-        serverNow,
-        userId,
-      ),
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, ?, 'ledger', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+    ).bind(
+      userId, ledgerId, ledgerExternalId,
+      safeJsonStringify({ ledgerName: name, currency, monthStartDay }),
+      serverNow, userId, deviceId,
+    ),
   ]);
-
   const newChangeId = batchResults[2].meta.last_row_id as number;
-  serverLogger.info('src.routers.write', '[WRITE] Ledger created successfully, changeId:', newChangeId);
 
   await insertAuditLog({
     db, userId, ledgerId, action: 'create', entityType: 'ledger', entityId: ledgerExternalId,
-    details: { name: req.ledger_name, currency: req.currency },
+    details: { name, currency },
+  });
+  await broadcastToUser(c, userId, {
+    type: 'sync_change',
+    ledgerId: ledgerExternalId,
+    serverCursor: newChangeId,
+    serverTimestamp: serverNow,
   });
 
   return c.json({
     ledger_id: ledgerExternalId,
     base_change_id: 0,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: ledgerExternalId,
   } as WriteCommitMeta);
@@ -589,94 +914,158 @@ writeRouter.post('/ledgers', zValidator('json', WriteLedgerCreateSchema), async 
 /**
  * 更新账本元信息（名称、货币）
  */
-writeRouter.patch('/ledgers/:ledgerId/meta', zValidator('json', WriteLedgerMetaUpdateSchema, (result, c) => {
-  if (result.success) return;
-  return c.json({
-    error: { code: 'VALIDATION_ERROR', message: 'Request validation failed', request_id: c.req.header('cf-ray') || '' },
-    detail: 'Request validation failed',
-    validation: result.error.issues.map(i => ({
-      loc: ['body', ...i.path.map(p => String(p))],
-      msg: i.message,
-      type: 'value_error',
-    })),
-  }, 422);
-}), async (c) => {
+writeRouter.patch('/ledgers/:ledgerId/meta', apiValidator('json', WriteLedgerMetaUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const ledgerId = c.req.param('ledgerId');
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  // 查找账本
-  const ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerId)
-    .first<{ id: string; external_id: string }>();
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
+  const oldName = String((ledger as any).name ?? '');
+  const oldCurrency = String((ledger as any).currency ?? 'CNY');
+  const oldMonthStart = Number((ledger as any).month_start_day ?? 1);
+  const oldCurrencyUpper = oldCurrency.trim().toUpperCase();
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  let newName: string | null = null;
+  let newCurrency: string | null = null;
+  let newMonthStart: number | null = null;
+  if (has('ledger_name')) {
+    const normalized = normalizeName(req.ledger_name);
+    if (!normalized) return httpError(c, 400, 'Ledger name is required');
+    newName = normalized.slice(0, 255);
+  }
+  if (has('currency')) {
+    const normalized = (req.currency == null ? 'CNY' : String(req.currency)).trim().toUpperCase();
+    newCurrency = (normalized || 'CNY').slice(0, 16);
+  }
+  if (has('month_start_day') && req.month_start_day !== null && req.month_start_day !== undefined) {
+    newMonthStart = Number(req.month_start_day);
   }
 
-  const syncId = randomUUID();
+  // 改主币种：重算本账本所有交易折算快照（对齐上游 mutate 行为；拉不到汇率退化 1:1）
+  let rates: Record<string, number> = {};
+  const newCurrencyUpper = newCurrency?.trim().toUpperCase() ?? null;
+  if (newCurrencyUpper && newCurrencyUpper !== oldCurrencyUpper) {
+    try {
+      const snap = await getRateSnapshot(db, newCurrencyUpper, c.env as any);
+      if (snap?.rates) {
+        for (const [k, v] of Object.entries(snap.rates)) {
+          const fv = Number(v);
+          if (Number.isFinite(fv) && fv > 0) rates[String(k).toUpperCase()] = fv;
+        }
+      }
+    } catch { rates = {}; }
+  }
 
-  // 获取现有 payload
-  const latestChange = await db
-    .prepare(
-      `SELECT payload_json FROM sync_changes
-       WHERE ledger_id = ? AND entity_type = 'ledger_snapshot'
-       ORDER BY change_id DESC LIMIT 1`
-    )
-    .bind(ledger.id)
-    .first<{ payload_json: string }>();
+  const statements: any[] = [];
+  let ledgerChangeIdx = -1;
+  const changedLedgerRows: Array<{ row: Record<string, any>; item: Record<string, any> }> = [];
+  if (newCurrencyUpper && newCurrencyUpper !== oldCurrencyUpper) {
+    const txRows = await db.prepare(
+      `SELECT * FROM read_tx_projection WHERE ledger_id = ? ORDER BY happened_at DESC, tx_index DESC`
+    ).bind(ledger.id).all<Record<string, any>>();
+    const base = newCurrencyUpper;
+    for (const row of txRows.results ?? []) {
+      const item = txSnapshotItem(row);
+      const amount = pyFloat(row.amount);
+      const cc = String(row.currency_code || oldCurrencyUpper).toUpperCase();
+      let nextCurrencyCode = row.currency_code as string | null;
+      let nextNative: number;
+      if (cc === base) {
+        nextNative = amount;
+      } else {
+        nextCurrencyCode = cc;
+        const rate = rates[cc];
+        nextNative = rate && rate > 0 ? amount / rate : amount;
+      }
+      const oldNative = row.native_amount == null ? null : Number(row.native_amount);
+      const changed = (row.currency_code ?? null) !== (nextCurrencyCode ?? null)
+        || oldNative === null || Number.isNaN(oldNative) || Math.abs(oldNative - nextNative) > 1e-12;
+      if (!changed) continue;
+      if (cc === base) {
+        if (row.currency_code) item.currencyCode = row.currency_code;
+      } else {
+        item.currencyCode = cc;
+      }
+      item.nativeAmount = nextNative;
+      changedLedgerRows.push({ row, item });
+    }
+  }
 
-  const existingPayload = latestChange
-    ? (JSON.parse(latestChange.payload_json) as Record<string, unknown>)
-    : {};
+  if (newName !== null || newCurrency !== null || newMonthStart !== null) {
+    const nextName = newName ?? oldName;
+    const nextCurrency = newCurrency ?? oldCurrency;
+    const nextMonthStart = newMonthStart ?? oldMonthStart;
+    ledgerChangeIdx = statements.length;
+    statements.push(
+      db.prepare(
+        `INSERT INTO sync_changes
+         (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+         VALUES (?, ?, 'ledger', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+      ).bind(
+        userId, ledger.id, ledger.external_id,
+        safeJsonStringify({ ledgerName: nextName, currency: nextCurrency, monthStartDay: nextMonthStart }),
+        serverNow, userId, deviceId,
+      ),
+      db.prepare(
+        `UPDATE ledgers SET name = ?, currency = ?, month_start_day = ? WHERE id = ? AND user_id = ?`
+      ).bind(nextName, nextCurrency, nextMonthStart, ledger.id, userId),
+    );
+  }
 
-  const newPayload = {
-    ...existingPayload,
-    ...(req.ledger_name !== undefined && { ledgerName: req.ledger_name }),
-    ...(req.currency !== undefined && { currency: req.currency }),
-    ...(req.month_start_day !== undefined && { monthStartDay: req.month_start_day }),
-  };
+  // 交易级重算变更（ledger change 之后，对齐上游 _emit_entity_diffs 顺序）
+  const changedTxSyncIdxs: number[] = [];
+  for (const { row, item } of changedLedgerRows) {
+    changedTxSyncIdxs.push(statements.length);
+    const payload = fullTxChange(item);
+    statements.push(
+      db.prepare(
+        `INSERT INTO sync_changes
+         (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+         VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+      ).bind(
+        userId, ledger.id, row.sync_id, safeJsonStringify(payload), serverNow, userId, deviceId,
+      ),
+      db.prepare(
+        `UPDATE read_tx_projection SET
+         currency_code = ?, native_amount = ?, source_change_id = (SELECT last_insert_rowid())
+         WHERE ledger_id = ? AND sync_id = ?`
+      ).bind(
+        item.currencyCode ?? null, item.nativeAmount ?? null, ledger.id, row.sync_id,
+      ),
+    );
+  }
 
-  await db.batch([
-    db.prepare(
-      `INSERT INTO sync_changes
-       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      userId,
-      ledger.id,
-      'ledger',
-      ledger.external_id,
-      'upsert',
-      safeJsonStringify(newPayload),
-      serverNow,
-      userId,
-    ),
-    db.prepare(
-      `UPDATE ledgers SET name = ?, currency = ?, month_start_day = ? WHERE id = ?`
-    ).bind(
-      req.ledger_name ?? ledger.external_id,
-      req.currency ?? 'CNY',
-      req.month_start_day ?? 1,
-      ledger.id,
-    ),
-  ]);
+  let newChangeId = 0;
+  if (statements.length > 0) {
+    const results = await db.batch(statements);
+    if (changedTxSyncIdxs.length > 0) {
+      newChangeId = results[changedTxSyncIdxs[changedTxSyncIdxs.length - 1]].meta.last_row_id as number;
+    } else if (ledgerChangeIdx >= 0) {
+      newChangeId = results[ledgerChangeIdx].meta.last_row_id as number;
+    }
+  } else {
+    const latest = await db.prepare('SELECT MAX(change_id) AS m FROM sync_changes WHERE ledger_id = ?')
+      .bind(ledger.id).first<{ m: number | null }>();
+    newChangeId = latest?.m ?? 0;
+  }
 
   await insertAuditLog({
-    db, userId, ledgerId: ledger.id, action: 'update', entityType: 'ledger', entityId: ledgerId,
-    details: { name: req.ledger_name, currency: req.currency },
+    db, userId, ledgerId: ledger.id, action: 'update', entityType: 'ledger', entityId: ledger.external_id,
+    details: { name: newName, currency: newCurrency },
   });
+  await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
-    ledger_id: ledgerId,
-    base_change_id: 0,
-    new_change_id: 0,
-    server_timestamp: serverNow,
+    ledger_id: ledger.external_id,
+    base_change_id: req.base_change_id,
+    new_change_id: newChangeId,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
-    entity_id: ledger.id,
+    entity_id: ledger.external_id,
   } as WriteCommitMeta);
 });
 
@@ -687,90 +1076,76 @@ writeRouter.patch('/ledgers/:ledgerId/meta', zValidator('json', WriteLedgerMetaU
 /**
  * 删除交易
  */
-writeRouter.delete('/ledgers/:ledgerId/transactions/:id', zValidator('json', WriteTransactionDeleteSchema), async (c) => {
+writeRouter.delete('/ledgers/:ledgerId/transactions/:id', apiValidator('json', WriteTransactionDeleteSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const txSyncId = c.req.param('id');
-  const ledgerIdParam = c.req.param('ledgerId');
   const req = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  const ledger = ledgerIdParam
-    ? await findLedger(db, userId, ledgerIdParam)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'write');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  const txRow = await db
+    .prepare('SELECT * FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
+    .bind(ledger.id, txSyncId)
+    .first<Record<string, any>>();
+  if (!txRow) return httpError(c, 404, 'Transaction not found');
 
-  // 修订乐观锁（对齐原版 _commit_write_fast_tx 的删除路径：#133 MCP 工作流）
   if (req.expected_revision !== undefined && req.expected_revision !== null) {
-    const revRow = await db
-      .prepare('SELECT source_change_id FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
-      .bind(ledger.id, txSyncId)
-      .first<{ source_change_id: number | null }>();
-    if (!revRow || Number(revRow.source_change_id ?? 0) !== req.expected_revision) {
+    if (Number(txRow.source_change_id ?? 0) !== Number(req.expected_revision)) {
       return httpError(c, 409, 'REVISION_CONFLICT: transaction changed since it was read');
     }
   }
 
-  // 先收集交易关联的附件 fileId（必须在删除投影之前读取，否则 attachments_json 消失）
-  const attRows = await db
-    .prepare('SELECT id, storage_path, sha256 FROM attachment_files WHERE ledger_id = ? AND attachment_kind = ?')
-    .bind(ledger.id, 'transaction')
-    .all<{ id: string; storage_path: string; sha256: string | null }>();
-
-  const txRow = await db
-    .prepare('SELECT attachments_json FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
-    .bind(ledger.id, txSyncId)
-    .first<{ attachments_json: string | null }>();
-
-  const fileIdsToClean: string[] = [];
-  if (txRow?.attachments_json) {
+  const fileIdsToClean = new Set<string>();
+  if (txRow.attachments_json) {
     try {
-      const atts = JSON.parse(txRow.attachments_json);
+      const atts = JSON.parse(String(txRow.attachments_json));
       if (Array.isArray(atts)) {
         for (const a of atts) {
-          if (a.cloudFileId) fileIdsToClean.push(a.cloudFileId);
+          if (a && typeof a === 'object' && typeof a.cloudFileId === 'string' && a.cloudFileId.trim()) {
+            fileIdsToClean.add(a.cloudFileId.trim());
+          }
         }
       }
-    } catch {}
+    } catch { /* ignore */ }
+  }
+  if (txRow.pending_attachment_gc_json) {
+    try {
+      const pending = JSON.parse(String(txRow.pending_attachment_gc_json));
+      if (pending && typeof pending === 'object') {
+        for (const key of Object.keys(pending)) if (key) fileIdsToClean.add(key);
+      }
+    } catch { /* ignore */ }
   }
 
-  // 删除交易：tombstone + projection 删除 + 旧 upsert 清理必须在同一事务内原子执行
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'web-console', 'ledger')`
-    ).bind(userId, ledger.id, 'transaction', txSyncId, 'delete', '{}', serverNow, userId),
+       VALUES (?, ?, 'transaction', ?, 'delete', '{}', ?, ?, ?, 'ledger')`
+    ).bind(ledger.user_id ?? userId, ledger.id, txSyncId, serverNow, userId, deviceId),
     db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
       .bind(ledger.id, txSyncId),
-    // 对齐原版 _compact_entity_upsert_events：清理旧 upsert 历史，防止 stale upsert 复活
-    db.prepare(
-      `DELETE FROM sync_changes WHERE ledger_id = ? AND entity_type = 'transaction' AND entity_sync_id = ? AND action != 'delete'`
-    ).bind(ledger.id, txSyncId),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
-  // 清理附件记录和 R2 文件（检查是否仍被其他 tx 引用，与原版 gc_orphan_attachments 对齐）
-  // 附件清理依赖删除后投影的引用检查 + R2 文件无法事务化，保持 best-effort
-  // （对齐原版 file_ops 在 commit 后执行；共享附件被其他交易引用时自动保留）
-  if (fileIdsToClean.length) await gcOrphanAttachmentsByFileIds(db, c.env, ledger, fileIdsToClean);
+  if (fileIdsToClean.size) {
+    await gcOrphanAttachmentsByFileIds(db, c.env, ledger, [...fileIdsToClean]);
+  }
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'transaction', entityId: txSyncId,
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: txSyncId,
   } as WriteCommitMeta);
@@ -781,55 +1156,79 @@ writeRouter.delete('/ledgers/:ledgerId/transactions/:id', zValidator('json', Wri
 // ---------------------------------------------------------------------------
 
 writeRouter.delete('/ledgers/:ledgerId', async (c) => {
-  serverLogger.info('src.routers.write', '[WRITE] DELETE /ledgers/:ledgerId matched, url:', c.req.url, 'ledgerId:', c.req.param('ledgerId'));
   const userId = c.get('userId');
   const db = c.env.DB;
   const r2 = c.env.R2;
-  const ledgerId = c.req.param('ledgerId');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  const ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerId)
-    .first<{ id: string; external_id: string }>();
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  const memberRows = await db
+    .prepare('SELECT user_id, role FROM ledger_members WHERE ledger_id = ?')
+    .bind(ledger.id).all<{ user_id: string; role: string }>();
+  const memberIdsToNotify = memberRows.results
+    .filter(m => m.user_id !== userId)
+    .map(m => m.user_id);
 
-  // 先收集附件并 best-effort 清理存储文件（统一入口：R2 + WebDAV/S3/B2/FTP/SFTP，对齐原版 commit 后 file_ops）
   const attachments = await db
-    .prepare('SELECT id, storage_path FROM attachment_files WHERE ledger_id = ?')
+    .prepare("SELECT id, storage_path FROM attachment_files WHERE ledger_id = ? AND attachment_kind = 'transaction'")
     .bind(ledger.id).all<{ id: string; storage_path: string }>();
-  for (const att of (attachments.results || [])) {
-    if (att.storage_path) {
-      try { await deleteFromStorage(db, { R2: r2 }, att.storage_path.replace(/^beecount\//, '')); } catch {}
-    }
-  }
 
-  // 全量 DB 写在一个事务里（tombstone + 投影清空 + 成员 + 附件 + 历史 + 游标，对齐原版单 commit）
-  const deviceId = c.req.header('X-Device-ID') || 'web-console';
   const batchResults = await db.batch([
     db.prepare(
-      `INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ledger')`
-    )
-      .bind(userId, ledger.id, 'ledger_snapshot', ledger.external_id, 'delete', '{}', serverNow, userId, deviceId),
+      `INSERT INTO sync_changes
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, ?, 'ledger_snapshot', ?, 'delete', '{}', ?, ?, ?, 'ledger')`
+    ).bind((ledger as any).user_id ?? userId, ledger.id, ledger.external_id, serverNow, userId, deviceId),
     db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ?').bind(ledger.id),
     db.prepare('DELETE FROM read_budget_projection WHERE ledger_id = ?').bind(ledger.id),
     db.prepare('DELETE FROM ledger_members WHERE ledger_id = ? AND user_id != ?').bind(ledger.id, userId),
-    db.prepare('DELETE FROM attachment_files WHERE ledger_id = ?').bind(ledger.id),
+    db.prepare("DELETE FROM attachment_files WHERE ledger_id = ? AND attachment_kind = 'transaction'").bind(ledger.id),
     db.prepare('DELETE FROM sync_changes WHERE ledger_id = ? AND change_id != (SELECT last_insert_rowid())').bind(ledger.id),
     db.prepare('DELETE FROM sync_cursors WHERE ledger_external_id = ?').bind(ledger.external_id),
   ]);
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
+  for (const att of (attachments.results ?? [])) {
+    if (att.storage_path) {
+      try { await deleteFromStorage(db, { R2: r2 }, att.storage_path.replace(/^beecount\//, '')); } catch { /* best-effort */ }
+    }
+  }
+
   await insertAuditLog({
-    db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'ledger', entityId: ledgerId,
-    details: { ledgerExternalId: ledger.external_id, attachmentsDeleted: (attachments.results || []).length },
+    db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'ledger', entityId: ledger.external_id,
+    details: {
+      ledgerExternalId: ledger.external_id,
+      attachmentsDeleted: (attachments.results ?? []).length,
+    },
   });
 
-  return c.json({ success: true, ledger_id: ledgerId, new_change_id: newChangeId });
+  await broadcastToUser(c, (ledger as any).user_id ?? userId, {
+    type: 'sync_change',
+    ledgerId: ledger.external_id,
+    serverCursor: newChangeId,
+    serverTimestamp: serverNow,
+  });
+  for (const memberId of [((ledger as any).user_id ?? userId) as string, ...memberIdsToNotify]) {
+    await broadcastToUser(c, memberId, {
+      type: 'member_change',
+      ledgerId: ledger.external_id,
+      changeType: 'removed',
+      userId: memberId,
+      reason: 'ledger_deleted',
+    });
+  }
+
+  return c.json({
+    ledger_id: ledger.external_id,
+    base_change_id: 0,
+    new_change_id: newChangeId,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
+    idempotency_replayed: false,
+    entity_id: ledger.external_id,
+  } as WriteCommitMeta);
 });
 
 // ---------------------------------------------------------------------------
@@ -845,183 +1244,122 @@ writeRouter.delete('/ledgers/:ledgerId', async (c) => {
  * - 支持标签（tags_csv / tag_sync_ids_json）
  * - 支持附件（attachments_json）
  */
-writeRouter.post('/ledgers/:ledgerId/transactions', zValidator('json', WriteTransactionCreateSchema), async (c) => {
+writeRouter.post('/ledgers/:ledgerId/transactions', apiValidator('json', WriteTransactionCreateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  serverLogger.info('src.routers.write', '[WRITE] /transactions POST called, userId:', userId, 'req:', JSON.stringify(req));
-
-  // 查找账本：优先使用 URL 路径参数，其次请求体，最后回退到用户的第一个账本
-  let ledger;
-  const urlLedgerId = c.req.param('ledgerId');
-  if (urlLedgerId) {
-    ledger = await findLedger(db, userId, urlLedgerId);
-  }
-  if (!ledger && req.ledger_id) {
-    ledger = await findLedger(db, userId, req.ledger_id);
-  }
-
-  // 显式指定了账本但找不到(不存在或已软删)→ 404,不静默 fallback(对齐上游 B2:写软删账本 404 且不复活)
-  if (!ledger && (urlLedgerId || req.ledger_id)) {
-    return httpError(c, 404, 'Ledger not found or has been deleted');
-  }
-
-  // 未指定账本时,回退到用户的第一个账本(排除软删)
-  if (!ledger) {
-    ledger = await db
-      .prepare(`SELECT id, external_id FROM ledgers l
-        WHERE user_id = ?
-          AND NOT EXISTS (
-            SELECT 1 FROM sync_changes sc
-            WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
-              AND sc.action = 'delete'
-              AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
-                                  WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
-          )
-        LIMIT 1`)
-      .bind(userId)
-      .first<{ id: string; external_id: string }>();
-  }
-
-  serverLogger.info('src.routers.write', '[WRITE] Found ledger:', ledger);
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'write');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
   const syncId = newSyncId('tx');
-  const payload: Record<string, unknown> = {
-    syncId: syncId,
-    type: req.tx_type,
-    amount: req.amount,
-    happenedAt: req.happened_at ? new Date(req.happened_at as string).toISOString() : new Date().toISOString(),
-    note: req.note ?? null,
-    categoryId: req.category_id ?? null,
-    categoryName: req.category_name ?? null,
-    categoryKind: req.category_kind ?? null,
-    accountId: req.account_id ?? null,
-    accountName: req.account_name ?? null,
-    fromAccountId: req.from_account_id ?? null,
-    fromAccountName: req.from_account_name ?? null,
-    toAccountId: req.to_account_id ?? null,
-    toAccountName: req.to_account_name ?? null,
-    tags: req.tags ?? '',
-    tagIds: req.tag_ids ?? [],
-    attachments: req.attachments ?? null,
-    excludeFromStats: req.exclude_from_stats ?? false,
-    excludeFromBudget: req.exclude_from_budget ?? false,
-    createdByUserId: userId,
-    updatedByUserId: userId,
-    currencyCode: req.currency_code ?? null,
-    nativeAmount: req.native_amount ?? null,
+  const txType = String(req.tx_type ?? 'expense');
+  const item: Record<string, any> = {
+    syncId,
+    type: txType,
+    amount: pyFloat(req.amount),
+    happenedAt: toIso8601(req.happened_at),
   };
-  const happenedAt = payload.happenedAt as string;
-  const resolvedTagsCsv = await resolveTagsCsv(db, req.tags as string | string[] | null, req.tag_ids as string[] | null);
-  // 确保 tags 始终存为字符串（Flutter App 期望 tags 是 String? 而非 List）
-  // #150 full_transaction_change：显式空值标记 web 完整记录（区别于 mobile patch）
-  payload.tags = resolvedTagsCsv ?? '';
-
-  // 按当前用户解析标签名称→标签 ID，覆盖前端传入的 tag_ids（共享账本中前端可能传入错误用户的标签 ID）
-  if (resolvedTagsCsv) {
-    const tagNames = resolvedTagsCsv.split(',').map(t => t.trim()).filter(Boolean);
-    if (tagNames.length > 0) {
-      const placeholders = tagNames.map(() => '?').join(',');
-      const tagRows = await db.prepare(`SELECT sync_id FROM user_tag_projection WHERE user_id = ? AND name IN (${placeholders})`).bind(userId, ...tagNames).all<{ sync_id: string }>();
-      if (tagRows.results.length > 0) {
-        payload.tagIds = tagRows.results.map(r => r.sync_id);
-      } else {
-        payload.tagIds = [];
-      }
+  const currencyCode = req.currency_code ?? req.currencyCode;
+  const nativeAmount = req.native_amount ?? req.nativeAmount;
+  if (currencyCode != null) item.currencyCode = String(currencyCode).toUpperCase();
+  if (nativeAmount != null) item.nativeAmount = pyFloat(nativeAmount);
+  if (req.note != null) item.note = String(req.note);
+  if (req.category_name != null) item.categoryName = String(req.category_name);
+  if (req.category_kind != null) item.categoryKind = String(req.category_kind);
+  if (req.category_id != null) item.categoryId = String(req.category_id);
+  if (req.account_name != null) item.accountName = String(req.account_name);
+  if (req.account_id != null) item.accountId = String(req.account_id);
+  if (req.from_account_name != null) item.fromAccountName = String(req.from_account_name);
+  if (req.from_account_id != null) item.fromAccountId = String(req.from_account_id);
+  if (req.to_account_name != null) item.toAccountName = String(req.to_account_name);
+  if (req.to_account_id != null) item.toAccountId = String(req.to_account_id);
+  const tags = normalizeTxTags(req.tags);
+  if (tags !== null) item.tags = tags;
+  if (Array.isArray(req.tag_ids)) {
+    const tagIds: string[] = [];
+    for (const raw of req.tag_ids) {
+      const value = String(raw).trim();
+      if (value && !tagIds.includes(value)) tagIds.push(value);
     }
+    if (tagIds.length) item.tagIds = tagIds;
   }
+  if (Array.isArray(req.attachments)) item.attachments = req.attachments;
+  item.excludeFromStats = Boolean(req.exclude_from_stats);
+  item.excludeFromBudget = Boolean(req.exclude_from_budget);
+  item.createdByUserId = userId;
+  item.updatedByUserId = userId;
+  normalizeCamelTxAccounts(item);
 
-  // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列
-  // （transfer 只用 from/to；expense/income 只用一个账户），防 partial merge
-  // 恢复旧转账关联。
-  const txAccountCols = normalizeTransactionAccounts(req.tx_type, {
-    account_sync_id: req.account_id ?? null,
-    account_name: req.account_name ?? null,
-    from_account_sync_id: req.from_account_id ?? null,
-    from_account_name: req.from_account_name ?? null,
-    to_account_sync_id: req.to_account_id ?? null,
-    to_account_name: req.to_account_name ?? null,
-  });
-
-  // #41 对齐上游：只带账户名不带 accountId 时，按用户级唯一同名补全 account_sync_id
-  //（同名歧义/无此账户 → 保持 NULL）
-  const resolveAccountIdByName = async (name: string | null | undefined): Promise<string | null | undefined> => {
-    if (!name) return undefined;
+  // projection upsert_tx 的 #41 按名补全（只补投影，不改 emitted payload）
+  const resolveAccountIdByName = async (name: unknown): Promise<string | null> => {
+    if (!name || typeof name !== 'string') return null;
     const rows = await db.prepare(
-      `SELECT sync_id FROM user_account_projection WHERE user_id = ? AND name = ? LIMIT 2`
+      'SELECT sync_id FROM user_account_projection WHERE user_id = ? AND name = ? LIMIT 2'
     ).bind(userId, name).all<{ sync_id: string }>();
     return rows.results.length === 1 ? rows.results[0].sync_id : null;
   };
-  if (!txAccountCols.account_sync_id && txAccountCols.account_name) {
-    txAccountCols.account_sync_id = (await resolveAccountIdByName(txAccountCols.account_name)) ?? null;
-  }
-  if (!txAccountCols.from_account_sync_id && txAccountCols.from_account_name) {
-    txAccountCols.from_account_sync_id = (await resolveAccountIdByName(txAccountCols.from_account_name)) ?? null;
-  }
-  if (!txAccountCols.to_account_sync_id && txAccountCols.to_account_name) {
-    txAccountCols.to_account_sync_id = (await resolveAccountIdByName(txAccountCols.to_account_name)) ?? null;
-  }
+  let accountSyncId = item.accountId ?? null;
+  let fromAccountSyncId = item.fromAccountId ?? null;
+  let toAccountSyncId = item.toAccountId ?? null;
+  if (!accountSyncId && item.accountName) accountSyncId = await resolveAccountIdByName(item.accountName);
+  if (!fromAccountSyncId && item.fromAccountName) fromAccountSyncId = await resolveAccountIdByName(item.fromAccountName);
+  if (!toAccountSyncId && item.toAccountName) toAccountSyncId = await resolveAccountIdByName(item.toAccountName);
 
-  // sync_changes + projection 同事务原子写入（db.batch = SQL transaction，
-    // 任一失败整批回滚，无需手动回删 sync_changes）
-    const batchResults = await db.batch([
-      db.prepare(
-        `INSERT INTO sync_changes
-         (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'web-console', 'ledger')`
-      ).bind(userId, ledger.id, 'transaction', syncId, 'upsert', safeJsonStringify(payload), serverNow, userId),
-      db.prepare(
-        `INSERT INTO read_tx_projection
-         (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
-          category_sync_id, category_name, category_kind,
-          account_sync_id, account_name,
-          from_account_sync_id, from_account_name,
-          to_account_sync_id, to_account_name,
-          tags_csv, tag_sync_ids_json, attachments_json, tx_index, source_change_id,
-          exclude_from_stats, exclude_from_budget,
-          created_by_user_id, last_edited_by_user_id,
-          currency_code, native_amount)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()),
-         ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        ledger.id, syncId, userId, req.tx_type, req.amount, happenedAt,
-        req.note ?? null, req.category_id ?? null, req.category_name ?? null, req.category_kind ?? null,
-        txAccountCols.account_sync_id, txAccountCols.account_name,
-        txAccountCols.from_account_sync_id, txAccountCols.from_account_name,
-        txAccountCols.to_account_sync_id, txAccountCols.to_account_name,
-        resolvedTagsCsv, req.tag_ids ? safeJsonStringify(req.tag_ids) : null,
-        req.attachments ? safeJsonStringify(req.attachments) : null, 0,
-        // 对齐上游 WriteTransactionCreateRequest（缺省 False）；列是 NOT NULL，缺省不能绑 NULL
-        req.exclude_from_stats ? 1 : 0,
-        req.exclude_from_budget ? 1 : 0,
-        userId, userId,
-        req.currency_code ?? req.currencyCode ?? null,
-        req.native_amount ?? req.nativeAmount ?? null,
-      ),
-    ]);
-    const newChangeId = batchResults[0].meta.last_row_id as number;
+  const tagIdsJson = Array.isArray(item.tagIds) && item.tagIds.length ? safeJsonStringify(item.tagIds) : null;
+  const attachmentsJson = Array.isArray(item.attachments) && item.attachments.length ? safeJsonStringify(item.attachments) : null;
+  const payload = fullTxChange(item);
+  const happenedAt = item.happenedAt;
 
-  serverLogger.info('src.routers.write', '[WRITE] Transaction created successfully, syncId:', syncId, 'ledger.id:', ledger.id);
+  const batchResults = await db.batch([
+    db.prepare(
+      `INSERT INTO sync_changes
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+    ).bind(
+      ledger.user_id ?? userId, ledger.id, syncId, safeJsonStringify(payload),
+      serverNow, userId, deviceId,
+    ),
+    db.prepare(
+      `INSERT INTO read_tx_projection
+       (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
+        category_sync_id, category_name, category_kind,
+        account_sync_id, account_name,
+        from_account_sync_id, from_account_name,
+        to_account_sync_id, to_account_name,
+        tags_csv, tag_sync_ids_json, attachments_json, tx_index, source_change_id,
+        exclude_from_stats, exclude_from_budget,
+        created_by_user_id, last_edited_by_user_id,
+        currency_code, native_amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT last_insert_rowid()),
+       ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      ledger.id, syncId, ledger.user_id ?? userId, txType, item.amount, happenedAt,
+      item.note ?? null, item.categoryId ?? null, item.categoryName ?? null, item.categoryKind ?? null,
+      accountSyncId, item.accountName ?? null,
+      fromAccountSyncId, item.fromAccountName ?? null,
+      toAccountSyncId, item.toAccountName ?? null,
+      item.tags ?? null, tagIdsJson, attachmentsJson,
+      item.excludeFromStats ? 1 : 0, item.excludeFromBudget ? 1 : 0,
+      userId, userId,
+      item.currencyCode ?? null, item.nativeAmount ?? null,
+    ),
+  ]);
+  const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'create', entityType: 'transaction', entityId: syncId,
-    details: { tx_type: req.tx_type, amount: req.amount, happened_at: happenedAt },
+    details: { tx_type: txType, amount: item.amount, happened_at: happenedAt },
   });
-
-  // WS 广播给所有账本成员（与原版 broadcast_to_ledger 对齐）
   await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: syncId,
   } as WriteCommitMeta);
@@ -1034,196 +1372,157 @@ writeRouter.post('/ledgers/:ledgerId/transactions', zValidator('json', WriteTran
 writeRouter.patch('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteAccountUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
-  const ledgerId = c.req.param('ledgerId');
+  const deviceId = writeDeviceId(c);
   const accountSyncId = c.req.param('id');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  // 查找账本：支持 owner 和 member，用 external_id 或 internal id 匹配
-  const ledger = await db
-    .prepare(`SELECT id, external_id FROM ledgers WHERE external_id = ? AND (user_id = ? OR id IN (SELECT ledger_id FROM ledger_members WHERE user_id = ?))`)
-    .bind(ledgerId, userId, userId)
-    .first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
-
-  // 只改 hidden 时带上现有 account_type，防止 App 覆写为 null
-  let extraType: Record<string, string> = {};
-  if (req.hidden !== undefined && req.account_type === undefined) {
-    const existing = await db.prepare('SELECT account_type FROM user_account_projection WHERE sync_id = ? AND user_id = ?').bind(accountSyncId, userId).first<{ account_type: string | null }>();
-    if (existing?.account_type) extraType = { type: existing.account_type };
-  }
-
-  // 生成更新后的完整账户状态，避免 PATCH 成功后同步事件仍携带旧值。
-  const full = await db.prepare('SELECT * FROM user_account_projection WHERE sync_id = ? AND user_id = ?').bind(accountSyncId, userId).first<Record<string, unknown>>();
-  const requestedName = typeof req.name === 'string' ? req.name : null;
-  const accountNameChanged = requestedName !== null && requestedName !== (full?.name ?? null);
-
-  const nextAccountType = req.account_type !== undefined ? req.account_type : (full?.account_type ?? extraType.type ?? null);
-  const isLiability = nextAccountType === 'credit_card' || nextAccountType === 'loan';
-  const nextInitialBalance = req.initial_balance != null
-    ? (isLiability ? -Math.abs(req.initial_balance) : req.initial_balance)
-    : (full?.initial_balance ?? 0);
-  const changePayload = safeJsonStringify({
-    syncId: accountSyncId,
-    name: req.name !== undefined ? req.name : (full?.name ?? null),
-    type: nextAccountType,
-    currency: req.currency !== undefined ? req.currency : (full?.currency ?? null),
-    initialBalance: nextInitialBalance,
-    note: req.note !== undefined ? req.note : (full?.note ?? null),
-    creditLimit: req.credit_limit !== undefined ? req.credit_limit : (full?.credit_limit ?? null),
-    billingDay: req.billing_day !== undefined ? req.billing_day : (full?.billing_day ?? null),
-    paymentDueDay: req.payment_due_day !== undefined ? req.payment_due_day : (full?.payment_due_day ?? null),
-    billingDayRule: req.billing_day_rule !== undefined ? req.billing_day_rule : (full?.billing_day_rule ?? null),
-    bankName: req.bank_name !== undefined ? req.bank_name : (full?.bank_name ?? null),
-    cardLastFour: req.card_last_four !== undefined ? req.card_last_four : (full?.card_last_four ?? null),
-    hidden: req.hidden !== undefined ? req.hidden : Boolean(full?.hidden),
-  });
-
-  // sync_changes + projection 同事务原子写入（db.batch = SQL transaction，任一失败整批回滚）
-  const existingAccount = await db
-    .prepare('SELECT sync_id FROM user_account_projection WHERE sync_id = ? AND user_id = ?')
+  const row = await db
+    .prepare('SELECT * FROM user_account_projection WHERE sync_id = ? AND user_id = ?')
     .bind(accountSyncId, userId)
-    .first();
+    .first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
 
-  let projectionStmt;
-  if (existingAccount) {
-    // 只更新请求中提供的字段（与原版 PATCH exclude_unset 对齐）
-    const sets: string[] = [];
-    const vals: unknown[] = [];
-    if (req.name !== undefined) { sets.push('name = ?'); vals.push(req.name); }
-    if (req.account_type !== undefined) { sets.push('account_type = ?'); vals.push(req.account_type); }
-    if (req.currency !== undefined) { sets.push('currency = ?'); vals.push(req.currency); }
-    if (req.initial_balance != null && full) {
-      const isLiability = (full.account_type as string || '') === 'credit_card' || (full.account_type as string || '') === 'loan';
-      sets.push('initial_balance = ?');
-      vals.push(isLiability ? -Math.abs(req.initial_balance) : req.initial_balance);
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
+  const item = accountSnapshotItem(row);
+  const oldName = String(row.name ?? '').trim();
+
+  if (has('name')) {
+    const newName = normalizeName(req.name);
+    if (!newName) return httpError(c, 400, 'write validation failed: name is required');
+    const rows = await db
+      .prepare('SELECT sync_id, name FROM user_account_projection WHERE user_id = ?')
+      .bind(userId)
+      .all<{ sync_id: string; name: string | null }>();
+    if (rows.results.some(r => r.sync_id !== accountSyncId
+      && String(r.name ?? '').trim().toLowerCase() === newName.toLowerCase())) {
+      return httpError(c, 400, 'write validation failed: duplicated account name');
     }
-    if (req.note !== undefined) { sets.push('note = ?'); vals.push(req.note); }
-    if (req.credit_limit !== undefined) { sets.push('credit_limit = ?'); vals.push(req.credit_limit); }
-    if (req.billing_day !== undefined) { sets.push('billing_day = ?'); vals.push(req.billing_day); }
-    if (req.payment_due_day !== undefined) { sets.push('payment_due_day = ?'); vals.push(req.payment_due_day); }
-    if (req.billing_day_rule !== undefined) { sets.push('billing_day_rule = ?'); vals.push(req.billing_day_rule); }
-    if (req.bank_name !== undefined) { sets.push('bank_name = ?'); vals.push(req.bank_name); }
-    if (req.card_last_four !== undefined) { sets.push('card_last_four = ?'); vals.push(req.card_last_four); }
-    if (req.hidden !== undefined) { sets.push('hidden = ?'); vals.push(req.hidden ? 1 : 0); }
-    sets.push('source_change_id = (SELECT last_insert_rowid())');
-    vals.push(accountSyncId, userId);
+    item.name = newName;
+  }
+  if (has('account_type')) item.type = req.account_type ? String(req.account_type) : null;
+  if (has('currency')) item.currency = req.currency ? String(req.currency) : null;
+  if (has('initial_balance')) item.initialBalance = pyFloat(req.initial_balance);
 
-    projectionStmt = db
-      .prepare(
-        `UPDATE user_account_projection SET ${sets.join(', ')} WHERE sync_id = ? AND user_id = ?`
-      )
-      .bind(...vals);
-  } else {
-    // INSERT 需要所有字段（用默认值填充未提供的字段）
-    projectionStmt = db
-      .prepare(
-        `INSERT INTO user_account_projection
-         (sync_id, user_id, name, account_type, currency, initial_balance,
-          note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, source_change_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
-      )
-      .bind(accountSyncId, userId, req.name ?? null, req.account_type ?? null,
-        req.currency ?? null, req.initial_balance ?? 0, req.note ?? null,
-        req.credit_limit ?? null, req.billing_day ?? null, req.payment_due_day ?? null,
-        req.billing_day_rule ?? null,
-        req.bank_name ?? null, req.card_last_four ?? null, req.hidden != null ? (req.hidden ? 1 : 0) : null);
+  const optionalMap: Array<[string, string, 'str' | 'float' | 'int' | 'rule' | 'bool']> = [
+    ['note', 'note', 'str'],
+    ['credit_limit', 'creditLimit', 'float'],
+    ['billing_day', 'billingDay', 'int'],
+    ['payment_due_day', 'paymentDueDay', 'int'],
+    ['billing_day_rule', 'billingDayRule', 'rule'],
+    ['bank_name', 'bankName', 'str'],
+    ['card_last_four', 'cardLastFour', 'str'],
+    ['hidden', 'hidden', 'bool'],
+  ];
+  for (const [reqKey, snapKey, kind] of optionalMap) {
+    if (!has(reqKey)) continue;
+    const raw = req[reqKey];
+    if (kind === 'float') item[snapKey] = pyFloatOrNull(raw);
+    else if (kind === 'int') item[snapKey] = pyIntOrNull(raw);
+    else if (kind === 'bool') item[snapKey] = raw != null ? Boolean(raw) : false;
+    else if (kind === 'rule') {
+      const sv = asStrOrNull(raw);
+      item[snapKey] = (sv === 'next_cycle' || sv === 'current_cycle') ? sv : null;
+    } else item[snapKey] = asStrOrNull(raw);
+  }
+  item.updatedByUserId = userId;
+  if (!item.createdByUserId) item.createdByUserId = userId;
+  const newName = String(item.name ?? '').trim();
+  const renamed = Boolean(oldName && newName && oldName !== newName);
+
+  let affectedTx: Array<Record<string, any>> = [];
+  if (renamed) {
+    const rows = await db.prepare(
+      `SELECT * FROM read_tx_projection
+       WHERE ledger_id = ? AND (account_name = ? OR from_account_name = ? OR to_account_name = ?)`
+    ).bind(ledger.id, oldName, oldName, oldName).all<Record<string, any>>();
+    affectedTx = rows.results ?? [];
   }
 
-  const batchStatements = [
+  const accountPayloadJson = safeJsonStringify(item);
+  const txChangeIdxs: number[] = [];
+  const statements: any[] = [
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'account', accountSyncId, 'upsert', changePayload, serverNow, userId),
-    projectionStmt,
+       VALUES (?, NULL, 'account', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, accountSyncId, accountPayloadJson, serverNow, userId, deviceId),
+    db.prepare(
+      `UPDATE user_account_projection SET
+       name = ?, account_type = ?, currency = ?, initial_balance = ?,
+       note = ?, credit_limit = ?, billing_day = ?, payment_due_day = ?,
+       billing_day_rule = ?, bank_name = ?, card_last_four = ?, hidden = ?,
+       source_change_id = (SELECT last_insert_rowid())
+       WHERE sync_id = ? AND user_id = ?`
+    ).bind(
+      item.name, item.type ?? null, item.currency ?? null, item.initialBalance ?? 0,
+      item.note ?? null, item.creditLimit ?? null, item.billingDay ?? null,
+      item.paymentDueDay ?? null, item.billingDayRule ?? null, item.bankName ?? null,
+      item.cardLastFour ?? null, item.hidden ? 1 : 0, accountSyncId, userId,
+    ),
   ];
 
-  if (accountNameChanged && requestedName !== null) {
-    // Transactions denormalize account names for fast rendering. Keep every historical
-    // transaction that references this account aligned with the latest account name,
-    // and emit transaction sync upserts so incremental clients converge too.
-    batchStatements.push(
-      db.prepare(
-        `INSERT INTO sync_changes
-         (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-         SELECT t.user_id, t.ledger_id, 'transaction', t.sync_id, 'upsert',
-                json_set(sc.payload_json,
-                  '$.accountName', CASE WHEN t.account_sync_id = ? THEN ? ELSE json_extract(sc.payload_json, '$.accountName') END,
-                  '$.fromAccountName', CASE WHEN t.from_account_sync_id = ? THEN ? ELSE json_extract(sc.payload_json, '$.fromAccountName') END,
-                  '$.toAccountName', CASE WHEN t.to_account_sync_id = ? THEN ? ELSE json_extract(sc.payload_json, '$.toAccountName') END),
-                ?, ?, 'account-rename-cascade', 'ledger'
-         FROM read_tx_projection t
-         JOIN sync_changes sc ON sc.change_id = (
-           SELECT MAX(s2.change_id) FROM sync_changes s2
-           WHERE s2.entity_type = 'transaction' AND s2.entity_sync_id = t.sync_id AND s2.action = 'upsert'
-         )
-         WHERE t.user_id = ?
-           AND (t.account_sync_id = ? OR t.from_account_sync_id = ? OR t.to_account_sync_id = ?)`
-      ).bind(
-        accountSyncId, requestedName, accountSyncId, requestedName, accountSyncId, requestedName,
-        serverNow, userId, userId, accountSyncId, accountSyncId, accountSyncId,
-      ),
-      db.prepare(
-        `UPDATE read_tx_projection
-         SET account_name = CASE WHEN account_sync_id = ? THEN ? ELSE account_name END,
-             from_account_name = CASE WHEN from_account_sync_id = ? THEN ? ELSE from_account_name END,
-             to_account_name = CASE WHEN to_account_sync_id = ? THEN ? ELSE to_account_name END,
-             source_change_id = (
-               SELECT MAX(s.change_id) FROM sync_changes s
-               WHERE s.entity_type = 'transaction'
-                 AND s.entity_sync_id = read_tx_projection.sync_id
-                 AND s.updated_by_device_id = 'account-rename-cascade'
-                 AND s.updated_at = ?
-             )
-         WHERE user_id = ?
-           AND (account_sync_id = ? OR from_account_sync_id = ? OR to_account_sync_id = ?)`
-      ).bind(
-        accountSyncId, requestedName, accountSyncId, requestedName, accountSyncId, requestedName,
-        serverNow, userId, accountSyncId, accountSyncId, accountSyncId,
-      ),
+  if (renamed) {
+    statements.push(
+      db.prepare('UPDATE read_tx_projection SET account_name = ? WHERE user_id = ? AND account_sync_id = ?')
+        .bind(newName, userId, accountSyncId),
+      db.prepare('UPDATE read_tx_projection SET from_account_name = ? WHERE user_id = ? AND from_account_sync_id = ?')
+        .bind(newName, userId, accountSyncId),
+      db.prepare('UPDATE read_tx_projection SET to_account_name = ? WHERE user_id = ? AND to_account_sync_id = ?')
+        .bind(newName, userId, accountSyncId),
     );
+    for (const txRow of affectedTx) {
+      const txItem = txSnapshotItem(txRow);
+      if (txItem.accountName === oldName) txItem.accountName = newName;
+      if (txItem.fromAccountName === oldName) txItem.fromAccountName = newName;
+      if (txItem.toAccountName === oldName) txItem.toAccountName = newName;
+      const txPayload = fullTxChange(txItem);
+      txChangeIdxs.push(statements.length);
+      statements.push(
+        db.prepare(
+          `INSERT INTO sync_changes
+           (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+           VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+        ).bind(ledger.user_id ?? userId, ledger.id, txRow.sync_id, safeJsonStringify(txPayload), serverNow, userId, deviceId),
+        db.prepare(
+          `UPDATE read_tx_projection SET
+           account_name = CASE WHEN account_sync_id = ? THEN ? WHEN account_name = ? THEN ? ELSE account_name END,
+           from_account_name = CASE WHEN from_account_sync_id = ? THEN ? WHEN from_account_name = ? THEN ? ELSE from_account_name END,
+           to_account_name = CASE WHEN to_account_sync_id = ? THEN ? WHEN to_account_name = ? THEN ? ELSE to_account_name END,
+           source_change_id = (SELECT last_insert_rowid())
+           WHERE ledger_id = ? AND sync_id = ?`
+        ).bind(
+          accountSyncId, newName, oldName, newName,
+          accountSyncId, newName, oldName, newName,
+          accountSyncId, newName, oldName, newName,
+          ledger.id, txRow.sync_id,
+        ),
+      );
+    }
   }
 
-  const batchResults = await db.batch(batchStatements);
-  const accountChangeId = batchResults[0].meta.last_row_id as number;
-  let newChangeId = accountChangeId;
-  if (accountNameChanged) {
-    const latestCascade = await db.prepare(
-      `SELECT MAX(change_id) AS max_id FROM sync_changes
-       WHERE updated_by_device_id = 'account-rename-cascade' AND updated_at = ? AND updated_by_user_id = ?`
-    ).bind(serverNow, userId).first<{ max_id: number | null }>();
-    newChangeId = Math.max(accountChangeId, latestCascade?.max_id ?? 0);
-  }
+  const results = await db.batch(statements);
+  const accountChangeId = results[0].meta.last_row_id as number;
+  const newChangeId = txChangeIdxs.length
+    ? (results[txChangeIdxs[txChangeIdxs.length - 1]].meta.last_row_id as number)
+    : accountChangeId;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'update', entityType: 'account', entityId: accountSyncId,
     details: { name: req.name ?? null },
   });
-
-  // WS 广播。改名可能影响多个账本中的历史交易，因此逐账本广播最新游标。
-  if (accountNameChanged) {
-    const affectedLedgers = await db.prepare(
-      `SELECT DISTINCT ledger_id FROM read_tx_projection
-       WHERE user_id = ? AND (account_sync_id = ? OR from_account_sync_id = ? OR to_account_sync_id = ?)`
-    ).bind(userId, accountSyncId, accountSyncId, accountSyncId).all<{ ledger_id: string }>();
-    const ledgerIds = new Set<string>([ledger.id, ...affectedLedgers.results.map((row) => row.ledger_id)]);
-    for (const affectedLedgerId of ledgerIds) {
-      await broadcastWriteEvent(c, affectedLedgerId, newChangeId);
-    }
-  } else {
-    await broadcastWriteEvent(c, ledger.id, newChangeId);
-  }
+  await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'account', action: 'upsert', sync_id: accountSyncId, payload: item },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: accountSyncId,
   } as WriteCommitMeta);
@@ -1238,43 +1537,55 @@ writeRouter.delete('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteBa
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const accountSyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const row = await db
+    .prepare('SELECT * FROM user_account_projection WHERE sync_id = ? AND user_id = ?')
+    .bind(accountSyncId, userId)
+    .first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
+  const oldName = String(row.name ?? '').trim();
+  if (oldName) {
+    const linked = await db.prepare(
+      `SELECT COUNT(*) AS cnt FROM read_tx_projection
+       WHERE ledger_id = ? AND (account_name = ? OR from_account_name = ? OR to_account_name = ?)`
+    ).bind(ledger.id, oldName, oldName, oldName).first<{ cnt: number }>();
+    const count = Number(linked?.cnt ?? 0);
+    if (count > 0) {
+      return httpError(
+        c, 400,
+        `write validation failed: account has linked transactions; reassign or delete the ${count} transactions first`,
+      );
+    }
   }
 
-  // tombstone + 投影删除同事务原子执行
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'account', accountSyncId, 'delete', '{}', serverNow, userId),
+       VALUES (?, NULL, 'account', ?, 'delete', '{}', ?, ?, ?, 'user')`
+    ).bind(userId, accountSyncId, serverNow, userId, deviceId),
     db.prepare('DELETE FROM user_account_projection WHERE sync_id = ? AND user_id = ?')
       .bind(accountSyncId, userId),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'account', entityId: accountSyncId,
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'account', action: 'delete', sync_id: accountSyncId, payload: { syncId: accountSyncId } },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: accountSyncId,
   } as WriteCommitMeta);
@@ -1284,61 +1595,140 @@ writeRouter.delete('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteBa
 // PATCH /write/tags/:id - 更新标签
 // ---------------------------------------------------------------------------
 
-writeRouter.patch('/ledgers/:ledgerId/tags/:id', zValidator('json', WriteTagUpdateSchema), async (c) => {
+writeRouter.patch('/ledgers/:ledgerId/tags/:id', apiValidator('json', WriteTagUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const tagSyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const row = await db
+    .prepare('SELECT * FROM user_tag_projection WHERE sync_id = ? AND user_id = ?')
+    .bind(tagSyncId, userId).first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
+  const item = tagSnapshotItem(row);
+  const oldName = String(row.name ?? '').trim();
+  if (has('name')) {
+    const nextName = normalizeName(req.name);
+    if (!nextName) return httpError(c, 400, 'write validation failed: name is required');
+    const tags = await db
+      .prepare('SELECT sync_id, name FROM user_tag_projection WHERE user_id = ?')
+      .bind(userId).all<{ sync_id: string; name: string | null }>();
+    if (tags.results.some(t => t.sync_id !== tagSyncId
+      && String(t.name ?? '').trim().toLowerCase() === nextName.toLowerCase())) {
+      return httpError(c, 400, 'write validation failed: duplicated tag');
+    }
+    item.name = nextName;
+  }
+  if (has('color')) item.color = req.color ?? null;
+  item.createdByUserId = userId;
+  item.updatedByUserId = userId;
+  const newName = String(item.name ?? '').trim();
+
+  const txChanges: Array<{ row: Record<string, any>; item: Record<string, any> }> = [];
+  if (oldName && newName && oldName !== newName) {
+    // 当前账本：tags 名 token 命中即改写（无论 tagIds 是否存在）
+    const txRows = await db
+      .prepare('SELECT * FROM read_tx_projection WHERE ledger_id = ?')
+      .bind(ledger.id).all<Record<string, any>>();
+    for (const txRow of txRows.results ?? []) {
+      if (!txRow.tags_csv) continue;
+      const parts = String(txRow.tags_csv).split(',').map(p => p.trim()).filter(Boolean);
+      const replaced = parts.map(p => p === oldName ? newName : p);
+      const merged = [...new Set(replaced)].join(',') || null;
+      if (merged === (txRow.tags_csv || null)) continue;
+      const txItem = txSnapshotItem(txRow);
+      if (merged == null) delete txItem.tags; else txItem.tags = merged;
+      txChanges.push({ row: txRow, item: txItem });
+    }
   }
 
-  // 取完整标签数据写入 payload（与原版 _diff_entity_list 一致）
-  const fullTag = await db.prepare('SELECT * FROM user_tag_projection WHERE sync_id = ? AND user_id = ?').bind(tagSyncId, userId).first<Record<string, unknown>>();
-
-  // sync_changes + projection 同事务原子写入（db.batch，原逻辑的 try/catch 回删补偿不再需要）
-  const batchResults = await db.batch([
+  const statements: any[] = [];
+  const changeIdxs: number[] = [];
+  changeIdxs.push(statements.length);
+  statements.push(
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'tag', tagSyncId, 'upsert', fullTag ? safeJsonStringify({
-        syncId: tagSyncId,
-        name: req.name ?? fullTag.name,
-        color: req.color ?? fullTag.color,
-      }) : safeJsonStringify({ syncId: tagSyncId, name: req.name, color: req.color ?? null }), serverNow, userId),
+       VALUES (?, NULL, 'tag', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, tagSyncId, safeJsonStringify(item), serverNow, userId, deviceId),
     db.prepare(
-      `INSERT INTO user_tag_projection
-       (sync_id, user_id, name, color, source_change_id)
-       VALUES (?, ?, ?, ?, (SELECT last_insert_rowid()))
-       ON CONFLICT(user_id, sync_id) DO UPDATE SET name = ?, color = ?, source_change_id = (SELECT last_insert_rowid())`
-    )
-      .bind(tagSyncId, userId, req.name, req.color ?? null, req.name, req.color ?? null),
-  ]);
+      `UPDATE user_tag_projection SET name = ?, color = ?, source_change_id = (SELECT last_insert_rowid())
+       WHERE user_id = ? AND sync_id = ?`
+    ).bind(item.name, item.color ?? null, userId, tagSyncId),
+  );
 
-  const newChangeId = batchResults[0].meta.last_row_id as number;
+  if (oldName && newName && oldName !== newName) {
+    // 跨该用户所有账本刷 tags_csv（按 id 命中优先，或无 tagIds 时按名称 token；Python 拆分防 substring）
+    const allTx = await db
+      .prepare('SELECT * FROM read_tx_projection WHERE user_id = ?')
+      .bind(userId).all<Record<string, any>>();
+    const changedOther = new Set<string>();
+    for (const txRow of allTx.results ?? []) {
+      if (!txRow.tags_csv) continue;
+      let byId = false;
+      if (txRow.tag_sync_ids_json) {
+        try {
+          const ids = JSON.parse(String(txRow.tag_sync_ids_json));
+          byId = Array.isArray(ids) && ids.includes(tagSyncId);
+        } catch { byId = false; }
+      }
+      const byName = !txRow.tag_sync_ids_json;
+      if (!byId && !byName) continue;
+      const parts = String(txRow.tags_csv).split(',').map(p => p.trim()).filter(Boolean);
+      const replaced = parts.map(p => p === oldName ? newName : p);
+      const merged = [...new Set(replaced)].join(',') || null;
+      if (merged === (txRow.tags_csv || null)) continue;
+      const key = `${txRow.ledger_id}:${txRow.sync_id}`;
+      if (!changedOther.has(key) && txRow.ledger_id !== ledger.id) {
+        changedOther.add(key);
+        statements.push(
+          db.prepare('UPDATE read_tx_projection SET tags_csv = ? WHERE ledger_id = ? AND sync_id = ?')
+            .bind(merged, txRow.ledger_id, txRow.sync_id),
+        );
+      }
+    }
+    for (const tx of txChanges) {
+      changeIdxs.push(statements.length);
+      statements.push(
+        db.prepare(
+          `INSERT INTO sync_changes
+           (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+           VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+        ).bind(
+          ledger.user_id ?? userId, ledger.id, tx.item.syncId,
+          safeJsonStringify(fullTxChange(tx.item)), serverNow, userId, deviceId,
+        ),
+        db.prepare(
+          `UPDATE read_tx_projection SET tags_csv = ?, source_change_id = (SELECT last_insert_rowid())
+           WHERE ledger_id = ? AND sync_id = ?`
+        ).bind(tx.item.tags ?? null, ledger.id, tx.item.syncId),
+      );
+    }
+  }
+
+  const results = await db.batch(statements);
+  const newChangeId = results[changeIdxs[changeIdxs.length - 1]].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'update', entityType: 'tag', entityId: tagSyncId,
-    details: { name: req.name },
+    details: { name: req.name ?? null },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'tag', action: 'upsert', sync_id: tagSyncId, payload: item },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: tagSyncId,
   } as WriteCommitMeta);
@@ -1348,48 +1738,56 @@ writeRouter.patch('/ledgers/:ledgerId/tags/:id', zValidator('json', WriteTagUpda
 // DELETE /write/tags/:id - 删除标签
 // ---------------------------------------------------------------------------
 
-writeRouter.delete('/ledgers/:ledgerId/tags/:id', zValidator('json', WriteBaseSchema), async (c) => {
+writeRouter.delete('/ledgers/:ledgerId/tags/:id', apiValidator('json', WriteBaseSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const tagSyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const row = await db
+    .prepare('SELECT * FROM user_tag_projection WHERE sync_id = ? AND user_id = ?')
+    .bind(tagSyncId, userId).first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
+  const oldName = String(row.name ?? '').trim();
+  if (oldName) {
+    const txRows = await db
+      .prepare('SELECT tags_csv FROM read_tx_projection WHERE ledger_id = ?')
+      .bind(ledger.id).all<{ tags_csv: string | null }>();
+    const inUse = (txRows.results ?? []).filter(tx => String(tx.tags_csv ?? '')
+      .split(',').map(p => p.trim()).filter(Boolean).includes(oldName)).length;
+    if (inUse > 0) {
+      return httpError(c, 400, `write validation failed: tag has ${inUse} linked transactions`);
+    }
   }
 
-  // tombstone + 投影删除同事务原子执行
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'tag', tagSyncId, 'delete', '{}', serverNow, userId),
+       VALUES (?, NULL, 'tag', ?, 'delete', '{}', ?, ?, ?, 'user')`
+    ).bind(userId, tagSyncId, serverNow, userId, deviceId),
     db.prepare('DELETE FROM user_tag_projection WHERE sync_id = ? AND user_id = ?')
       .bind(tagSyncId, userId),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'tag', entityId: tagSyncId,
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'tag', action: 'delete', sync_id: tagSyncId, payload: { syncId: tagSyncId } },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: tagSyncId,
   } as WriteCommitMeta);
@@ -1402,113 +1800,148 @@ writeRouter.delete('/ledgers/:ledgerId/tags/:id', zValidator('json', WriteBaseSc
 /**
  * 更新现有交易
  */
-writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', WriteTransactionUpdateSchema), async (c) => {
+writeRouter.patch('/ledgers/:ledgerId/transactions/:id', apiValidator('json', WriteTransactionUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const txSyncId = c.req.param('id');
-  const ledgerIdParam = c.req.param('ledgerId');
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  // 查找账本
-  const ledger = ledgerIdParam
-    ? await findLedger(db, userId, ledgerIdParam)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'write');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
-
-  // 获取现有变更
-  const latestChange = await db
-    .prepare(
-      `SELECT payload_json FROM sync_changes
-       WHERE ledger_id = ? AND entity_type = 'transaction' AND entity_sync_id = ?
-       ORDER BY change_id DESC LIMIT 1`
-    )
+  const row = await db
+    .prepare('SELECT * FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
     .bind(ledger.id, txSyncId)
-    .first<{ payload_json: string }>();
+    .first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Transaction not found');
 
-  if (!latestChange) {
-    return httpError(c, 404, 'Transaction not found');
-  }
-
-  // 修订乐观锁（对齐原版 _commit_write_fast_tx：#133 MCP 工作流）
   if (req.expected_revision !== undefined && req.expected_revision !== null) {
-    const current = await db
-      .prepare('SELECT source_change_id FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
-      .bind(ledger.id, txSyncId)
-      .first<{ source_change_id: number | null }>();
-    if (!current || Number(current.source_change_id ?? 0) !== req.expected_revision) {
+    if (Number(row.source_change_id ?? 0) !== Number(req.expected_revision)) {
       return httpError(c, 409, 'REVISION_CONFLICT: transaction changed since it was read');
     }
   }
 
-  const existingPayload = JSON.parse(latestChange.payload_json);
-  const newPayload = { ...existingPayload };
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
+  const item = txSnapshotItem(row);
+  const oldAttachmentIds = new Set<string>();
+  try {
+    const atts = row.attachments_json ? JSON.parse(String(row.attachments_json)) : [];
+    if (Array.isArray(atts)) {
+      for (const a of atts) {
+        if (a && typeof a === 'object' && typeof a.cloudFileId === 'string' && a.cloudFileId.trim()) {
+          oldAttachmentIds.add(a.cloudFileId.trim());
+        }
+      }
+    }
+  } catch { /* ignore */ }
 
-  // 合并更新字段（统一用 camelCase 与 mobile 对齐）
-  if (req.tx_type !== undefined) newPayload.type = req.tx_type;
-  if (req.amount !== undefined) newPayload.amount = req.amount;
-  if (req.happened_at !== undefined)
-    newPayload.happenedAt =
-      typeof req.happened_at === 'string' ? req.happened_at : req.happened_at ? req.happened_at.toISOString() : null;
-  if (req.note !== undefined) newPayload.note = req.note;
-  if (req.category_name !== undefined) newPayload.categoryName = req.category_name;
-  if (req.category_kind !== undefined) newPayload.categoryKind = req.category_kind;
-  if (req.account_name !== undefined) newPayload.accountName = req.account_name;
-  if (req.from_account_name !== undefined) newPayload.fromAccountName = req.from_account_name;
-  if (req.to_account_name !== undefined) newPayload.toAccountName = req.to_account_name;
-  if (req.category_id !== undefined) newPayload.categoryId = req.category_id;
-  if (req.account_id !== undefined) newPayload.accountId = req.account_id;
-  if (req.from_account_id !== undefined) newPayload.fromAccountId = req.from_account_id;
-  if (req.to_account_id !== undefined) newPayload.toAccountId = req.to_account_id;
-  if (req.tags !== undefined) {
-    const rawTags = typeof req.tags === 'string' ? req.tags : Array.isArray(req.tags) ? req.tags.join(',') : null;
-    newPayload.tags = await resolveTagsCsv(db, rawTags, req.tag_ids ?? null);
+  if (has('tx_type')) {
+    const nextType = req.tx_type == null ? '' : String(req.tx_type);
+    if (!['expense', 'income', 'transfer'].includes(nextType)) {
+      return httpError(c, 400, 'write validation failed: invalid transaction type');
+    }
+    item.type = nextType;
   }
-  if (req.tag_ids !== undefined) newPayload.tagIds = req.tag_ids;
-  if (req.attachments !== undefined) newPayload.attachments = req.attachments;
-  if (req.currency_code !== undefined) newPayload.currencyCode = req.currency_code;
-  if (req.native_amount !== undefined) newPayload.nativeAmount = req.native_amount;
-  if (req.exclude_from_stats !== undefined) newPayload.excludeFromStats = req.exclude_from_stats;
-  if (req.exclude_from_budget !== undefined) newPayload.excludeFromBudget = req.exclude_from_budget;
-
-  // 附件 diff：被剔除的 fileId 在 commit 后触发 GC（对齐原版 upsert_tx prev/new 差集）
-  let removedAttachmentIds: string[] = [];
-  if (req.attachments !== undefined) {
-    const prevIds = collectCloudFileIds(existingPayload.attachments);
-    const newIds = collectCloudFileIds(req.attachments);
-    removedAttachmentIds = prevIds.filter(id => !newIds.includes(id));
+  const hasNativeAmount = (has('native_amount') && req.native_amount != null)
+    || (has('nativeAmount') && req.nativeAmount != null);
+  const payloadNative = has('native_amount') ? req.native_amount : req.nativeAmount;
+  if (has('amount')) {
+    const newAmount = pyFloat(req.amount);
+    if ('nativeAmount' in item && payloadNative == null) {
+      const oldAmount = pyFloat(item.amount);
+      const oldNative = pyFloat(item.nativeAmount);
+      if (newAmount !== oldAmount) {
+        item.nativeAmount = oldAmount === 0 || oldNative === oldAmount
+          ? newAmount
+          : oldNative / oldAmount * newAmount;
+      }
+    }
+    item.amount = newAmount;
   }
+  if (hasNativeAmount) item.nativeAmount = pyFloat(payloadNative);
+  const payloadCurrency = has('currency_code') ? req.currency_code : req.currencyCode;
+  if (payloadCurrency != null) item.currencyCode = String(payloadCurrency).toUpperCase();
+  if (has('happened_at')) item.happenedAt = toIso8601(req.happened_at);
 
-  // 多币种联动折算（与原版 rescale_native_amount 对齐）：
-  // item有nativeAmount且payload未显式传native_amount → 按隐含汇率等比缩放。
-  // 注意：nativeAmount 为 **null** 表示"本币交易、无折算快照"，不能当成 0 参与缩放，
-  // 否则改金额会把 null 写成 0（上游此处保持 null）。
-  const hasOldNative = existingPayload.nativeAmount !== null && existingPayload.nativeAmount !== undefined;
-  if (req.amount !== undefined && req.native_amount === undefined && hasOldNative) {
-    const oldAmount = Number(existingPayload.amount ?? 0);
-    const oldNative = Number(existingPayload.nativeAmount);
-    const newAmount = Number(req.amount);
-    if (oldAmount !== 0 && oldNative !== oldAmount && newAmount !== oldAmount) {
-      newPayload.nativeAmount = oldNative / oldAmount * newAmount;
-    } else if (oldNative === oldAmount) {
-      newPayload.nativeAmount = newAmount;
+  const mapping: Array<[string, string]> = [
+    ['note', 'note'],
+    ['category_name', 'categoryName'],
+    ['category_kind', 'categoryKind'],
+    ['category_id', 'categoryId'],
+    ['account_name', 'accountName'],
+    ['account_id', 'accountId'],
+    ['from_account_name', 'fromAccountName'],
+    ['from_account_id', 'fromAccountId'],
+    ['to_account_name', 'toAccountName'],
+    ['to_account_id', 'toAccountId'],
+  ];
+  for (const [reqKey, snapKey] of mapping) {
+    if (!has(reqKey)) continue;
+    const value = req[reqKey];
+    if (value == null || String(value).trim() === '') delete item[snapKey];
+    else item[snapKey] = String(value);
+  }
+  if (has('tags') || has('tag_ids')) {
+    const normalized = normalizeTxTags(has('tags') ? req.tags : null);
+    if (normalized == null) delete item.tags;
+    else item.tags = normalized;
+    const rawTagIds = req.tag_ids;
+    if (Array.isArray(rawTagIds)) {
+      const tagIds: string[] = [];
+      for (const raw of rawTagIds) {
+        const value = String(raw).trim();
+        if (value && !tagIds.includes(value)) tagIds.push(value);
+      }
+      if (tagIds.length) item.tagIds = tagIds;
+      else delete item.tagIds;
+    } else if (rawTagIds == null) {
+      delete item.tagIds;
     }
   }
+  if (has('attachments')) {
+    if (Array.isArray(req.attachments)) item.attachments = req.attachments;
+    else if (req.attachments == null) delete item.attachments;
+  }
+  if (has('exclude_from_stats') && req.exclude_from_stats != null) {
+    item.excludeFromStats = Boolean(req.exclude_from_stats);
+  }
+  if (has('exclude_from_budget') && req.exclude_from_budget != null) {
+    item.excludeFromBudget = Boolean(req.exclude_from_budget);
+  }
+  item.updatedByUserId = userId;
+  if (!item.createdByUserId) item.createdByUserId = userId;
+  normalizeCamelTxAccounts(item);
 
-  // 更新操作者（与原版对齐）
-  newPayload.updatedByUserId = userId;
+  const removedAttachmentIds: string[] = [];
+  const newAttachmentIds = new Set<string>();
+  if (Array.isArray(item.attachments)) {
+    for (const a of item.attachments) {
+      if (a && typeof a === 'object' && typeof (a as any).cloudFileId === 'string' && (a as any).cloudFileId.trim()) {
+        newAttachmentIds.add((a as any).cloudFileId.trim());
+      }
+    }
+  }
+  if (has('attachments')) {
+    for (const id of oldAttachmentIds) if (!newAttachmentIds.has(id)) removedAttachmentIds.push(id);
+  }
 
-  // sync_changes + projection 同事务原子写入（db.batch，原 try/catch 回删补偿不再需要）
+  const payload = fullTxChange(item);
+  const tagIdsJson = Array.isArray(item.tagIds) && item.tagIds.length ? safeJsonStringify(item.tagIds) : null;
+  const attachmentsJson = Array.isArray(item.attachments) && item.attachments.length
+    ? safeJsonStringify(item.attachments) : null;
+  const txIndex = row.tx_index ?? 0;
+
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'web-console', 'ledger')`
-    )
-      .bind(userId, ledger.id, 'transaction', txSyncId, 'upsert', safeJsonStringify(newPayload), serverNow, userId),
+       VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+    ).bind(
+      ledger.user_id ?? userId, ledger.id, txSyncId, safeJsonStringify(payload),
+      serverNow, userId, deviceId,
+    ),
     db.prepare(
       `UPDATE read_tx_projection SET
        tx_type = ?, amount = ?, happened_at = ?, note = ?,
@@ -1519,43 +1952,39 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', zValidator('json', Writ
        tags_csv = ?, tag_sync_ids_json = ?, attachments_json = ?,
        currency_code = ?, native_amount = ?,
        exclude_from_stats = ?, exclude_from_budget = ?,
+       created_by_user_id = ?, last_edited_by_user_id = ?,
        source_change_id = (SELECT last_insert_rowid())
        WHERE ledger_id = ? AND sync_id = ?`
-    )
-      .bind(
-        newPayload.type, newPayload.amount, newPayload.happenedAt, newPayload.note,
-        nullOr(newPayload.categoryId), nullOr(newPayload.categoryName), nullOr(newPayload.categoryKind),
-        nullOr(newPayload.accountId), nullOr(newPayload.accountName),
-        nullOr(newPayload.fromAccountId), nullOr(newPayload.fromAccountName),
-        nullOr(newPayload.toAccountId), nullOr(newPayload.toAccountName),
-        newPayload.tags ? (Array.isArray(newPayload.tags) ? newPayload.tags.join(',') : newPayload.tags) : null, newPayload.tagIds ? safeJsonStringify(newPayload.tagIds) : null,
-        newPayload.attachments ? safeJsonStringify(newPayload.attachments) : null,
-        newPayload.currencyCode ?? null, newPayload.nativeAmount ?? null,
-        // 缺省 False（上游 upsert_tx `_as_bool` 默认值）；列是 NOT NULL，合并结果缺键不能绑 NULL
-        newPayload.excludeFromStats ? 1 : 0,
-        newPayload.excludeFromBudget ? 1 : 0,
-        ledger.id, txSyncId,
-      ),
+    ).bind(
+      item.type, item.amount, item.happenedAt, item.note ?? null,
+      item.categoryId ?? null, item.categoryName ?? null, item.categoryKind ?? null,
+      item.accountId ?? null, item.accountName ?? null,
+      item.fromAccountId ?? null, item.fromAccountName ?? null,
+      item.toAccountId ?? null, item.toAccountName ?? null,
+      item.tags ?? null, tagIdsJson, attachmentsJson,
+      item.currencyCode ?? null, item.nativeAmount ?? null,
+      item.excludeFromStats ? 1 : 0, item.excludeFromBudget ? 1 : 0,
+      item.createdByUserId ?? userId, userId,
+      ledger.id, txSyncId,
+    ),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
-  // 附件 diff 触发的 GC（best-effort，commit 后执行；共享附件被其他交易引用时保留）
-  if (removedAttachmentIds.length) await gcOrphanAttachmentsByFileIds(db, c.env, ledger, removedAttachmentIds);
+  if (removedAttachmentIds.length) {
+    await gcOrphanAttachmentsByFileIds(db, c.env, ledger, removedAttachmentIds);
+  }
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'update', entityType: 'transaction', entityId: txSyncId,
-    details: { fields_updated: Object.keys(newPayload).filter(k => newPayload[k] !== existingPayload[k]) },
+    details: { fields_updated: Object.keys(payload) },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: txSyncId,
   } as WriteCommitMeta);
@@ -1570,74 +1999,64 @@ writeRouter.post('/ledgers/:ledgerId/accounts', apiValidator('json', WriteAccoun
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
-  const urlLedgerId = c.req.param('ledgerId');
-
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const deviceId = writeDeviceId(c);
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
 
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
 
-  const syncId = newSyncId('acc');
-  const payload: Record<string, unknown> = {
-    syncId: syncId,
-    name: req.name,
-    type: req.account_type ?? null,
-    currency: req.currency ?? null,
-    initialBalance: req.initial_balance ?? 0,
-    sortOrder: 0,
-    note: req.note ?? null,
-    creditLimit: req.credit_limit ?? null,
-    billingDay: req.billing_day ?? null,
-    paymentDueDay: req.payment_due_day ?? null,
-    billingDayRule: req.billing_day_rule ?? null,
-    bankName: req.bank_name ?? null,
-    cardLastFour: req.card_last_four ?? null,
-    hidden: false,
-    createdByUserId: userId,
-    updatedByUserId: userId,
-  };
+  const name = normalizeName(req.name);
+  if (!name) {
+    return httpError(c, 400, 'write validation failed: name is required');
+  }
+  const existingRows = await db
+    .prepare('SELECT sync_id, name FROM user_account_projection WHERE user_id = ?')
+    .bind(userId)
+    .all<{ sync_id: string; name: string | null }>();
+  if (existingRows.results.some(r => String(r.name ?? '').trim().toLowerCase() === name.toLowerCase())) {
+    return httpError(c, 400, 'write validation failed: duplicated account name');
+  }
 
-  // sync_changes + projection 同事务原子写入
+  const syncId = newSyncId('acc');
+  const payload = accountCreateItem(req as Record<string, any>, name, syncId, userId);
+  const payloadJson = safeJsonStringify(payload);
+
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'account', syncId, 'upsert', safeJsonStringify(payload), serverNow, userId),
+       VALUES (?, NULL, 'account', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, syncId, payloadJson, serverNow, userId, deviceId),
     db.prepare(
       `INSERT INTO user_account_projection
        (sync_id, user_id, name, account_type, currency, initial_balance,
-        note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, source_change_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
-    )
-      .bind(
-        syncId, userId, req.name, req.account_type ?? null,
-        req.currency ?? null, req.initial_balance ?? 0, req.note ?? null,
-        req.credit_limit ?? null, req.billing_day ?? null, req.payment_due_day ?? null,
-        req.billing_day_rule ?? null,
-        req.bank_name ?? null, req.card_last_four ?? null,
-      ),
+        note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, source_change_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
+    ).bind(
+      syncId, userId, name, payload.type ?? null, payload.currency ?? null,
+      payload.initialBalance ?? 0, payload.note ?? null, payload.creditLimit ?? null,
+      payload.billingDay ?? null, payload.paymentDueDay ?? null,
+      payload.billingDayRule ?? null, payload.bankName ?? null,
+      payload.cardLastFour ?? null, payload.hidden ? 1 : 0,
+    ),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'create', entityType: 'account', entityId: syncId,
-    details: { name: req.name },
+    details: { name },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'account', action: 'upsert', sync_id: syncId, payload },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: syncId,
   } as WriteCommitMeta);
@@ -1647,106 +2066,92 @@ writeRouter.post('/ledgers/:ledgerId/accounts', apiValidator('json', WriteAccoun
 // POST /write/categories - 创建分类
 // ---------------------------------------------------------------------------
 
-writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCategoryCreateSchema), async (c) => {
+writeRouter.post('/ledgers/:ledgerId/categories', apiValidator('json', WriteCategoryCreateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
-  serverLogger.info('src.routers.write', '[WRITE] Creating category:', JSON.stringify({ name: req.name, kind: req.kind, parent_name: req.parent_name, icon_cloud_file_id: req.icon_cloud_file_id }));
-  const urlLedgerId = c.req.param('ledgerId');
+  const deviceId = writeDeviceId(c);
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const name = normalizeName(req.name);
+  if (!name) return httpError(c, 400, 'write validation failed: name is required');
+  const kind = String(req.kind ?? 'expense').trim();
+  if (!['expense', 'income', 'transfer'].includes(kind)) {
+    return httpError(c, 400, 'write validation failed: invalid category kind');
   }
 
-  // 检查是否已存在同名同类型的分类
-  const normalizedName = req.name.trim().toLowerCase();
-  const normalizedKind = req.kind.trim().toLowerCase();
-  
-  const existingCategory = await db
-    .prepare(
-      `SELECT sync_id, name, kind FROM user_category_projection 
-       WHERE user_id = ? AND LOWER(name) = ? AND LOWER(kind) = ? LIMIT 1`
-    )
-    .bind(userId, normalizedName, normalizedKind)
-    .first<{ sync_id: string; name: string; kind: string }>();
-  
-  if (existingCategory) {
-    // 对齐原版 snapshot_mutator.create_category：重名重类型 → 400
-    // "write validation failed: duplicated category"（rule 解析为 WRITE_VALIDATION_FAILED）
+  const allRows = await db
+    .prepare('SELECT * FROM user_category_projection WHERE user_id = ? ORDER BY sort_order ASC, name ASC')
+    .bind(userId).all<Record<string, any>>();
+  const categories = (allRows.results ?? []).map(categorySnapshotItem);
+  if (categories.some(row => String(row.name ?? '').trim().toLowerCase() === name.toLowerCase()
+    && String(row.kind ?? '').trim() === kind)) {
     return httpError(c, 400, 'write validation failed: duplicated category');
   }
 
   const syncId = newSyncId('cat');
-  // 对齐上游 0758b41：parent_sync_id 稳定关联优先，parent_name 唯一解析
-  const resolvedParent = await resolveCategoryParent(
-    db, userId, req.kind, req.parent_sync_id, req.parent_name, syncId,
-  );
-  const effectiveLevel = resolvedParent.parentSyncId ? 2 : (req.level ?? null);
-  const payload: Record<string, unknown> = ensureMaterialCategoryIcon({
-    syncId: syncId,
-    name: req.name,
-    kind: req.kind,
-    level: effectiveLevel,
+  let item: Record<string, any> = {
+    syncId,
+    name,
+    kind,
+    level: req.level ?? null,
     sortOrder: req.sort_order ?? null,
     icon: req.icon ?? null,
     iconType: req.icon_type ?? null,
     customIconPath: req.custom_icon_path ?? null,
     iconCloudFileId: req.icon_cloud_file_id ?? null,
     iconCloudSha256: req.icon_cloud_sha256 ?? null,
-    parentName: resolvedParent.parentName,
-    parentSyncId: resolvedParent.parentSyncId,
-    createdByUserId: userId,
-    updatedByUserId: userId,
-  });
-  const effectiveIcon = (payload.icon as string | null) ?? null;
+    parentName: null,
+    parentSyncId: null,
+  };
+  item = ensureMaterialCategoryIcon(item);
+  const okParent = setCategoryParent(categories, item, req, true);
+  if (!okParent) {
+    const hasParentInput = Boolean(req.parent_sync_id || req.parent_name);
+    if (hasParentInput) return httpError(c, 400, 'write validation failed: invalid category parent');
+    return httpError(c, 400, 'write validation failed: child category requires a parent');
+  }
+  item.createdByUserId = userId;
+  item.updatedByUserId = userId;
 
-  // sync_changes + projection 同事务原子写入
+  const payloadJson = safeJsonStringify(item);
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'category', syncId, 'upsert', safeJsonStringify(payload), serverNow, userId),
+       VALUES (?, NULL, 'category', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, syncId, payloadJson, serverNow, userId, deviceId),
     db.prepare(
       `INSERT INTO user_category_projection
        (sync_id, user_id, name, kind, level, sort_order,
         icon, icon_type, custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
         parent_name, parent_sync_id, source_change_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
-    )
-      .bind(
-        syncId, userId, req.name, req.kind, effectiveLevel,
-        req.sort_order ?? null, effectiveIcon, req.icon_type ?? null,
-        req.custom_icon_path ?? null, req.icon_cloud_file_id ?? null,
-        req.icon_cloud_sha256 ?? null, resolvedParent.parentName, resolvedParent.parentSyncId,
-      ),
+    ).bind(
+      syncId, userId, item.name, item.kind, item.level ?? null,
+      item.sortOrder ?? null, item.icon ?? null, item.iconType ?? null,
+      item.customIconPath ?? null, item.iconCloudFileId ?? null, item.iconCloudSha256 ?? null,
+      item.parentName ?? null, item.parentSyncId ?? null,
+    ),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'create', entityType: 'category', entityId: syncId,
-    details: { name: req.name, kind: req.kind },
+    details: { name, kind },
   });
-
-  // WS 广播
-  try {
-    await broadcastWriteEvent(c, ledger.id, newChangeId);
-  } catch (broadcastErr) {
-    serverLogger.error('src.routers.write', '[WRITE] broadcastWriteEvent failed:', broadcastErr);
-  }
+  await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'category', action: 'upsert', sync_id: syncId, payload: item },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: syncId,
   } as WriteCommitMeta);
@@ -1756,169 +2161,222 @@ writeRouter.post('/ledgers/:ledgerId/categories', zValidator('json', WriteCatego
 // PATCH /write/categories/:id - 更新分类
 // ---------------------------------------------------------------------------
 
-writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteCategoryUpdateSchema), async (c) => {
+writeRouter.patch('/ledgers/:ledgerId/categories/:id', apiValidator('json', WriteCategoryUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const categorySyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const row = await db
+    .prepare('SELECT * FROM user_category_projection WHERE sync_id = ? AND user_id = ?')
+    .bind(categorySyncId, userId).first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
+  const allRows = await db
+    .prepare('SELECT * FROM user_category_projection WHERE user_id = ? ORDER BY sort_order ASC, name ASC')
+    .bind(userId).all<Record<string, any>>();
+  const stateRows = allRows.results ?? [];
+  const categories = stateRows.map(categorySnapshotItem);
+  const item = categories.find(cat => cat.syncId === categorySyncId);
+  if (!item) return httpError(c, 404, 'Entity not found');
 
-  // 取完整分类数据写入 payload（与原版 _diff_entity_list 一致）
-  const fullCat = await db.prepare('SELECT * FROM user_category_projection WHERE sync_id = ? AND user_id = ?').bind(categorySyncId, userId).first<Record<string, unknown>>();
+  const oldName = String(item.name ?? '').trim();
+  const oldKind = String(item.kind ?? '').trim();
+  const oldIconFileId = row.icon_cloud_file_id ? String(row.icon_cloud_file_id) : null;
+  const childIds = stateRows.filter(child => isChildCategory(child, row)).map(child => child.sync_id);
 
-  // 有子分类保护 + 父级解析（对齐上游 0758b41 snapshot_mutator）：
-  // 有子分类的分类不能改 kind、不能变成子分类、不能改父级；
-  // 父级仅在显式传 parent_sync_id/parent_name 时重新解析（未传保留现有）。
-  const childRows = await db.prepare(
-    `SELECT sync_id FROM user_category_projection WHERE user_id = ? AND sync_id != ?
-     AND (parent_sync_id = ? OR (parent_sync_id IS NULL AND parent_name = ? AND kind = ?))`
-  ).bind(
-    userId, categorySyncId, categorySyncId,
-    fullCat?.name ?? null, req.kind ?? fullCat?.kind ?? null,
-  ).all<{ sync_id: string }>();
-  const childCount = childRows.results.length;
-  const parentEditRequested = req.parent_sync_id !== undefined || req.parent_name !== undefined;
-  if (childCount > 0 && (
-    (req.kind !== undefined && req.kind !== (fullCat?.kind ?? null)) ||
-    req.level === 2 ||
-    parentEditRequested
+  if (childIds.length > 0 && (
+    (has('kind') && req.kind !== oldKind)
+    || req.level === 2
+    || req.parent_sync_id
+    || req.parent_name
   )) {
     return httpError(c, 400, 'write validation failed: category with children cannot change kind or parent');
   }
 
-  const resolvedParent = parentEditRequested
-    ? await resolveCategoryParent(
-        db, userId, req.kind ?? (fullCat?.kind as string | null) ?? null,
-        req.parent_sync_id, req.parent_name, categorySyncId,
-      )
-    : { parentSyncId: (fullCat?.parent_sync_id as string | null) ?? null, parentName: (fullCat?.parent_name as string | null) ?? null };
-  const effectiveLevel = resolvedParent.parentSyncId ? 2 : (req.level ?? fullCat?.level ?? null);
-  const mergedName = req.name ?? (fullCat?.name as string | null) ?? null;
-  const mergedKind = req.kind ?? (fullCat?.kind as string | null) ?? null;
-  const mergedSortOrder = req.sort_order !== undefined
-    ? req.sort_order
-    : ((fullCat?.sort_order as number | null) ?? null);
-  const mergedIconRaw = req.icon !== undefined
-    ? req.icon
-    : ((fullCat?.icon as string | null) ?? null);
-  const mergedIconType = req.icon_type !== undefined
-    ? req.icon_type
-    : ((fullCat?.icon_type as string | null) ?? null);
-  const mergedCustomIconPath = req.custom_icon_path !== undefined
-    ? req.custom_icon_path
-    : ((fullCat?.custom_icon_path as string | null) ?? null);
-  const mergedIconCloudFileId = req.icon_cloud_file_id !== undefined
-    ? req.icon_cloud_file_id
-    : ((fullCat?.icon_cloud_file_id as string | null) ?? null);
-  const mergedIconCloudSha256 = req.icon_cloud_sha256 !== undefined
-    ? req.icon_cloud_sha256
-    : ((fullCat?.icon_cloud_sha256 as string | null) ?? null);
-  const normalizedCategory = ensureMaterialCategoryIcon({
-    name: mergedName,
-    icon: mergedIconRaw,
-    iconType: mergedIconType,
-  });
-  const effectiveIcon = (normalizedCategory.icon as string | null) ?? null;
-
-  // sync_changes + projection 同事务原子写入（db.batch，原 try/catch 回删补偿不再需要）
-  const fullPayload = safeJsonStringify({
-    syncId: categorySyncId,
-    name: mergedName,
-    kind: mergedKind,
-    level: effectiveLevel,
-    sortOrder: mergedSortOrder,
-    icon: effectiveIcon,
-    iconType: mergedIconType,
-    customIconPath: mergedCustomIconPath,
-    iconCloudFileId: mergedIconCloudFileId,
-    iconCloudSha256: mergedIconCloudSha256,
-    parentName: resolvedParent.parentName,
-    parentSyncId: resolvedParent.parentSyncId,
-  });
-
-  // 分类是 user-global 实体(ledger_id=NULL)，用 sync_id + user_id 判断已存在（预查后按分支构建语句）
-  const existing = await db
-    .prepare('SELECT sync_id FROM user_category_projection WHERE sync_id = ? AND user_id = ?')
-    .bind(categorySyncId, userId).first();
-
-  let projectionStmt;
-  if (existing) {
-    projectionStmt = db.prepare(
-      `UPDATE user_category_projection SET name=?, kind=?, level=?, sort_order=?, icon=?, icon_type=?,
-       custom_icon_path=?, icon_cloud_file_id=?, icon_cloud_sha256=?, parent_name=?, parent_sync_id=?, source_change_id=(SELECT last_insert_rowid())
-       WHERE sync_id=? AND user_id=?`
-    ).bind(mergedName, mergedKind, effectiveLevel, mergedSortOrder, effectiveIcon,
-      mergedIconType, mergedCustomIconPath, mergedIconCloudFileId,
-      mergedIconCloudSha256, resolvedParent.parentName, resolvedParent.parentSyncId,
-      categorySyncId, userId);
-  } else {
-    projectionStmt = db.prepare(
-      `INSERT INTO user_category_projection
-       (sync_id, user_id, name, kind, level, sort_order,
-        icon, icon_type, custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
-        parent_name, parent_sync_id, source_change_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
-    ).bind(categorySyncId, userId, mergedName, mergedKind, effectiveLevel,
-      mergedSortOrder, effectiveIcon, mergedIconType,
-      mergedCustomIconPath, mergedIconCloudFileId,
-      mergedIconCloudSha256, resolvedParent.parentName, resolvedParent.parentSyncId);
+  if (has('name')) {
+    const nextName = normalizeName(req.name);
+    if (!nextName) return httpError(c, 400, 'write validation failed: name is required');
+    item.name = nextName;
+  }
+  if (has('kind')) {
+    const nextKind = String(req.kind ?? '').trim();
+    if (!['expense', 'income', 'transfer'].includes(nextKind)) {
+      return httpError(c, 400, 'write validation failed: invalid category kind');
+    }
+    item.kind = nextKind;
+  }
+  const fieldMap: Array<[string, string]> = [
+    ['level', 'level'],
+    ['sort_order', 'sortOrder'],
+    ['icon', 'icon'],
+    ['icon_type', 'iconType'],
+    ['custom_icon_path', 'customIconPath'],
+    ['icon_cloud_file_id', 'iconCloudFileId'],
+    ['icon_cloud_sha256', 'iconCloudSha256'],
+  ];
+  for (const [reqKey, snapKey] of fieldMap) {
+    if (has(reqKey)) item[snapKey] = req[reqKey] ?? null;
   }
 
-  // 改名/改 kind 级联：子分类跟新父名/父ID + 历史交易投影分类名（对齐上游 rename_cascade_category）
-  const batchStatements = [
+  const okParent = setCategoryParent(categories, item, req, false);
+  if (!okParent) {
+    const hasParentInput = Boolean(req.parent_sync_id || req.parent_name);
+    if (hasParentInput) return httpError(c, 400, 'write validation failed: invalid category parent');
+    return httpError(c, 400, 'write validation failed: child category requires a parent');
+  }
+  if (isMaterialIconType(item.iconType) && !(typeof item.icon === 'string' && item.icon.trim())) {
+    item.icon = ensureMaterialCategoryIcon(item).icon;
+  }
+
+  const newName = String(item.name ?? '').trim();
+  const newKind = String(item.kind ?? '').trim();
+  if (categories.some(other => other.syncId !== categorySyncId
+    && String(other.name ?? '').trim().toLowerCase() === newName.toLowerCase()
+    && String(other.kind ?? '').trim() === newKind)) {
+    return httpError(c, 400, 'write validation failed: duplicated category');
+  }
+  item.createdByUserId = userId;
+  item.updatedByUserId = userId;
+  const renamedOrRekinded = Boolean(oldName && oldKind && (oldName !== newName || oldKind !== newKind));
+
+  const childChanges: Array<Record<string, any>> = [];
+  if (renamedOrRekinded && childIds.length) {
+    for (const childId of childIds) {
+      const childRow = stateRows.find(r => r.sync_id === childId)!;
+      const childItem = categorySnapshotItem(childRow);
+      childItem.parentSyncId = categorySyncId;
+      childItem.parentName = newName;
+      childChanges.push({ row: childRow, item: childItem });
+    }
+  }
+
+  let affectedTx: Array<{ row: Record<string, any>; item: Record<string, any> }> = [];
+  if (renamedOrRekinded) {
+    const txRows = await db.prepare(
+      `SELECT * FROM read_tx_projection
+       WHERE ledger_id = ? AND category_name = ? AND category_kind = ?`
+    ).bind(ledger.id, oldName, oldKind).all<Record<string, any>>();
+    for (const txRow of txRows.results ?? []) {
+      const txItem = txSnapshotItem(txRow);
+      if (txItem.categoryName === oldName && txItem.categoryKind === oldKind) {
+        txItem.categoryName = newName;
+        txItem.categoryKind = newKind;
+        affectedTx.push({ row: txRow, item: txItem });
+      }
+    }
+  }
+
+  const statements: any[] = [];
+  const categorySyncIdxs: number[] = [];
+  if (childChanges.length) {
+    // 子分类在前的稳定顺序不影响业务；按 id 排序避免非确定性
+    for (const child of childChanges) {
+      categorySyncIdxs.push(statements.length);
+      statements.push(
+        db.prepare(
+          `INSERT INTO sync_changes
+           (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+           VALUES (?, NULL, 'category', ?, 'upsert', ?, ?, ?, ?, 'user')`
+        ).bind(userId, child.item.syncId, safeJsonStringify(child.item), serverNow, userId, deviceId),
+        db.prepare(
+          `UPDATE user_category_projection SET parent_name = ?, parent_sync_id = ?, source_change_id = (SELECT last_insert_rowid())
+           WHERE user_id = ? AND sync_id = ?`
+        ).bind(child.item.parentName, child.item.parentSyncId, userId, child.item.syncId),
+      );
+    }
+  }
+  categorySyncIdxs.push(statements.length);
+  statements.push(
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'category', categorySyncId, 'upsert', fullPayload, serverNow, userId),
-    projectionStmt,
-  ];
-  if (childCount > 0 && (req.name !== undefined || req.kind !== undefined)) {
-    batchStatements.push(
-      db.prepare(
-        `UPDATE user_category_projection
-         SET parent_name = ?, parent_sync_id = ?
-         WHERE user_id = ? AND sync_id != ?
-           AND (parent_sync_id = ? OR (parent_sync_id IS NULL AND parent_name = ? AND kind = ?))`
-      ).bind(
-        req.name ?? fullCat?.name ?? null, categorySyncId, userId, categorySyncId,
-        categorySyncId, fullCat?.name ?? null, req.kind ?? fullCat?.kind ?? null,
-      ),
-    );
-  }
-  if (req.name !== undefined && fullCat && (fullCat.name ?? null) !== req.name) {
-    batchStatements.push(
-      db.prepare('UPDATE read_tx_projection SET category_name = ?, category_kind = ? WHERE user_id = ? AND category_sync_id = ?')
-        .bind(req.name, req.kind ?? fullCat.kind ?? null, userId, categorySyncId),
-    );
+       VALUES (?, NULL, 'category', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, categorySyncId, safeJsonStringify(item), serverNow, userId, deviceId),
+    db.prepare(
+      `UPDATE user_category_projection SET
+       name = ?, kind = ?, level = ?, sort_order = ?,
+       icon = ?, icon_type = ?, custom_icon_path = ?, icon_cloud_file_id = ?, icon_cloud_sha256 = ?,
+       parent_name = ?, parent_sync_id = ?, source_change_id = (SELECT last_insert_rowid())
+       WHERE user_id = ? AND sync_id = ?`
+    ).bind(
+      item.name, item.kind, item.level ?? null, item.sortOrder ?? null,
+      item.icon ?? null, item.iconType ?? null, item.customIconPath ?? null,
+      item.iconCloudFileId ?? null, item.iconCloudSha256 ?? null,
+      item.parentName ?? null, item.parentSyncId ?? null, userId, categorySyncId,
+    ),
+  );
+
+  if (oldName && oldKind && (oldName !== newName || oldKind !== newKind)) {
+    // 上游 rename_cascade_category：只有 name 变化时 SQL 刷该用户所有 ledger 的 tx 投影。
+    if (oldName !== newName) {
+      statements.push(
+        db.prepare(
+          `UPDATE read_tx_projection SET category_name = ?, category_kind = ?
+           WHERE user_id = ? AND category_sync_id = ?`
+        ).bind(newName, newKind, userId, categorySyncId),
+      );
+    }
+    for (const tx of affectedTx) {
+      categorySyncIdxs.push(statements.length);
+      statements.push(
+        db.prepare(
+          `INSERT INTO sync_changes
+           (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+           VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+        ).bind(
+          ledger.user_id ?? userId, ledger.id, tx.item.syncId,
+          safeJsonStringify(fullTxChange(tx.item)), serverNow, userId, deviceId,
+        ),
+        db.prepare(
+          `UPDATE read_tx_projection SET category_name = ?, category_kind = ?, source_change_id = (SELECT last_insert_rowid())
+           WHERE ledger_id = ? AND sync_id = ?`
+        ).bind(tx.item.categoryName, tx.item.categoryKind, ledger.id, tx.item.syncId),
+      );
+    }
   }
 
-  const batchResults = await db.batch(batchStatements);
-  const newChangeId = batchResults[0].meta.last_row_id as number;
+  const results = await db.batch(statements);
+  const newChangeId = results[categorySyncIdxs[categorySyncIdxs.length - 1]].meta.last_row_id as number;
+
+  // 自定义图标切换/清空 → GC 旧图标（仍被其他分类引用时保留）
+  const newIconFileId = item.iconCloudFileId ? String(item.iconCloudFileId) : null;
+  if (oldIconFileId && oldIconFileId !== newIconFileId) {
+    try {
+      const stillUsed = await db.prepare(
+        'SELECT COUNT(*) AS cnt FROM user_category_projection WHERE icon_cloud_file_id = ? AND user_id = ?'
+      ).bind(oldIconFileId, userId).first<{ cnt: number }>();
+      if (!stillUsed?.cnt) {
+        const iconRow = await db.prepare(
+          "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
+        ).bind(oldIconFileId).first<{ storage_path: string }>();
+        if (iconRow?.storage_path) {
+          try { await deleteFromStorage(db, c.env, iconRow.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+        }
+        await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(oldIconFileId).run();
+      }
+    } catch { /* best-effort */ }
+  }
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'update', entityType: 'category', entityId: categorySyncId,
-    details: { name: req.name },
+    details: { name: req.name ?? null },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'category', action: 'upsert', sync_id: categorySyncId, payload: item },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: categorySyncId,
   } as WriteCommitMeta);
@@ -1928,92 +2386,96 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteC
 // DELETE /write/categories/:id - 删除分类
 // ---------------------------------------------------------------------------
 
-writeRouter.delete('/ledgers/:ledgerId/categories/:id', zValidator('json', WriteBaseSchema), async (c) => {
+writeRouter.delete('/ledgers/:ledgerId/categories/:id', apiValidator('json', WriteBaseSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const categorySyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const row = await db
+    .prepare('SELECT * FROM user_category_projection WHERE sync_id = ? AND user_id = ?')
+    .bind(categorySyncId, userId).first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const allRows = await db
+    .prepare('SELECT * FROM user_category_projection WHERE user_id = ?')
+    .bind(userId).all<Record<string, any>>();
+  const childCount = (allRows.results ?? []).filter(child => isChildCategory(child, row)).length;
+  if (childCount > 0) {
+    return httpError(c, 400, `write validation failed: category has ${childCount} child categories`);
+  }
+  const oldName = String(row.name ?? '').trim();
+  const oldKind = String(row.kind ?? '').trim();
+  if (oldName && oldKind) {
+    const txCountRow = await db.prepare(
+      `SELECT COUNT(*) AS cnt FROM read_tx_projection
+       WHERE ledger_id = ? AND category_name = ? AND category_kind = ?`
+    ).bind(ledger.id, oldName, oldKind).first<{ cnt: number }>();
+    const txCount = Number(txCountRow?.cnt ?? 0);
+    if (txCount > 0) {
+      return httpError(c, 400, `write validation failed: category has ${txCount} transactions`);
+    }
   }
 
-  // 有子分类禁止删除（对齐上游 0758b41：比允许删除并 orphan 更安全）
-  const catRow = await db.prepare(
-    'SELECT name, kind FROM user_category_projection WHERE sync_id = ? AND user_id = ?'
-  ).bind(categorySyncId, userId).first<{ name: string | null; kind: string | null }>();
-  const childCount = await db.prepare(
-    `SELECT COUNT(*) AS cnt FROM user_category_projection WHERE user_id = ? AND sync_id != ?
-     AND (parent_sync_id = ? OR (parent_sync_id IS NULL AND parent_name = ? AND kind = ?))`
-  ).bind(userId, categorySyncId, categorySyncId, catRow?.name ?? null, catRow?.kind ?? null).first<{ cnt: number }>();
-  if ((childCount?.cnt ?? 0) > 0) {
-    return httpError(c, 400, `write validation failed: category has ${childCount!.cnt} child categories`);
+  const iconFileIds = new Set<string>();
+  if (row.icon_cloud_file_id) iconFileIds.add(String(row.icon_cloud_file_id));
+  for (const other of allRows.results ?? []) {
+    if (other.sync_id !== categorySyncId && other.parent_name === oldName && other.icon_cloud_file_id) {
+      iconFileIds.add(String(other.icon_cloud_file_id));
+    }
   }
 
-  // 分类被交易引用禁止删除(对齐上游:防止 orphan category 污染)
-  const txRef = await db.prepare(
-    `SELECT COUNT(*) AS cnt FROM read_tx_projection
-     WHERE user_id = ? AND (category_sync_id = ? OR (category_name = ? AND category_kind = ?))`
-  ).bind(userId, categorySyncId, catRow?.name ?? null, catRow?.kind ?? null).first<{ cnt: number }>();
-  if ((txRef?.cnt ?? 0) > 0) {
-    return httpError(c, 400, `write validation failed: category has ${txRef!.cnt} transactions`);
-  }
-
-  // 清理分类图标 R2 文件（先删 projection 行，再检查引用计数）
-  const catIcon = await db.prepare(
-    'SELECT icon_cloud_file_id FROM user_category_projection WHERE sync_id = ? AND user_id = ?'
-  ).bind(categorySyncId, userId).first<{ icon_cloud_file_id: string | null }>();
-  const fileIdToDelete = catIcon?.icon_cloud_file_id;
-
-  // tombstone + 投影删除同事务原子执行（gc_orphan 要求目标行已删后再调）
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'category', categorySyncId, 'delete', '{}', serverNow, userId),
+       VALUES (?, NULL, 'category', ?, 'delete', '{}', ?, ?, ?, 'user')`
+    ).bind(userId, categorySyncId, serverNow, userId, deviceId),
     db.prepare('DELETE FROM user_category_projection WHERE sync_id = ? AND user_id = ?')
       .bind(categorySyncId, userId),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
-  // 引用计数：检查图标是否还被其他 category 引用（与原版 gc_orphan_attachments 对齐）
-  if (fileIdToDelete && c.env.R2) {
-    const stillUsed = await db.prepare(
-      'SELECT COUNT(*) as cnt FROM user_category_projection WHERE icon_cloud_file_id = ? AND user_id = ?'
-    ).bind(fileIdToDelete, userId).first<{ cnt: number }>();
-    if (!stillUsed || stillUsed.cnt === 0) {
+  for (const fileId of iconFileIds) {
+    try {
+      const stillUsed = await db.prepare(
+        'SELECT COUNT(*) AS cnt FROM user_category_projection WHERE icon_cloud_file_id = ? AND user_id = ?'
+      ).bind(fileId, userId).first<{ cnt: number }>();
+      if (stillUsed?.cnt) continue;
+      const txRef = await db.prepare(
+        `SELECT COUNT(*) AS cnt FROM read_tx_projection
+         WHERE user_id = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
+           OR INSTR(pending_attachment_gc_json, ?) > 0)`
+      ).bind(userId, `"cloudFileId":"${fileId}"`, `"cloudFileId": "${fileId}"`, `"${fileId}":`)
+        .first<{ cnt: number }>();
+      if (txRef?.cnt) continue;
       const iconRow = await db.prepare(
         "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
-      ).bind(fileIdToDelete).first<{ storage_path: string }>();
+      ).bind(fileId).first<{ storage_path: string }>();
       if (iconRow?.storage_path) {
-        // 统一删除入口：覆盖 R2 + WebDAV/S3/B2/FTP/SFTP 所有远端
-        try { await deleteFromStorage(db, c.env, iconRow.storage_path.replace(/^beecount\//, '')); } catch {}
+        try { await deleteFromStorage(db, c.env, iconRow.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
       }
-      await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileIdToDelete).run();
-    }
+      await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+    } catch { /* best-effort */ }
   }
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'category', entityId: categorySyncId,
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'category', action: 'delete', sync_id: categorySyncId, payload: { syncId: categorySyncId } },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: categorySyncId,
   } as WriteCommitMeta);
@@ -2023,61 +2485,59 @@ writeRouter.delete('/ledgers/:ledgerId/categories/:id', zValidator('json', Write
 // POST /write/tags - 创建标签
 // ---------------------------------------------------------------------------
 
-writeRouter.post('/ledgers/:ledgerId/tags', zValidator('json', WriteTagCreateSchema), async (c) => {
+writeRouter.post('/ledgers/:ledgerId/tags', apiValidator('json', WriteTagCreateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
-  const urlLedgerId = c.req.param('ledgerId');
+  const deviceId = writeDeviceId(c);
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const name = normalizeName(req.name);
+  if (!name) return httpError(c, 400, 'write validation failed: name is required');
+  const tags = await db
+    .prepare('SELECT sync_id, name FROM user_tag_projection WHERE user_id = ?')
+    .bind(userId).all<{ sync_id: string; name: string | null }>();
+  if (tags.results.some(t => String(t.name ?? '').trim().toLowerCase() === name.toLowerCase())) {
+    return httpError(c, 400, 'write validation failed: duplicated tag');
   }
 
   const syncId = newSyncId('tag');
-  const payload: Record<string, unknown> = {
+  const item: Record<string, any> = {
     syncId,
-    name: req.name,
+    name,
     color: req.color ?? null,
     createdByUserId: userId,
     updatedByUserId: userId,
   };
-
-  // sync_changes + projection 同事务原子写入
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
        (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'web-console', 'user')`
-    )
-      .bind(userId, 'tag', syncId, 'upsert', safeJsonStringify(payload), serverNow, userId),
+       VALUES (?, NULL, 'tag', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, syncId, safeJsonStringify(item), serverNow, userId, deviceId),
     db.prepare(
-      `INSERT INTO user_tag_projection
-       (sync_id, user_id, name, color, source_change_id)
+      `INSERT INTO user_tag_projection (sync_id, user_id, name, color, source_change_id)
        VALUES (?, ?, ?, ?, (SELECT last_insert_rowid()))`
-    )
-      .bind(syncId, userId, req.name, req.color ?? null),
+    ).bind(syncId, userId, name, item.color),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'create', entityType: 'tag', entityId: syncId,
-    details: { name: req.name },
+    details: { name },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
+  await broadcastSharedResourceEvents(c, userId, [
+    { resource_type: 'tag', action: 'upsert', sync_id: syncId, payload: item },
+  ]);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: syncId,
   } as WriteCommitMeta);
@@ -2087,79 +2547,91 @@ writeRouter.post('/ledgers/:ledgerId/tags', zValidator('json', WriteTagCreateSch
 // POST /write/budgets - 创建预算
 // ---------------------------------------------------------------------------
 
-writeRouter.post('/ledgers/:ledgerId/budgets', zValidator('json', WriteBudgetCreateSchema), async (c) => {
+writeRouter.post('/ledgers/:ledgerId/budgets', apiValidator('json', WriteBudgetCreateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
-  const urlLedgerId = c.req.param('ledgerId');
+  const deviceId = writeDeviceId(c);
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+  const btypeRaw = String(req.type ?? '').trim().toLowerCase();
+  const btype = btypeRaw === 'category' ? 'category' : 'total';
+  const categoryId = asStrOrNull(req.category_id);
+  const periodRaw = String(req.period ?? '').trim().toLowerCase();
+  const period = ['monthly', 'weekly', 'yearly'].includes(periodRaw) ? periodRaw : 'monthly';
+  const existing = await db
+    .prepare('SELECT * FROM read_budget_projection WHERE ledger_id = ?')
+    .bind(ledger.id).all<Record<string, any>>();
+  const budgets = existing.results ?? [];
+  if (btype === 'total') {
+    if (budgets.some(b => String(b.budget_type ?? '').trim().toLowerCase() !== 'category')) {
+      return httpError(c, 400, 'write validation failed: total budget already exists');
+    }
+  } else {
+    if (!categoryId) {
+      return httpError(c, 400, 'write validation failed: category budget requires category_id');
+    }
+    if (budgets.some(b => String(b.budget_type ?? '').trim().toLowerCase() === 'category'
+      && String(b.category_sync_id ?? '') === categoryId)) {
+      return httpError(c, 400, 'write validation failed: category budget already exists');
+    }
   }
-
+  const amount = pyFloatOrNull(req.amount);
+  if (amount === null || amount <= 0) {
+    return httpError(c, 400, 'write validation failed: budget amount must be > 0');
+  }
+  const startDay = pyIntOrNull(req.start_day) ?? 1;
+  if (startDay < 1 || startDay > 28) {
+    return httpError(c, 400, 'write validation failed: start_day out of range');
+  }
+  const enabled = req.enabled != null ? Boolean(req.enabled) : true;
   const syncId = newSyncId('bgt');
-  const payload: Record<string, unknown> = {
-    syncId: syncId,
-    type: req.type,
-    categoryId: req.category_id ?? null,
-    amount: req.amount,
-    period: req.period,
-    startDay: req.start_day,
-    enabled: req.enabled,
+  const item: Record<string, any> = {
+    syncId,
+    type: btype,
+    categoryId: btype === 'category' ? categoryId : null,
+    amount,
+    period,
+    startDay,
+    enabled,
     ledgerSyncId: ledger.external_id,
     createdByUserId: userId,
     updatedByUserId: userId,
   };
 
-  // 对齐上游：total 预算唯一,重复创建拒绝
-  if (req.type === 'total') {
-    const dup = await db.prepare('SELECT sync_id FROM read_budget_projection WHERE ledger_id = ? AND budget_type = ? LIMIT 1')
-      .bind(ledger.id, 'total').first();
-    if (dup) {
-      return httpError(c, 400, 'write validation failed: total budget already exists');
-    }
-  }
-
-  // sync_changes + projection 同事务原子写入
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
-       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(userId, ledger.id, 'budget', syncId, 'upsert', safeJsonStringify(payload), serverNow, userId),
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, ?, 'budget', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+    ).bind(
+      ledger.user_id ?? userId, ledger.id, syncId, safeJsonStringify(item),
+      serverNow, userId, deviceId,
+    ),
     db.prepare(
       `INSERT INTO read_budget_projection
-       (ledger_id, sync_id, user_id, budget_type, category_sync_id, amount,
-        period, start_day, enabled, source_change_id)
+       (ledger_id, sync_id, user_id, budget_type, category_sync_id, amount, period, start_day, enabled, source_change_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
-    )
-      .bind(
-        ledger.id, syncId, userId, req.type, req.category_id ?? null,
-        req.amount, req.period, req.start_day, req.enabled ? 1 : 0,
-      ),
+    ).bind(
+      ledger.id, syncId, ledger.user_id ?? userId, btype, item.categoryId,
+      amount, period, startDay, enabled ? 1 : 0,
+    ),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'create', entityType: 'budget', entityId: syncId,
-    details: { amount: req.amount, period: req.period },
+    details: { amount, period },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: syncId,
   } as WriteCommitMeta);
@@ -2169,87 +2641,77 @@ writeRouter.post('/ledgers/:ledgerId/budgets', zValidator('json', WriteBudgetCre
 // PATCH /write/budgets/:id - 更新预算
 // ---------------------------------------------------------------------------
 
-writeRouter.patch('/ledgers/:ledgerId/budgets/:id', zValidator('json', WriteBudgetUpdateSchema), async (c) => {
+writeRouter.patch('/ledgers/:ledgerId/budgets/:id', apiValidator('json', WriteBudgetUpdateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const budgetSyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
-
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
-
-  const existingBudget = await db
+  const row = await db
     .prepare('SELECT * FROM read_budget_projection WHERE ledger_id = ? AND sync_id = ?')
-    .bind(ledger.id, budgetSyncId)
-    .first<Record<string, unknown>>();
+    .bind(ledger.id, budgetSyncId).first<Record<string, any>>();
+  if (!row) return httpError(c, 404, 'Entity not found');
 
-  if (!existingBudget) return httpError(c, 404, 'Budget not found');
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
+  const item = budgetSnapshotItem(row, ledger.external_id);
+  if (has('amount')) {
+    const amount = pyFloatOrNull(req.amount);
+    if (amount === null || amount <= 0) {
+      return httpError(c, 400, 'write validation failed: budget amount must be > 0');
+    }
+    item.amount = amount;
+  }
+  if (has('period')) {
+    const periodRaw = String(req.period ?? '').trim().toLowerCase();
+    item.period = ['monthly', 'weekly', 'yearly'].includes(periodRaw) ? periodRaw : 'monthly';
+  }
+  if (has('start_day')) {
+    const startDay = pyIntOrNull(req.start_day) ?? 1;
+    if (startDay < 1 || startDay > 28) {
+      return httpError(c, 400, 'write validation failed: start_day out of range');
+    }
+    item.startDay = startDay;
+  }
+  if (has('enabled')) item.enabled = Boolean(req.enabled);
+  item.createdByUserId = userId;
+  item.updatedByUserId = userId;
 
-  const budgetType = existingBudget.budget_type as string;
-  const categoryId = existingBudget.category_sync_id as string | null;
-  // 未传字段保留现有值（与原版 exclude_unset=True 对齐）
-  const amount = req.amount !== undefined ? req.amount : (existingBudget.amount as number);
-  const period = req.period !== undefined ? req.period : (existingBudget.period as string);
-  const startDay = req.start_day !== undefined ? req.start_day : (existingBudget.start_day as number);
-  const enabled = req.enabled !== undefined ? req.enabled : ((existingBudget.enabled as number) === 1);
-  const createdByUserId = existingBudget.created_by_user_id as string | null;
-
-  // sync_changes + projection 同事务原子写入（db.batch，原 try/catch 回删补偿不再需要）
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
-       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(userId, ledger.id, 'budget', budgetSyncId, 'upsert', safeJsonStringify({
-        syncId: budgetSyncId,
-        type: budgetType,
-        categoryId: categoryId,
-        amount,
-        period,
-        startDay: startDay,
-        enabled,
-        ledgerSyncId: ledger.external_id,
-        createdByUserId: createdByUserId,
-        updatedByUserId: userId,
-      }), serverNow, userId),
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, ?, 'budget', ?, 'upsert', ?, ?, ?, ?, 'ledger')`
+    ).bind(
+      ledger.user_id ?? userId, ledger.id, budgetSyncId, safeJsonStringify(item),
+      serverNow, userId, deviceId,
+    ),
     db.prepare(
-      `INSERT INTO read_budget_projection
-       (ledger_id, sync_id, user_id, budget_type, category_sync_id, amount,
-        period, start_day, enabled, source_change_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))
-       ON CONFLICT(ledger_id, sync_id) DO UPDATE SET budget_type = ?, category_sync_id = ?, amount = ?,
-        period = ?, start_day = ?, enabled = ?, source_change_id = (SELECT last_insert_rowid())`
-    )
-      .bind(
-        ledger.id, budgetSyncId, userId, budgetType, categoryId,
-        amount, period, startDay, enabled ? 1 : 0,
-        budgetType, categoryId, amount, period, startDay, enabled ? 1 : 0
-      ),
+      `UPDATE read_budget_projection SET
+       amount = ?, period = ?, start_day = ?, enabled = ?,
+       source_change_id = (SELECT last_insert_rowid())
+       WHERE ledger_id = ? AND sync_id = ?`
+    ).bind(
+      item.amount ?? null, item.period ?? null, item.startDay ?? null,
+      item.enabled ? 1 : 0, ledger.id, budgetSyncId,
+    ),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'update', entityType: 'budget', entityId: budgetSyncId,
-    details: { amount: req.amount },
+    details: { amount: req.amount ?? null },
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: budgetSyncId,
   } as WriteCommitMeta);
@@ -2259,48 +2721,42 @@ writeRouter.patch('/ledgers/:ledgerId/budgets/:id', zValidator('json', WriteBudg
 // DELETE /write/budgets/:id - 删除预算
 // ---------------------------------------------------------------------------
 
-writeRouter.delete('/ledgers/:ledgerId/budgets/:id', zValidator('json', WriteBaseSchema), async (c) => {
+writeRouter.delete('/ledgers/:ledgerId/budgets/:id', apiValidator('json', WriteBaseSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
   const budgetSyncId = c.req.param('id');
-  const urlLedgerId = c.req.param('ledgerId');
+  const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'owner');
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
 
-  const ledger = urlLedgerId
-    ? await findLedger(db, userId, urlLedgerId)
-    : await db.prepare('SELECT id, external_id FROM ledgers WHERE user_id = ?').bind(userId).first<{ id: string; external_id: string }>();
+  const row = await db
+    .prepare('SELECT sync_id FROM read_budget_projection WHERE ledger_id = ? AND sync_id = ?')
+    .bind(ledger.id, budgetSyncId).first<{ sync_id: string }>();
+  if (!row) return httpError(c, 404, 'Entity not found');
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
-
-  // tombstone + 投影删除同事务原子执行
   const batchResults = await db.batch([
     db.prepare(
       `INSERT INTO sync_changes
-       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(userId, ledger.id, 'budget', budgetSyncId, 'delete', '{}', serverNow, userId),
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, ?, 'budget', ?, 'delete', '{}', ?, ?, ?, 'ledger')`
+    ).bind(ledger.user_id ?? userId, ledger.id, budgetSyncId, serverNow, userId, deviceId),
     db.prepare('DELETE FROM read_budget_projection WHERE sync_id = ? AND ledger_id = ?')
       .bind(budgetSyncId, ledger.id),
   ]);
-
   const newChangeId = batchResults[0].meta.last_row_id as number;
 
   await insertAuditLog({
     db, userId, ledgerId: ledger.id, action: 'delete', entityType: 'budget', entityId: budgetSyncId,
   });
-
-  // WS 广播
   await broadcastWriteEvent(c, ledger.id, newChangeId);
 
   return c.json({
     ledger_id: ledger.external_id,
     base_change_id: req.base_change_id,
     new_change_id: newChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     idempotency_replayed: false,
     entity_id: budgetSyncId,
   } as WriteCommitMeta);
@@ -2414,52 +2870,70 @@ const DEFAULT_CATEGORIES: DefaultCategory[] = [
 // ---------------------------------------------------------------------------
 
 const ExchangeRateSchema = z.object({
-  base_currency: z.string().min(1),
-  quote_currency: z.string().min(1),
-  rate: z.string().or(z.number()),
+  base_currency: z.string().regex(/^[A-Za-z]{3,8}$/),
+  quote_currency: z.string().regex(/^[A-Za-z]{3,8}$/),
+  rate: z.string().min(1).max(32),
 });
 
-writeRouter.put('/exchange-rate-overrides', zValidator('json', ExchangeRateSchema), async (c) => {
+writeRouter.put('/exchange-rate-overrides', apiValidator('json', ExchangeRateSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const { base_currency, quote_currency, rate } = c.req.valid('json');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  // 对齐上游:币对大小写归一；rate 必须是 (0, 1e9) 的有限正数；base != quote(422)
   const base = String(base_currency).trim().toUpperCase();
   const quote = String(quote_currency).trim().toUpperCase();
-  const rateNum = typeof rate === 'number' ? rate : parseFloat(String(rate));
-  if (!Number.isFinite(rateNum) || rateNum <= 0 || rateNum >= 1e9) {
-    return httpError(c, 422, 'rate must be a positive finite number below 1e9');
-  }
-  if (base === quote) {
-    return httpError(c, 422, 'base_currency and quote_currency must differ');
-  }
+  if (base === quote) return httpError(c, 422, 'base and quote must differ');
 
-  // 与原版一致：更新时复用现有 sync_id（币对大小写不敏感），新建时生成新 UUID
-  const existingPair = await db.prepare('SELECT sync_id FROM user_exchange_rate_projection WHERE user_id = ? AND base_currency = ? AND quote_currency = ?')
-    .bind(userId, base, quote).first<{ sync_id: string }>();
-  const syncId = existingPair?.sync_id || randomUUID();
-  // sync_changes + 投影同事务原子写入
-  // 对齐原版 apply_user_change_to_projection：按 (user_id, sync_id) upsert，
-  // 同币对双 sync_id 共存时只更新 existing 那一行，不波及其它行
-  const existing = await db.prepare('SELECT sync_id FROM user_exchange_rate_projection WHERE user_id = ? AND sync_id = ?')
-    .bind(userId, syncId).first<{ sync_id: string }>();
+  const trimmedRate = String(rate).trim();
+  const lowerRate = trimmedRate.toLowerCase();
+  let rateNum: number;
+  if (['nan', '+nan', '-nan', 'inf', '+inf', '-inf', 'infinity', '+infinity', '-infinity'].includes(lowerRate)) {
+    rateNum = lowerRate.includes('nan') ? Number.NaN : (lowerRate.startsWith('-') ? -Infinity : Infinity);
+  } else {
+    rateNum = Number(trimmedRate);
+    if (!trimmedRate || Number.isNaN(rateNum)) return httpError(c, 422, 'rate must be a number');
+  }
+  if (!(rateNum > 0.000001 && rateNum < 1e9)) return httpError(c, 422, 'rate out of range');
+
+  const existingPair = await db.prepare(
+    'SELECT sync_id FROM user_exchange_rate_projection WHERE user_id = ? AND base_currency = ? AND quote_currency = ?'
+  ).bind(userId, base, quote).first<{ sync_id: string }>();
+  const syncId = existingPair?.sync_id || `rate-${crypto.randomUUID()}`;
+  const existing = await db.prepare(
+    'SELECT sync_id FROM user_exchange_rate_projection WHERE user_id = ? AND sync_id = ?'
+  ).bind(userId, syncId).first<{ sync_id: string }>();
+  const payload = {
+    syncId,
+    baseCurrency: base,
+    quoteCurrency: quote,
+    rate: String(rate),
+    updatedAt: serverNow,
+  };
+
   const batchResults = await db.batch([
-    db.prepare(`INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-    VALUES (?, NULL, 'exchange_rate_override', ?, 'upsert', ?, ?, ?, 'web-console', 'user')`)
-      .bind(userId, syncId, JSON.stringify({ syncId, baseCurrency: base, quoteCurrency: quote, rate: String(rate), updatedAt: serverNow }), serverNow, userId),
+    db.prepare(
+      `INSERT INTO sync_changes
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, NULL, 'exchange_rate_override', ?, 'upsert', ?, ?, ?, ?, 'user')`
+    ).bind(userId, syncId, safeJsonStringify(payload), serverNow, userId, deviceId),
     existing
-      ? db.prepare('UPDATE user_exchange_rate_projection SET rate = ?, updated_at = ? WHERE user_id = ? AND sync_id = ?')
-        .bind(String(rate), serverNow, userId, syncId)
-      : db.prepare('INSERT INTO user_exchange_rate_projection (user_id, sync_id, base_currency, quote_currency, rate, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(userId, syncId, base, quote, String(rate), serverNow),
+      ? db.prepare(
+          `UPDATE user_exchange_rate_projection
+           SET base_currency = ?, quote_currency = ?, rate = ?, updated_at = ?,
+               source_change_id = (SELECT last_insert_rowid())
+           WHERE user_id = ? AND sync_id = ?`
+        ).bind(base, quote, String(rate), serverNow, userId, syncId)
+      : db.prepare(
+          `INSERT INTO user_exchange_rate_projection
+           (user_id, sync_id, base_currency, quote_currency, rate, updated_at, source_change_id)
+           VALUES (?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
+        ).bind(userId, syncId, base, quote, String(rate), serverNow),
   ]);
   const changeId = batchResults[0].meta.last_row_id as number;
 
-  // WS 广播
   await broadcastExchangeRateOverride(c, userId, changeId).catch(() => {});
-
   return c.json({ sync_id: syncId, base_currency: base, quote_currency: quote, rate: String(rate) });
 });
 
@@ -2469,59 +2943,52 @@ async function broadcastExchangeRateOverride(c: any, userId: string, changeId: n
     type: 'sync_change',
     ledgerId: '__user_global__',
     serverCursor: changeId,
-    serverTimestamp: new Date().toISOString(),
+    serverTimestamp: nowUtc(),
   };
-  try {
-    const doId = c.env.BEECOUNT_DO.idFromName(`ws-${userId}`);
-    const doStub = c.env.BEECOUNT_DO.get(doId);
-    await doStub.fetch(new Request('https://dummy/broadcast', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: JSON.stringify(payload) }),
-    }));
-  } catch {}
-  try {
-    const { getWsManager } = await import('../lib/ws-manager');
-    await getWsManager().broadcastToUser(userId, payload);
-  } catch {}
+  await broadcastToUser(c, userId, payload);
 }
 
 writeRouter.delete('/exchange-rate-overrides', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const baseCurrency = c.req.query('base_currency');
-  const quoteCurrency = c.req.query('quote_currency');
+  const rawBase = c.req.query('base_currency');
+  const rawQuote = c.req.query('quote_currency');
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  if (!baseCurrency || !quoteCurrency) {
-    return httpError(c, 400, 'base_currency and quote_currency are required');
+  const queryIssues: Array<{ type: string; loc: string[]; msg: string }> = [];
+  if (rawBase === undefined) {
+    queryIssues.push({ type: 'missing', loc: ['query', 'base_currency'], msg: 'Field required' });
   }
-
-  const base = String(baseCurrency).trim().toUpperCase();
-  const quote = String(quoteCurrency).trim().toUpperCase();
-
-  // 查询现有记录的 sync_id，用于 delete 的 entity_sync_id（与原版一致：App 按 syncId 匹配删除）
-  const existingRow = await db.prepare('SELECT sync_id FROM user_exchange_rate_projection WHERE user_id = ? AND base_currency = ? AND quote_currency = ?')
-    .bind(userId, base, quote).first<{ sync_id: string }>();
-  // 对齐上游：删除不存在的币对 → 404
-  if (!existingRow) {
-    return httpError(c, 404, 'override not found');
+  if (rawQuote === undefined) {
+    queryIssues.push({ type: 'missing', loc: ['query', 'quote_currency'], msg: 'Field required' });
   }
+  if (queryIssues.length) return validationError(c, queryIssues);
+
+  const base = String(rawBase).toUpperCase();
+  const quote = String(rawQuote).toUpperCase();
+  const existingRow = await db.prepare(
+    'SELECT sync_id FROM user_exchange_rate_projection WHERE user_id = ? AND base_currency = ? AND quote_currency = ?'
+  ).bind(userId, base, quote).first<{ sync_id: string }>();
+  if (!existingRow) return httpError(c, 404, 'override not found');
   const deleteSyncId = existingRow.sync_id;
 
   const delResult = await db.batch([
-    db.prepare(`INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-    VALUES (?, NULL, 'exchange_rate_override', ?, 'delete', ?, ?, ?, 'web-console', 'user')`)
-      .bind(userId, deleteSyncId, '{}', serverNow, userId),
-    // 对齐原版：只删 existing 那一行（按 sync_id），同币对其它 sync_id 行保留
+    db.prepare(
+      `INSERT INTO sync_changes
+       (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+       VALUES (?, NULL, 'exchange_rate_override', ?, 'delete', '{}', ?, ?, ?, 'user')`
+    ).bind(userId, deleteSyncId, serverNow, userId, deviceId),
     db.prepare('DELETE FROM user_exchange_rate_projection WHERE user_id = ? AND sync_id = ?')
       .bind(userId, deleteSyncId),
+    // 对齐 sync_applier._delete_user_exchange_rate_override：清掉 upsert 历史，保留 delete
+    db.prepare(
+      `DELETE FROM sync_changes WHERE user_id = ? AND entity_type = 'exchange_rate_override' AND entity_sync_id = ? AND action != 'delete'`
+    ).bind(userId, deleteSyncId),
   ]);
   const delChangeId = delResult[0].meta.last_row_id as number;
 
-  // WS 广播
   await broadcastExchangeRateOverride(c, userId, delChangeId).catch(() => {});
-
   return c.json({ sync_id: deleteSyncId, base_currency: base, quote_currency: quote, rate: null });
 });
 

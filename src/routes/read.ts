@@ -35,6 +35,7 @@ import {
 import { z } from 'zod';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
+import { toPydanticUtcIso } from '../lib/datetime';
 import {
   currentPeriodRange,
   parseUsageTimezone,
@@ -58,7 +59,7 @@ function toUtcDate(dt: string | Date): Date {
  * 获取当前 UTC 时间
  */
 function nowUtc(): string {
-  return new Date().toISOString();
+  return toPydanticUtcIso(new Date()) as string;
 }
 
 /** 严格解析 query integer（对齐 FastAPI/Pydantic 422 验证 envelope）。 */
@@ -129,6 +130,18 @@ function parseQueryDateTime(c: any, name: string): string | null | Response {
   return trimmed;
 }
 
+function parseQueryBool(c: any, name: string, def: boolean): boolean | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return def;
+  const value = String(raw).toLowerCase();
+  if (['true', '1', 't', 'yes', 'y', 'on'].includes(value)) return true;
+  if (['false', '0', 'f', 'no', 'n', 'off'].includes(value)) return false;
+  return validationError(c, [{
+    type: 'bool_parsing', loc: ['query', name],
+    msg: 'Input should be a valid boolean, unable to interpret input', input: raw,
+  }]);
+}
+
 /**
  * 解析 JSON 字符串（安全处理失败情况）
  */
@@ -146,7 +159,134 @@ function safeJsonParse<T = Record<string, unknown>>(jsonStr: string | null): T |
  */
 function parseTagsCsv(csv: string | null): string[] {
   if (!csv) return [];
-  return csv.split(',').filter((t) => t.trim().length > 0);
+  return csv.split(',').map((t) => t.trim()).filter((t) => t.length > 0);
+}
+
+/** 对齐上游 _is_ledger_deleted：最新 ledger_snapshot 是 delete 即视为已软删 */
+async function isLedgerDeleted(db: D1Database, ledgerId: string): Promise<boolean> {
+  const row = await db.prepare(
+    `SELECT action FROM sync_changes
+     WHERE ledger_id = ? AND entity_type = 'ledger_snapshot'
+     ORDER BY change_id DESC LIMIT 1`
+  ).bind(ledgerId).first<{ action: string }>();
+  return row?.action === 'delete';
+}
+
+/** Python datetime.isoformat() 风格 UTC 时间（+00:00，毫秒非 0 补 6 位微秒） */
+function toUtcIso(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const iso = d.toISOString();
+  return iso.replace(/\.(\d{3})Z$/, (_m, ms: string) =>
+    ms === '000' ? '+00:00' : `.${ms}000+00:00`,
+  );
+}
+
+/** 对齐上游 read/_shared.py _resolve_ledger_name：Ledger.name 为空时回退
+ *  sync_changes（ledger → ledger_snapshot）并自愈写回。 */
+async function resolveLedgerName(
+  db: D1Database,
+  ledger: { id: string; external_id: string; name?: string | null },
+): Promise<string> {
+  const current = typeof ledger.name === 'string' ? ledger.name.trim() : '';
+  if (current) return current;
+  let resolved: string | null = null;
+  try {
+    const recentLedger = await db.prepare(
+      `SELECT payload_json FROM sync_changes
+       WHERE ledger_id = ? AND entity_type = 'ledger' AND action = 'upsert'
+       ORDER BY change_id DESC LIMIT 1`
+    ).bind(ledger.id).first<{ payload_json: unknown }>();
+    if (recentLedger?.payload_json) {
+      let payload: any = recentLedger.payload_json;
+      if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
+      const name = payload && typeof payload === 'object' ? String(payload.ledgerName ?? '').trim() : '';
+      if (name) resolved = name;
+    }
+  } catch { /* ignore */ }
+  if (!resolved) {
+    try {
+      const recentSnap = await db.prepare(
+        `SELECT payload_json FROM sync_changes
+         WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'upsert'
+         ORDER BY change_id DESC LIMIT 1`
+      ).bind(ledger.id).first<{ payload_json: unknown }>();
+      if (recentSnap?.payload_json) {
+        let payload: any = recentSnap.payload_json;
+        if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
+        const content = payload && typeof payload === 'object' ? payload.content : null;
+        if (typeof content === 'string' && content.trim()) {
+          try {
+            const snap = JSON.parse(content);
+            const name = snap && typeof snap === 'object' ? String(snap.ledgerName ?? '').trim() : '';
+            if (name) resolved = name;
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!resolved) {
+    try {
+      const recentSnap = await db.prepare(
+        `SELECT payload_json FROM sync_changes
+         WHERE ledger_id = ? AND entity_type = 'ledger_snapshot'
+         ORDER BY change_id DESC LIMIT 1`
+      ).bind(ledger.id).first<{ payload_json: unknown }>();
+      if (recentSnap?.payload_json) {
+        let payload: any = recentSnap.payload_json;
+        if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
+        const content = payload && typeof payload === 'object' ? payload.content : null;
+        if (typeof content === 'string' && content.trim()) {
+          try {
+            const snap = JSON.parse(content);
+            const name = snap && typeof snap === 'object' ? String(snap.ledgerName ?? '').trim() : '';
+            if (name) resolved = name;
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (resolved) {
+    try {
+      await db.prepare(
+        `UPDATE ledgers SET name = ? WHERE id = ? AND (name IS NULL OR TRIM(name) = '')`
+      ).bind(resolved, ledger.id).run();
+    } catch { /* self-heal best-effort */ }
+    return resolved;
+  }
+  return ledger.external_id;
+}
+
+/** 解析可读账本（对齐上游 _require_ledger：external_id + 成员；支持历史 owned 回退）。 */
+async function findReadLedger(
+  db: D1Database,
+  userId: string,
+  ledgerExternalId: string,
+  allowInternalId = false,
+): Promise<({ id: string; external_id: string; name: string | null; currency?: string | null; month_start_day?: number | null; user_id: string } & Record<string, any>) | null> {
+  let row = await db.prepare(
+    `SELECT l.* FROM ledgers l JOIN ledger_members lm ON lm.ledger_id = l.id
+     WHERE l.external_id = ? AND lm.user_id = ?`
+  ).bind(ledgerExternalId, userId).first<Record<string, any>>();
+  if (!row && allowInternalId) {
+    row = await db.prepare(
+      `SELECT l.* FROM ledgers l JOIN ledger_members lm ON lm.ledger_id = l.id
+       WHERE l.id = ? AND lm.user_id = ?`
+    ).bind(ledgerExternalId, userId).first<Record<string, any>>();
+  }
+  if (!row) {
+    row = await db.prepare(
+      `SELECT l.* FROM ledgers l WHERE l.external_id = ? AND l.user_id = ?`
+    ).bind(ledgerExternalId, userId).first<Record<string, any>>();
+    if (!row && allowInternalId) {
+      row = await db.prepare(
+        `SELECT l.* FROM ledgers l WHERE l.id = ? AND l.user_id = ?`
+      ).bind(ledgerExternalId, userId).first<Record<string, any>>();
+    }
+  }
+  if (!row) return null;
+  if (await isLedgerDeleted(db, row.id)) return null;
+  return row as any;
 }
 
 // ===========================
@@ -421,9 +561,12 @@ readRouter.get('/ledgers', async (c) => {
       // 尾差修整(issue #165):SQLite REAL SUM 直出会有分以下尾差，按账本币种精度舍入
       const currency = ledger.currency || 'CNY';
 
+      const resolvedName = await resolveLedgerName(db, {
+        id: ledger.id, external_id: ledger.external_id, name: ledger.name,
+      });
       result.push({
         ledger_id: ledger.external_id,
-        ledger_name: ledger.name ?? ledger.external_id,
+        ledger_name: resolvedName,
         currency,
         month_start_day: ledger.month_start_day ?? 1,
         transaction_count: totals?.tx_count ?? 0,
@@ -569,8 +712,12 @@ readRouter.get('/workspace/transactions', async (c) => {
   const categorySyncId = c.req.query('category_sync_id') ?? null;
   // #157（对齐上游 list_workspace_transactions）：按一级分类过滤默认展开二级子分类；
   // direct_only=true 时只看直接记在该分类上的交易（覆盖 include_children）。
-  const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
-  const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
+  const includeChildrenParsed = parseQueryBool(c, 'include_children', true);
+  if (includeChildrenParsed instanceof Response) return includeChildrenParsed;
+  const includeChildren = includeChildrenParsed;
+  const directOnlyParsed = parseQueryBool(c, 'direct_only', false);
+  if (directOnlyParsed instanceof Response) return directOnlyParsed;
+  const directOnly = directOnlyParsed;
   const accountSyncId = c.req.query('account_sync_id') ?? null;
   const amountMinParsed = parseQueryFloat(c, 'amount_min');
   if (amountMinParsed instanceof Response) return amountMinParsed;
@@ -693,10 +840,6 @@ readRouter.get('/workspace/transactions', async (c) => {
     bindings.push(toUtcIso(dateTo));
   }
 
-  if (filterUserId) {
-    query += ' AND rt.user_id = ?';
-    bindings.push(filterUserId);
-  }
   if (txType) {
     query += ' AND rt.tx_type = ?';
     bindings.push(txType);
@@ -781,7 +924,8 @@ readRouter.get('/workspace/transactions', async (c) => {
       .bind(...txLedgerIds)
       .all<{ id: string; external_id: string; name: string | null; user_id: string }>();
     for (const l of ledgerRows.results) {
-      ledgerInfoMap.set(l.id, { external_id: l.external_id, name: l.name, owner_uid: l.user_id });
+      const resolvedName = await resolveLedgerName(db, l);
+      ledgerInfoMap.set(l.id, { external_id: l.external_id, name: resolvedName, owner_uid: l.user_id });
       if (l.user_id) actorUids.add(l.user_id);
     }
 
@@ -823,9 +967,9 @@ readRouter.get('/workspace/transactions', async (c) => {
 
   const items = rows.results.map((row) => {
     const tagIds = safeJsonParse<string[]>(row.tag_sync_ids_json as string | null) ?? [];
-    const attachments = safeJsonParse<Array<Record<string, unknown>>>(
-      row.attachments_json as string | null
-    ) ?? [];
+    const attachmentsParsed = safeJsonParse<unknown>(row.attachments_json as string | null);
+    const attachments = Array.isArray(attachmentsParsed)
+      ? attachmentsParsed as Array<Record<string, unknown>> : null;
     const ledgerId = row.ledger_id as string;
     const info = ledgerInfoMap.get(ledgerId);
     const creatorUid = (row.created_by_user_id as string) || info?.owner_uid || null;
@@ -844,9 +988,9 @@ readRouter.get('/workspace/transactions', async (c) => {
       amount: row.amount as number,
       currency_code: (row.currency_code as string) ?? null,
       native_amount: (row.native_amount as number) ?? null,
-      happened_at: row.happened_at as string,
+      happened_at: toPydanticUtcIso(row.happened_at as string) as string,
       note: row.note as string | null,
-      tags: (row.tags_csv as string) ?? null,
+      tags: ((row.tags_csv as string) || null),
       tags_list: parseTagsCsv(row.tags_csv as string | null),
       tag_ids: tagIds,
       attachments,
@@ -1019,9 +1163,10 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     .first<{ cnt: number }>();
   const totalMembers = (memberCount?.cnt ?? 0);
 
+  const resolvedLedgerName = await resolveLedgerName(db, ledger);
   const response: ReadLedgerDetailOut = {
     ledger_id: ledger.external_id,
-    ledger_name: ledger.name ?? ledger.external_id,
+    ledger_name: resolvedLedgerName,
     currency: ledger.currency || 'CNY',
     month_start_day: ledger.month_start_day ?? 1,
     transaction_count: totals?.tx_count ?? 0,
@@ -1082,6 +1227,9 @@ readRouter.get('/ledgers/:ledgerExternalId/stats', async (c) => {
   }
 
   if (!ledger) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+  if (await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
 
@@ -1261,6 +1409,10 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
     serverLogger.info('src.routers.read', '[READ] Ledger not found:', ledgerExternalId);
     return httpError(c, 404, 'Ledger not found');
   }
+  if (await isLedgerDeleted(db, ledger.id)) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+  const resolvedTxLedgerName = await resolveLedgerName(db, ledger);
 
   serverLogger.info('src.routers.read', '[READ] Found ledger:', ledger.id, ledger.name, 'external_id:', ledger.external_id);
 
@@ -1278,11 +1430,11 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
     ledgerTxBindings.push(like, like, like, like, like, like);
   }
   if (startAt) {
-    ledgerTxQuery += ' AND happened_at >= ?';
+    ledgerTxQuery += ' AND datetime(happened_at) >= datetime(?)';
     ledgerTxBindings.push(startAt);
   }
   if (endAt) {
-    ledgerTxQuery += ' AND happened_at <= ?'; // 对齐上游 ledgers.py:274(含边界)
+    ledgerTxQuery += ' AND datetime(happened_at) <= datetime(?)'; // 对齐上游 ledgers.py:274(含边界)
     ledgerTxBindings.push(endAt);
   }
 
@@ -1358,7 +1510,7 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
       amount: (row.amount as number) ?? 0,
       currency_code: (row.currency_code as string) ?? null,
       native_amount: (row.native_amount as number) ?? null,
-      happened_at: row.happened_at as string,
+      happened_at: toPydanticUtcIso(row.happened_at as string) as string,
       note: row.note as string | null,
       category_name: row.category_name as string | null,
       category_kind: row.category_kind as string | null,
@@ -1377,7 +1529,7 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
       exclude_from_budget: Boolean(row.exclude_from_budget),
       last_change_id: ledgerLastChangeId,
       ledger_id: ledger.external_id,
-      ledger_name: (ledger.name && ledger.name.trim()) ? ledger.name.trim() : ledger.external_id,
+      ledger_name: resolvedTxLedgerName,
       created_by_user_id: ownerInfo.id,
       created_by_email: ownerInfo.email,
       created_by_display_name: ownerInfo.display_name,
@@ -1437,6 +1589,10 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
+  if (await isLedgerDeleted(db, ledger.id)) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+  const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
   // 获取最新 change_id
   const latestChangeId = await db
@@ -1468,12 +1624,12 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
     result.push({
       id: accountSyncId,
       name: (row.name as string) ?? '',
-      account_type: row.account_type as string | null,
-      currency: row.currency as string | null,
+      account_type: (row.account_type as string) || '',
+      currency: (row.currency as string) || '',
       initial_balance: initialBalance,
       last_change_id: latestChangeId?.max_id ?? 0,
       ledger_id: ledger.external_id,
-      ledger_name: ledger.name,
+      ledger_name: resolvedLedgerName,
       created_by_user_id: null,
       created_by_email: null,
       note: row.note as string | null,
@@ -1528,6 +1684,10 @@ readRouter.get('/ledgers/:ledgerExternalId/categories', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
+  if (await isLedgerDeleted(db, ledger.id)) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+  const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
   const latestChangeId = await db
     .prepare('SELECT MAX(change_id) as max_id FROM sync_changes WHERE ledger_id = ?')
@@ -1536,22 +1696,28 @@ readRouter.get('/ledgers/:ledgerExternalId/categories', async (c) => {
 
   const rows = await db
     .prepare(
-      `SELECT DISTINCT r.sync_id, r.name, r.kind, COALESCE(r.level, 0) AS level, r.sort_order,
+      `SELECT DISTINCT r.sync_id, r.name, r.kind, COALESCE(r.level, 0) AS level,
+              COALESCE(r.sort_order, 0) AS sort_order,
               r.icon, r.icon_type, r.custom_icon_path,
               r.icon_cloud_file_id, r.icon_cloud_sha256, r.parent_name, r.parent_sync_id
        FROM user_category_projection r
-       WHERE r.user_id = ?
-       ORDER BY r.kind, r.sort_order, LOWER(r.name)`
+       WHERE r.user_id = ?`
     )
     .bind(userId)
     .all<Record<string, unknown>>();
 
-  const result: ReadCategoryOut[] = rows.results.map((row) => ({
+  const sortedCategoryRows = [...rows.results].sort((a, b) => {
+    const cmpStr = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+    return cmpStr(String(a.kind ?? ''), String(b.kind ?? ''))
+      || (Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0))
+      || cmpStr(String(a.name ?? '').toLowerCase(), String(b.name ?? '').toLowerCase());
+  });
+  const result: ReadCategoryOut[] = sortedCategoryRows.map((row) => ({
     id: row.sync_id as string,
     name: (row.name as string) ?? '',
     kind: (row.kind as string) ?? '',
     level: (row.level as number | null) ?? 0,
-    sort_order: row.sort_order as number | null,
+    sort_order: (row.sort_order as number | null) ?? 0,
     icon: row.icon as string | null,
     icon_type: row.icon_type as string | null,
     custom_icon_path: row.custom_icon_path as string | null,
@@ -1561,7 +1727,7 @@ readRouter.get('/ledgers/:ledgerExternalId/categories', async (c) => {
     parent_sync_id: row.parent_sync_id as string | null,
     last_change_id: latestChangeId?.max_id ?? 0,
     ledger_id: ledger.external_id,
-    ledger_name: ledger.name,
+    ledger_name: resolvedLedgerName,
     created_by_user_id: null,
     created_by_email: null,
   }));
@@ -1607,6 +1773,10 @@ readRouter.get('/ledgers/:ledgerExternalId/tags', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
+  if (await isLedgerDeleted(db, ledger.id)) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+  const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
   const latestChangeId = await db
     .prepare('SELECT MAX(change_id) as max_id FROM sync_changes WHERE ledger_id = ?')
@@ -1629,7 +1799,7 @@ readRouter.get('/ledgers/:ledgerExternalId/tags', async (c) => {
     color: row.color as string | null,
     last_change_id: latestChangeId?.max_id ?? 0,
     ledger_id: ledger.external_id,
-    ledger_name: ledger.name,
+    ledger_name: resolvedLedgerName,
     created_by_user_id: null,
     created_by_email: null,
   }));
@@ -1677,6 +1847,10 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
+  if (await isLedgerDeleted(db, ledger.id)) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+  const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
   const latestChangeId = await db
     .prepare('SELECT MAX(change_id) as max_id FROM sync_changes WHERE ledger_id = ?')
@@ -1735,7 +1909,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets', async (c) => {
     enabled: Boolean(b.enabled),
     last_change_id: latestChangeId?.max_id ?? 0,
     ledger_id: ledger.external_id,
-    ledger_name: ledger.name,
+    ledger_name: resolvedLedgerName,
   }));
 
   return c.json(result);
@@ -1759,14 +1933,45 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       .first<{ id: string; user_id: string; external_id: string; currency: string | null }>();
   }
   if (!ledger) return httpError(c, 404, 'Ledger not found');
+  if (await isLedgerDeleted(db, ledger.id)) return httpError(c, 404, 'Ledger not found');
 
   // 获取 month_start_day（与原版 _current_period_range 对齐）
   const ledgerDetail = await db.prepare('SELECT month_start_day FROM ledgers WHERE id = ?').bind(ledger.id).first<{ month_start_day: number }>();
   const monthStartDay = Math.min(Math.max(ledgerDetail?.month_start_day ?? 1, 1), 28);
 
-  const includeRecurringRaw = c.req.query('include_recurring');
-  const includeRecurring = includeRecurringRaw !== undefined
-    && ['true', '1', 't', 'yes', 'y', 'on'].includes(String(includeRecurringRaw).trim().toLowerCase());
+  const includeRecurringParsed = parseQueryBool(c, 'include_recurring', false);
+  if (includeRecurringParsed instanceof Response) return includeRecurringParsed;
+  const includeRecurring = includeRecurringParsed;
+  const rawTimeZone = c.req.query('time_zone');
+  if (rawTimeZone !== undefined && rawTimeZone.length > 100) {
+    return validationError(c, [{
+      type: 'string_too_long', loc: ['query', 'time_zone'],
+      msg: 'String should have at most 100 characters', input: rawTimeZone,
+    }]);
+  }
+  const rawTzOffset = c.req.query('tz_offset_minutes');
+  if (rawTzOffset !== undefined) {
+    const trimmedOffset = String(rawTzOffset).trim();
+    if (!/^[+-]?\d+$/.test(trimmedOffset)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'tz_offset_minutes'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawTzOffset,
+      }]);
+    }
+    const offsetNum = Number(trimmedOffset);
+    if (offsetNum < -720) {
+      return validationError(c, [{
+        type: 'greater_than_equal', loc: ['query', 'tz_offset_minutes'],
+        msg: 'Input should be greater than or equal to -720', input: offsetNum, ctx: { ge: -720 },
+      }]);
+    }
+    if (offsetNum > 840) {
+      return validationError(c, [{
+        type: 'less_than_equal', loc: ['query', 'tz_offset_minutes'],
+        msg: 'Input should be less than or equal to 840', input: offsetNum, ctx: { le: 840 },
+      }]);
+    }
+  }
   let usageTz;
   try {
     usageTz = parseUsageTimezone(c.req.query('time_zone'), c.req.query('tz_offset_minutes'));
@@ -1813,7 +2018,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
 
   for (const b of dedup.values()) {
     let spent = 0;
-    if (b.category_sync_id) {
+    if ((b.budget_type || 'total') === 'category' && b.category_sync_id) {
       // 子分类展开：查找所有子分类（用 parent_sync_id 匹配，与原版 _expand_category_to_children 对齐）
       const categorySyncIds: string[] = [b.category_sync_id];
       const children = await db
@@ -1861,8 +2066,8 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
     if (JSON.stringify(cursorBefore) !== JSON.stringify(cursorAfter)) estimate = null;
     return c.json({
       items,
-      period_start: periodStart.toISOString(),
-      period_end: periodEnd.toISOString(),
+      period_start: toPydanticUtcIso(periodStart),
+      period_end: toPydanticUtcIso(periodEnd),
       recurring_reserve: estimate ? estimate.total : null,
       recurring_reserve_items: estimate ? estimate.items : null,
     });
@@ -1903,7 +2108,7 @@ readRouter.get('/exchange-rate-overrides', async (c) => {
     base_currency: r.base_currency,
     quote_currency: r.quote_currency,
     rate: r.rate,
-    updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : null, // 对齐上游 _utc_iso
+    updated_at: r.updated_at ? toUtcIso(r.updated_at) : null, // 对齐上游 _utc_iso
   })));
 });
 
@@ -1958,9 +2163,9 @@ readRouter.get('/exchange-rates', async (c) => {
       base: b,
       rate_date: cached.rate_date,
       source: cached.source,
-      fetched_at: cached.fetched_at,
+      fetched_at: toUtcIso(cached.fetched_at),
       stale: false,
-      rates: parsePayload(cached.payload_json),
+      rates: Object.fromEntries(Object.entries(parsePayload(cached.payload_json)).map(([k, v]) => [k, String(v)])),
     });
   }
 
@@ -1973,7 +2178,7 @@ readRouter.get('/exchange-rates', async (c) => {
       base: b,
       rate_date: snap.rate_date,
       source: snap.source,
-      fetched_at: snap.fetched_at,
+      fetched_at: toUtcIso(snap.fetched_at),
       stale: false,
       rates: Object.fromEntries(Object.entries(snap.rates).map(([k, v]) => [k, String(v)])),
     });
@@ -1984,7 +2189,7 @@ readRouter.get('/exchange-rates', async (c) => {
         base: b,
         rate_date: cached.rate_date,
         source: cached.source,
-        fetched_at: cached.fetched_at,
+        fetched_at: toUtcIso(cached.fetched_at),
         stale: true,
         // 缓存里存的是数值（对齐上游 fetcher），对外仍按字符串输出
         rates: Object.fromEntries(Object.entries(parsePayload(cached.payload_json)).map(([k, v]) => [k, String(v)])),
@@ -2041,8 +2246,12 @@ readRouter.get('/workspace/attachments', async (c) => {
     }]);
   }
   const categorySyncId = c.req.query('category_sync_id') ?? null;
-  const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
-  const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
+  const includeChildrenParsed = parseQueryBool(c, 'include_children', true);
+  if (includeChildrenParsed instanceof Response) return includeChildrenParsed;
+  const includeChildren = includeChildrenParsed;
+  const directOnlyParsed = parseQueryBool(c, 'direct_only', false);
+  if (directOnlyParsed instanceof Response) return directOnlyParsed;
+  const directOnly = directOnlyParsed;
   const dateFromParsed = parseQueryDateTime(c, 'date_from');
   if (dateFromParsed instanceof Response) return dateFromParsed;
   const dateFrom = dateFromParsed;
@@ -2054,15 +2263,14 @@ readRouter.get('/workspace/attachments', async (c) => {
     const raw = c.req.query(name);
     if (raw === undefined) return def;
     const trimmed = raw.trim();
-    const parsed = Number(trimmed);
-    if (!trimmed || !Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    if (!/^[+-]?\d+$/.test(trimmed)) {
       return validationError(c, [{
         type: 'int_parsing', loc: ['query', name],
         msg: 'Input should be a valid integer, unable to parse string as an integer',
         input: raw,
       }]);
     }
-    return parsed;
+    return Number(trimmed);
   };
   const limitParsed = parseIntQuery('limit', 40);
   if (limitParsed instanceof Response) return limitParsed;
@@ -2138,8 +2346,9 @@ readRouter.get('/workspace/attachments', async (c) => {
     try { atts = JSON.parse(tx.attachments_json); } catch { continue; }
     if (!Array.isArray(atts)) continue;
     atts.forEach((raw, index) => {
-      if (!raw || typeof raw !== 'object') return;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
       const att = raw as Record<string, unknown>;
+      if (att.fileName === undefined || att.fileName === null) return;
       const cloudFileId = typeof att.cloudFileId === 'string' && att.cloudFileId.trim() ? att.cloudFileId.trim() : null;
       const originalName = typeof att.originalName === 'string' ? att.originalName : null;
       const fileName = typeof att.fileName === 'string' ? att.fileName : null;
@@ -2152,7 +2361,7 @@ readRouter.get('/workspace/attachments', async (c) => {
         file_name: fileName,
         sync_id: tx.sync_id,
         ledger_external_id: ledger!.external_id,
-        happened_at: tx.happened_at,
+        happened_at: toPydanticUtcIso(tx.happened_at) as string,
         note: tx.note,
         category_name: tx.category_name,
         category_sync_id: tx.category_sync_id,
@@ -2214,13 +2423,17 @@ readRouter.get('/workspace/attachments', async (c) => {
 
   // 按 file_key 去重分组，取最近 happened_at
   const byKey = new Map<string, GalleryRef>();
+  const refMs = (v: string): number => {
+    const ms = parseFilterTime(v);
+    return ms === null ? 0 : ms;
+  };
   for (const r of filtered) {
     const existing = byKey.get(r.file_key);
-    if (!existing || r.happened_at > existing.happened_at) byKey.set(r.file_key, r);
+    if (!existing || refMs(r.happened_at) > refMs(existing.happened_at)) byKey.set(r.file_key, r);
   }
   const keys = [...byKey.keys()].sort((a, b) => {
-    const ha = byKey.get(a)!.happened_at;
-    const hb = byKey.get(b)!.happened_at;
+    const ha = refMs(byKey.get(a)!.happened_at);
+    const hb = refMs(byKey.get(b)!.happened_at);
     return ha === hb ? (a < b ? -1 : a > b ? 1 : 0) : (ha < hb ? 1 : -1);
   });
   const total = keys.length;
@@ -2262,7 +2475,7 @@ readRouter.get('/workspace/attachments', async (c) => {
         tx_type: r.tx_type,
         currency_code: r.currency_code,
         native_amount: r.native_amount,
-        happened_at: r.happened_at,
+        happened_at: toPydanticUtcIso(r.happened_at) as string,
       });
     }
     const file = head.cloud_file_id ? stored.get(head.cloud_file_id) : undefined;

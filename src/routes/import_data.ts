@@ -38,6 +38,7 @@ import { serverLogger } from '../lib/logger';
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
+import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 
 function nowUtc(): string { return new Date().toISOString(); }
 
@@ -579,7 +580,7 @@ importRouter.post('/upload', async (c) => {
   }
 
   const token = `imp_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Math.floor(Date.now() / 1000) * 1000 + 30 * 60 * 1000).toISOString();
 
   const session: ImportSession = {
     token, userId, fileName,
@@ -636,7 +637,7 @@ importRouter.post('/upload', async (c) => {
 
   return c.json({
     import_token: token,
-    expires_at: expiresAt,
+    expires_at: toPydanticUtcIso(expiresAt) ?? expiresAt,
     source_format: importData.sourceFormat,
     headers: importData.headers,
     suggested_mapping: mappingToPayload(importData.suggestedMapping),
@@ -731,7 +732,7 @@ importRouter.post('/:token/preview', importJsonValidator(ImportPreviewSchema), a
   return c.json({
     import_token: token,
     // 对齐上游 _expires_at_for：preview 每次返回 now + 30min（内部 TTL 仍从 upload 起算）
-    expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    expires_at: toPydanticUtcIso(new Date(Date.now() + 30 * 60 * 1000)) as string,
     source_format: session.data.sourceFormat,
     headers: session.data.headers,
     suggested_mapping: mappingToPayload(session.data.suggestedMapping),
@@ -1255,6 +1256,22 @@ importRouter.post('/:token/execute', async (c) => {
           // 清理失败时至少保留 done 状态，preview/execute 仍会拒绝复用 token
           try { await saveSession(c.env, userId, session); } catch { /* ignore */ }
         }
+
+        // 对齐上游：commit 后广播 sync_change 给账本 owner
+        try {
+          const wsPayload = {
+            type: 'sync_change',
+            ledgerId: ledger.external_id,
+            serverTimestamp: toPythonUtcIso(new Date()),
+          };
+          const doId = c.env.BEECOUNT_DO.idFromName(`ws-${ledger.user_id}`);
+          const doStub = c.env.BEECOUNT_DO.get(doId);
+          await doStub.fetch(new Request('https://dummy/broadcast', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: JSON.stringify(wsPayload) }),
+          }));
+        } catch { /* broadcast best-effort */ }
 
         sendEvent('complete', {
           created_tx_count: imported,

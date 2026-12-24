@@ -19,6 +19,10 @@ const TABLES = `
   CREATE TABLE ledger_members (
     ledger_id TEXT, user_id TEXT, role TEXT, PRIMARY KEY (ledger_id, user_id)
   );
+  CREATE TABLE sync_changes (
+    change_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, entity_type TEXT,
+    entity_sync_id TEXT, action TEXT, payload_json TEXT, updated_at TEXT, scope TEXT
+  );
   CREATE TABLE user_category_projection (
     sync_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, kind TEXT,
     parent_sync_id TEXT, PRIMARY KEY (user_id, sync_id)

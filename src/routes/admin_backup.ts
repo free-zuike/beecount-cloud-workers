@@ -35,8 +35,10 @@ import { getFirstEnabledS3Config } from './sys_config';
 import { signS3Request } from '../lib/s3';
 import { performBackupFanOut, calculateNextRun, validateCronExpression, resolveAliasRemote, downloadBackupFile } from '../services/backup-executor';
 import { refreshAccessToken, listOAuth2Files } from '../lib/oauth2-storage';
-import { insertAuditLog } from '../lib/audit';
-import { httpError } from '../lib/http-error';
+import { insertAuditLog, insertAuditRecord } from '../lib/audit';
+import { httpError, validationError } from '../lib/http-error';
+import { requireAnyScopes } from '../middleware/scope';
+import { toPydanticUtcIso } from '../lib/datetime';
 
 /**
  * �?FastAPI 兼容错误格式�?zValidator 包装
@@ -86,6 +88,128 @@ function safeParseConfig(summary: string | null | undefined): Record<string, any
       return {};
     }
   }
+}
+
+const REMOTE_ALLOWED_FIELDS: Record<string, Set<string>> = {
+  s3: new Set(['provider', 'access_key_id', 'secret_access_key', 'region', 'endpoint', 'bucket']),
+  b2: new Set(['account', 'key', 'bucket']),
+  drive: new Set(['client_id', 'client_secret', 'scope', 'token', 'root_folder_id']),
+  onedrive: new Set(['client_id', 'client_secret', 'token', 'drive_id', 'drive_type']),
+  dropbox: new Set(['client_id', 'client_secret', 'token']),
+  webdav: new Set(['url', 'vendor', 'user', 'pass']),
+  sftp: new Set(['host', 'user', 'pass', 'port', 'key_file']),
+  ftp: new Set(['host', 'user', 'pass', 'port']),
+  alias: new Set(['remote']),
+  local: new Set(),
+};
+const REMOTE_SENSITIVE_FIELDS = new Set([
+  'secret_access_key', 'key', 'client_secret', 'token', 'pass', 'password',
+]);
+const REMOTE_AGE_PASSPHRASE_KEY = 'age_passphrase';
+
+function normalizeS3Endpoint(endpoint: string): string {
+  if (!endpoint) return endpoint;
+  const trimmed = endpoint.trim();
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    const protocolEnd = trimmed.indexOf('://') + 3;
+    const slashAfterHost = trimmed.indexOf('/', protocolEnd);
+    if (slashAfterHost > 0) return trimmed.slice(0, slashAfterHost);
+  }
+  return trimmed;
+}
+
+function splitRemoteConfig(
+  backendType: string, config: Record<string, unknown>,
+): { nonSensitive: Record<string, unknown>; sensitive: Record<string, unknown> } {
+  const allowed = REMOTE_ALLOWED_FIELDS[backendType] ?? new Set<string>();
+  const nonSensitive: Record<string, unknown> = {};
+  const sensitive: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(config)) {
+    if (!allowed.has(key)) continue;
+    let clean = typeof raw === 'string' ? raw.trim() : raw;
+    if (!clean) continue;
+    if (backendType === 's3' && key === 'endpoint' && typeof clean === 'string') {
+      clean = normalizeS3Endpoint(clean);
+    }
+    if (REMOTE_SENSITIVE_FIELDS.has(key)) sensitive[key] = clean;
+    else nonSensitive[key] = clean;
+  }
+  const provider = nonSensitive.provider;
+  if (backendType === 's3' && (provider === 'Cloudflare' || provider === 'Other') && !nonSensitive.region) {
+    nonSensitive.region = 'auto';
+  }
+  return { nonSensitive, sensitive };
+}
+
+function sanitizeRemoteSummary(
+  backendType: string, config: Record<string, unknown>,
+): Record<string, unknown> {
+  const allowed = REMOTE_ALLOWED_FIELDS[backendType] ?? new Set<string>();
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(config)) {
+    if (key === '_secrets') continue;
+    if (!allowed.has(key)) continue;
+    out[key] = REMOTE_SENSITIVE_FIELDS.has(key) ? '******' : value;
+  }
+  return out;
+}
+
+function buildRemoteOut(row: {
+  id: string | number;
+  name: string;
+  backend_type: string;
+  config_summary: string | null;
+  encrypted: number;
+  last_test_at: string | null;
+  last_test_ok: number | null;
+  last_test_error: string | null;
+  created_at: string;
+}) {
+  const raw = safeParseConfig(row.config_summary);
+  const summary = { ...raw };
+  delete summary._secrets;
+  return {
+    id: Number(row.id),
+    name: row.name,
+    backend_type: row.backend_type,
+    encrypted: Boolean(row.encrypted),
+    config_summary: summary,
+    last_test_at: toPydanticUtcIso(row.last_test_at),
+    last_test_ok: row.last_test_ok === null || row.last_test_ok === undefined ? null : Boolean(row.last_test_ok),
+    last_test_error: row.last_test_error,
+    created_at: toPydanticUtcIso(row.created_at),
+  };
+}
+
+async function buildScheduleOut(db: D1Database, row: {
+  id: string | number;
+  name: string;
+  cron_expr: string;
+  retention_days: number | null;
+  include_attachments: number;
+  enabled: number;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_run_status: string | null;
+  created_at: string;
+}) {
+  const m2m = await db
+    .prepare('SELECT remote_id FROM backup_schedule_remotes WHERE schedule_id = ? ORDER BY sort_order ASC')
+    .bind(String(row.id))
+    .all<{ remote_id: number }>();
+  return {
+    id: Number(row.id),
+    name: row.name,
+    cron_expr: row.cron_expr,
+    retention_days: row.retention_days ?? 30,
+    include_attachments: Boolean(row.include_attachments),
+    enabled: Boolean(row.enabled),
+    next_run_at: toPydanticUtcIso(row.next_run_at),
+    last_run_at: toPydanticUtcIso(row.last_run_at),
+    last_run_status: row.last_run_status,
+    remote_ids: m2m.results.map((m) => Number(m.remote_id)),
+    created_at: toPydanticUtcIso(row.created_at),
+  };
 }
 
 // ===========================
@@ -194,6 +318,122 @@ async function resolveScheduleRemoteIds(db: D1Database, scheduleId: number | str
     .bind(schedIdStr)
     .all<{ remote_id: number }>();
   return m2m.results.map(r => r.remote_id);
+}
+
+/** 对齐上游 admin_backup._build_run_out / _status_to_out 的响应字段与时间格式。 */
+async function buildRunTargetsOut(db: D1Database, runId: number | string): Promise<Array<Record<string, unknown>>> {
+  let targetRows: Array<Record<string, any>> = [];
+  try {
+    const res = await db
+      .prepare(
+        `SELECT id, remote_id, status, started_at, finished_at, bytes_transferred, error_message
+         FROM backup_run_targets WHERE run_id = ? ORDER BY id ASC`,
+      )
+      .bind(String(runId))
+      .all<Record<string, any>>();
+    targetRows = res.results ?? [];
+  } catch {
+    targetRows = [];
+  }
+  const remoteIds = Array.from(new Set(
+    targetRows.map((t) => t.remote_id).filter((v) => v !== null && v !== undefined).map(String),
+  ));
+  const remoteNames = new Map<string, string>();
+  if (remoteIds.length > 0) {
+    try {
+      const placeholders = remoteIds.map(() => '?').join(',');
+      const remoteRes = await db
+        .prepare(`SELECT id, name FROM backup_remotes WHERE id IN (${placeholders})`)
+        .bind(...remoteIds)
+        .all<{ id: number | string; name: string }>();
+      for (const r of remoteRes.results ?? []) remoteNames.set(String(r.id), r.name);
+    } catch { /* legacy schema */ }
+  }
+  return targetRows.map((t) => ({
+    id: Number(t.id),
+    remote_id: Number(t.remote_id),
+    remote_name: remoteNames.get(String(t.remote_id)) ?? null,
+    status: t.status,
+    started_at: toPydanticUtcIso(t.started_at) ?? null,
+    finished_at: toPydanticUtcIso(t.finished_at) ?? null,
+    bytes_transferred: t.bytes_transferred ?? null,
+    error_message: t.error_message ?? null,
+  }));
+}
+
+async function buildRunOut(
+  db: D1Database,
+  row: Record<string, any>,
+  scheduleNameOverride?: string | null,
+): Promise<Record<string, unknown>> {
+  let scheduleName: string | null = scheduleNameOverride ?? null;
+  if (scheduleName === undefined || (scheduleName === null && row.schedule_id !== null && row.schedule_id !== undefined)) {
+    try {
+      const sched = await db
+        .prepare('SELECT name FROM backup_schedules WHERE id = ?')
+        .bind(String(row.schedule_id))
+        .first<{ name: string }>();
+      scheduleName = sched?.name ?? null;
+    } catch {
+      scheduleName = null;
+    }
+  }
+  return {
+    id: Number(row.id),
+    schedule_id: row.schedule_id === null || row.schedule_id === undefined ? null : Number(row.schedule_id),
+    schedule_name: scheduleName,
+    started_at: toPydanticUtcIso(row.started_at) ?? null,
+    finished_at: toPydanticUtcIso(row.finished_at) ?? null,
+    status: row.status,
+    backup_filename: row.backup_filename ?? null,
+    bytes_total: row.bytes_total ?? null,
+    error_message: row.error_message ?? null,
+    log_text: row.log_text ?? null,
+    targets: await buildRunTargetsOut(db, row.id),
+  };
+}
+
+async function buildRestoreOut(db: D1Database, row: Record<string, any>): Promise<Record<string, unknown>> {
+  let runData: { bytes_total: number | null; backup_filename: string | null } | null = null;
+  try {
+    runData = await db
+      .prepare('SELECT bytes_total, backup_filename FROM backup_runs WHERE id = ?')
+      .bind(String(row.run_id))
+      .first<{ bytes_total: number | null; backup_filename: string | null }>();
+  } catch { /* ignore */ }
+  let sourceRemoteId: number | null = null;
+  let sourceRemoteName: string | null = null;
+  try {
+    const target = await db
+      .prepare(
+        `SELECT t.remote_id, r.name FROM backup_run_targets t
+         LEFT JOIN backup_remotes r ON t.remote_id = r.id
+         WHERE t.run_id = ? ORDER BY t.id ASC LIMIT 1`,
+      )
+      .bind(String(row.run_id))
+      .first<{ remote_id: number; name: string | null }>();
+    if (target) {
+      sourceRemoteId = Number(target.remote_id);
+      sourceRemoteName = target.name ?? null;
+    }
+  } catch { /* ignore */ }
+  const rawStatus = String(row.status ?? 'unknown');
+  const phase = rawStatus === 'preparing' ? 'downloading' : rawStatus;
+  const bytesTotal = runData?.bytes_total ?? null;
+  const active = phase === 'downloading' || phase === 'extracting';
+  return {
+    run_id: Number(row.run_id),
+    phase,
+    started_at: toPydanticUtcIso(row.created_at) ?? null,
+    finished_at: toPydanticUtcIso(row.finished_at) ?? null,
+    bytes_total: bytesTotal,
+    bytes_downloaded: active ? 0 : (phase === 'done' ? bytesTotal : null),
+    error_message: row.error_message ?? null,
+    extracted_path: phase === 'done' ? (row.extracted_path ?? null) : null,
+    source_remote_id: sourceRemoteId,
+    source_remote_name: sourceRemoteName,
+    backup_filename: runData?.backup_filename ?? null,
+  };
 }
 
 /** 全量覆盖 schedule 的 remote 关联（对齐原版：先删旧映射再加新）。
@@ -322,20 +562,17 @@ async function testS3Connection(
 // ===========================
 
 const RemoteCreateSchema = z.object({
-  name: z.string().min(1).max(64),
+  name: z.string().min(1).max(64).regex(/^[A-Za-z0-9_\-]+$/),
   backend_type: z.string().min(1).max(32),
-  config: z.record(z.any()),
-  encrypted: z.boolean().optional(),
-  age_passphrase: z.string().optional().nullable(),
-  encryption_password: z.string().optional().nullable(),
+  config: z.record(z.string()).default({}),
+  encrypted: z.boolean().default(false),
+  age_passphrase: z.string().nullable().optional(),
 });
 
 const RemoteUpdateSchema = z.object({
-  name: z.string().min(1).max(64).optional(),
-  config: z.record(z.string()).optional(),
-  encrypted: z.boolean().optional(),
-  age_passphrase: z.string().optional().nullable(),
-  encryption_password: z.string().optional().nullable(),
+  config: z.record(z.string()).nullable().optional(),
+  encrypted: z.boolean().nullable().optional(),
+  age_passphrase: z.string().nullable().optional(),
 });
 
 const RemoteTestSchema = z.object({
@@ -343,24 +580,23 @@ const RemoteTestSchema = z.object({
   config: z.record(z.any()),
 });
 
+const remoteIdInt = z.union([z.number().int(), z.string().regex(/^[+-]?\d+$/).transform(Number)]);
 const ScheduleCreateSchema = z.object({
-  name: z.string().min(1).max(64),
+  name: z.string().min(1).max(128),
   cron_expr: z.string().min(1).max(64),
-  retention_days: z.number().int().min(1).max(365).optional(),
-  enabled: z.boolean().optional(),
-  remote_ids: z.array(z.union([z.string(), z.number()])).optional().default([]),
-  include_attachments: z.boolean().optional().default(true),
-  timezone_offset: z.number().optional(),
+  retention_days: z.number().int().min(1).max(3650).default(30),
+  include_attachments: z.boolean().default(true),
+  enabled: z.boolean().default(true),
+  remote_ids: z.array(remoteIdInt).min(1),
 });
 
 const ScheduleUpdateSchema = z.object({
-  name: z.string().min(1).max(64).optional(),
-  cron_expr: z.string().min(1).max(64).optional(),
-  retention_days: z.number().int().min(1).max(365).optional(),
-  enabled: z.boolean().optional(),
-  remote_ids: z.array(z.union([z.string(), z.number()])).optional(),
-  include_attachments: z.boolean().optional(),
-  timezone_offset: z.number().optional(),
+  name: z.string().min(1).max(128).nullable().optional(),
+  cron_expr: z.string().min(1).max(64).nullable().optional(),
+  retention_days: z.number().int().min(1).max(3650).nullable().optional(),
+  include_attachments: z.boolean().nullable().optional(),
+  enabled: z.boolean().nullable().optional(),
+  remote_ids: z.array(remoteIdInt).nullable().optional(),
 });
 
 type Bindings = {
@@ -417,7 +653,7 @@ const requireAdmin: MiddlewareHandler<{ Bindings: Bindings; Variables: Variables
     .first<{ is_admin: number }>();
 
   if (!user || !user.is_admin) {
-    return httpError(c, 403, 'Forbidden');
+    return httpError(c, 403, 'Admin required');
   }
 
   await next();
@@ -577,116 +813,21 @@ backupRouter.get('/diagnose-s3', async (c) => {
 backupRouter.get('/remotes', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-
-  try {
-    const rows = await db
-      .prepare(
-        `SELECT id, name, backend_type, config_summary, encrypted, 
-               last_test_at, last_test_ok, last_test_error, 
-               created_at, updated_at
-         FROM backup_remotes
-         WHERE user_id = ?
-         ORDER BY created_at DESC`
-      )
-      .bind(userId)
-      .all<{
-        id: string;
-        name: string;
-        backend_type: string;
-        config_summary: string;
-        encrypted: number;
-        last_test_at: string | null;
-        last_test_ok: number | null;
-        last_test_error: string | null;
-        created_at: string;
-        updated_at: string;
-      }>();
-
-    const remotes = (rows.results || []).map((row) => {
-      let config: Record<string, string> = {};
-      try {
-        config = safeParseConfig(row.config_summary);
-      } catch {}
-      const maskedConfig: Record<string, string> = {};
-      for (const [key, value] of Object.entries(config)) {
-        if (String(key).toLowerCase().includes('pass') || String(key).toLowerCase().includes('secret')) {
-          maskedConfig[key] = value ? '***' : '';
-        } else {
-          maskedConfig[key] = String(value);
-        }
-      }
-
-      return {
-        id: Number(row.id),
-        name: row.name,
-        backend_type: row.backend_type,
-        config: maskedConfig,
-        config_summary: maskedConfig,
-        encrypted: Boolean(row.encrypted),
-        last_test_at: row.last_test_at,
-        last_test_ok: row.last_test_ok === null ? null : Boolean(row.last_test_ok),
-        last_test_error: row.last_test_error,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-      };
-    });
-
-    return c.json(remotes);
-  } catch (error) {
-    // 如果查询失败，尝试不查询新字段再试一�?
-    try {
-      const rows = await db
-        .prepare(
-          `SELECT id, name, backend_type, config_summary, encrypted, created_at, updated_at
-           FROM backup_remotes
-           WHERE user_id = ?
-           ORDER BY created_at DESC`
-        )
-        .bind(userId)
-        .all<{
-          id: string;
-          name: string;
-          backend_type: string;
-          config_summary: string;
-          encrypted: number;
-          created_at: string;
-          updated_at: string;
-        }>();
-
-      const remotes = (rows.results || []).map((row) => {
-        let config: Record<string, string> = {};
-        try {
-          config = safeParseConfig(row.config_summary);
-        } catch {}
-        const maskedConfig: Record<string, string> = {};
-        for (const [key, value] of Object.entries(config)) {
-          if (String(key).toLowerCase().includes('pass') || String(key).toLowerCase().includes('secret')) {
-            maskedConfig[key] = value ? '***' : '';
-          } else {
-            maskedConfig[key] = String(value);
-          }
-        }
-
-        return {
-          id: Number(row.id),
-          name: row.name,
-          backend_type: row.backend_type,
-          config_summary: maskedConfig,
-          encrypted: Boolean(row.encrypted),
-          last_test_at: null,
-          last_test_ok: null,
-          last_test_error: null,
-          created_at: row.created_at,
-          updated_at: row.updated_at,
-        };
-      });
-
-      return c.json(remotes);
-    } catch (fallbackError) {
-      serverLogger.error('app', 'Error fetching backup_remotes (fallback also failed):', fallbackError);
-      return httpError(c, 500, String(fallbackError));
-    }
-  }
+  const rows = await db
+    .prepare(
+      `SELECT id, name, backend_type, config_summary, encrypted,
+              last_test_at, last_test_ok, last_test_error, created_at
+       FROM backup_remotes
+       WHERE user_id = ?
+       ORDER BY id ASC`,
+    )
+    .bind(userId)
+    .all<{
+      id: string; name: string; backend_type: string; config_summary: string | null;
+      encrypted: number; last_test_at: string | null; last_test_ok: number | null;
+      last_test_error: string | null; created_at: string;
+    }>();
+  return c.json((rows.results || []).map(buildRemoteOut));
 });
 
 /**
@@ -695,42 +836,68 @@ backupRouter.get('/remotes', async (c) => {
 backupRouter.post('/remotes', apiValidator('json', RemoteCreateSchema), async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  const req = c.req.valid('json');
-  const serverNow = nowUtc();
+  const req = c.req.valid('json') as {
+    name: string; backend_type: string; config: Record<string, string>;
+    encrypted: boolean; age_passphrase?: string | null;
+  };
 
-  const configJson = JSON.stringify({
-    ...req.config,
-    ...(req.age_passphrase ? { age_passphrase: req.age_passphrase } : {}),
-    ...(req.encryption_password ? { encryption_password: req.encryption_password } : {})
-  });
+  if (!REMOTE_ALLOWED_FIELDS[req.backend_type] && req.backend_type !== 'crypt') {
+    return httpError(c, 400, `unsupported backend_type: ${req.backend_type}`);
+  }
+  if (req.backend_type === 's3' || req.backend_type === 'b2') {
+    const bucket = String(req.config.bucket ?? '').trim();
+    if (!bucket) return httpError(c, 400, 'bucket is required for s3/b2 backends');
+  }
+  const existing = await db
+    .prepare('SELECT id FROM backup_remotes WHERE user_id = ? AND name = ?')
+    .bind(userId, req.name)
+    .first();
+  if (existing) return httpError(c, 409, 'remote name exists');
+
+  const { sensitive } = splitRemoteConfig(req.backend_type, req.config);
+  const secrets: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(sensitive)) {
+    if (!v) continue;
+    secrets[k] = typeof v === 'string' ? v.trim() : v;
+  }
+  if (req.encrypted) {
+    const passphrase = String(req.age_passphrase ?? '').trim();
+    if (!passphrase) return httpError(c, 400, 'age_passphrase is required when encrypted=True');
+    secrets[REMOTE_AGE_PASSPHRASE_KEY] = passphrase;
+  }
+  const summary = sanitizeRemoteSummary(req.backend_type, req.config);
+  summary._secrets = secrets;
+  const serverNow = new Date().toISOString();
 
   const result = await db
     .prepare(
       `INSERT INTO backup_remotes (user_id, name, backend_type, config_summary, encrypted, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
-      userId,
-      req.name,
-      req.backend_type,
-      configJson,
-      req.encrypted ? 1 : 0,
-      serverNow,
-      serverNow
+      userId, req.name, req.backend_type, JSON.stringify(summary),
+      req.encrypted ? 1 : 0, serverNow, serverNow,
     )
     .run();
+  const remoteId = Number(result.meta.last_row_id);
 
-  const remoteId = result.meta.last_row_id as number;
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_remote_create',
+    metadata: { remoteId, name: req.name, backend: req.backend_type },
+  });
 
-  return c.json({
-    id: Number(remoteId),
-    name: req.name,
-    backend_type: req.backend_type,
-    config: req.config,
-    encrypted: req.encrypted ?? false,
-    created_at: serverNow,
-    updated_at: serverNow,
-  }, 201);
+  const row = await db.prepare(
+    `SELECT id, name, backend_type, config_summary, encrypted,
+            last_test_at, last_test_ok, last_test_error, created_at
+     FROM backup_remotes WHERE id = ? AND user_id = ?`,
+  ).bind(String(remoteId), userId).first<{
+    id: string; name: string; backend_type: string; config_summary: string | null;
+    encrypted: number; last_test_at: string | null; last_test_ok: number | null;
+    last_test_error: string | null; created_at: string;
+  }>();
+  if (!row) return httpError(c, 500, 'remote not found after create');
+  return c.json(buildRemoteOut(row), 201);
 });
 
 /**
@@ -740,84 +907,76 @@ backupRouter.patch('/remotes/:id', apiValidator('json', RemoteUpdateSchema), asy
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
-  const req = c.req.valid('json');
-  const serverNow = nowUtc();
-
-  const existing = await db
-    .prepare('SELECT id FROM backup_remotes WHERE id = ? AND user_id = ?')
-    .bind(remoteId, userId)
-    .first();
-
-  const remote = await db.prepare(`SELECT id, name, backend_type, config_summary, encrypted FROM backup_remotes WHERE id = ? AND user_id = ?`).bind(remoteId, userId).first<{ id: number; name: string; backend_type: string; config_summary: string; encrypted: number }>();
-  if (!remote) return httpError(c, 404, 'remote not found');
-
-  // 清理旧记录中可能的错误字段（�?R2 类型的多�?bucket�?
-  let configToSave: Record<string, string> = {};
-  if (req.config !== undefined) {
-    configToSave = { ...req.config };
-  } else {
-    configToSave = safeParseConfig(remote.config_summary);
-    // 如果�?R2 类型且含�?bucket 字段，删除它（R2 �?binding 获取�?
-    if (remote.backend_type === 'r2' && configToSave.bucket) {
-      delete configToSave.bucket;
-    }
+  if (!/^[+-]?\d+$/.test(remoteId.trim())) {
+    return validationError(c, [{ type: 'int_parsing', loc: ['path', 'remote_id'], msg: 'Input should be a valid integer, unable to parse string as an integer', input: remoteId }]);
   }
-  
-  if (req.age_passphrase != null) {
-    configToSave.age_passphrase = req.age_passphrase;
-  } else if (remote.backend_type === 'r2') {
-    // R2 保留原有�?age_passphrase 不删�?
-  }
-  
-  // 只有�?config 有变化时才更�?config_summary 字段
-  const originalConfig = safeParseConfig(remote.config_summary)
-  const configHasChanged = JSON.stringify(configToSave) !== JSON.stringify(originalConfig);
-
-  const updates: string[] = ['name = ?', 'updated_at = ?'];
-  const params: unknown[] = [req.name || remote.name, serverNow];
-
-  if (configHasChanged) {
-    updates.push('config_summary = ?');
-    params.push(JSON.stringify(configToSave));
-  }
-
-  if (req.encrypted !== undefined) {
-    updates.push('encrypted = ?');
-    params.push(req.encrypted ? 1 : 0);
-  }
-
-  params.push(remoteId, userId);
-
-  await db
-    .prepare(`UPDATE backup_remotes SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`)
-    .bind(...params)
-    .run();
-
-  const updated = await db
-    .prepare(
-      `SELECT id, name, backend_type, config_summary, encrypted, created_at, updated_at
-       FROM backup_remotes WHERE id = ? AND user_id = ?`
-    )
+  const req = c.req.valid('json') as {
+    config?: Record<string, string> | null; encrypted?: boolean | null; age_passphrase?: string | null;
+  };
+  const remote = await db
+    .prepare(`SELECT id, name, backend_type, config_summary, encrypted,
+                     last_test_at, last_test_ok, last_test_error, created_at
+              FROM backup_remotes WHERE id = ? AND user_id = ?`)
     .bind(remoteId, userId)
     .first<{
-      id: string;
-      name: string;
-      backend_type: string;
-      config_summary: string;
-      encrypted: number;
-      created_at: string;
-      updated_at: string;
+      id: string; name: string; backend_type: string; config_summary: string | null;
+      encrypted: number; last_test_at: string | null; last_test_ok: number | null;
+      last_test_error: string | null; created_at: string;
     }>();
+  if (!remote) return httpError(c, 404, 'remote not found');
 
-  return c.json({
-    id: updated ? String(updated.id) : '',
-    name: updated?.name,
-    backend_type: updated?.backend_type,
-    config: updated?.config_summary ? safeParseConfig(updated.config_summary) : {},
-    encrypted: Boolean(updated?.encrypted),
-    created_at: updated?.created_at,
-    updated_at: updated?.updated_at,
+  const stored = safeParseConfig(remote.config_summary);
+  const cfg: Record<string, unknown> = { ...stored };
+  const rawSecrets = cfg._secrets;
+  const secrets: Record<string, unknown> = rawSecrets && typeof rawSecrets === 'object' && !Array.isArray(rawSecrets)
+    ? { ...(rawSecrets as Record<string, unknown>) } : {};
+  delete cfg._secrets;
+
+  if (req.config !== null && req.config !== undefined) {
+    const { nonSensitive, sensitive } = splitRemoteConfig(remote.backend_type, req.config);
+    Object.assign(cfg, nonSensitive);
+    for (const [k, v] of Object.entries(sensitive)) {
+      if (!v) continue;
+      secrets[k] = typeof v === 'string' ? v.trim() : v;
+    }
+  }
+  if (req.age_passphrase !== null && req.age_passphrase !== undefined) {
+    const passphrase = req.age_passphrase.trim();
+    if (passphrase) secrets[REMOTE_AGE_PASSPHRASE_KEY] = passphrase;
+    else delete secrets[REMOTE_AGE_PASSPHRASE_KEY];
+  }
+  let encrypted = Boolean(remote.encrypted);
+  if (req.encrypted !== null && req.encrypted !== undefined) {
+    const willBeEncrypted = Boolean(req.encrypted);
+    if (willBeEncrypted && !secrets[REMOTE_AGE_PASSPHRASE_KEY]) {
+      return httpError(c, 400, 'age_passphrase is required when encrypted=True');
+    }
+    encrypted = willBeEncrypted;
+  }
+  const summary = sanitizeRemoteSummary(remote.backend_type, cfg);
+  summary._secrets = secrets;
+  const serverNow = new Date().toISOString();
+  await db.prepare(
+    `UPDATE backup_remotes SET config_summary = ?, encrypted = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+  ).bind(JSON.stringify(summary), encrypted ? 1 : 0, serverNow, remoteId, userId).run();
+
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_remote_update',
+    metadata: { remoteId: Number(remote.id) },
   });
+
+  const updated = await db.prepare(
+    `SELECT id, name, backend_type, config_summary, encrypted,
+            last_test_at, last_test_ok, last_test_error, created_at
+     FROM backup_remotes WHERE id = ? AND user_id = ?`,
+  ).bind(remoteId, userId).first<{
+    id: string; name: string; backend_type: string; config_summary: string | null;
+    encrypted: number; last_test_at: string | null; last_test_ok: number | null;
+    last_test_error: string | null; created_at: string;
+  }>();
+  if (!updated) return httpError(c, 500, 'remote not found after update');
+  return c.json(buildRemoteOut(updated));
 });
 
 /**
@@ -827,17 +986,12 @@ backupRouter.delete('/remotes/:id', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
-
-  const existing = await db
-    .prepare('SELECT id FROM backup_remotes WHERE id = ? AND user_id = ?')
+  const remote = await db
+    .prepare('SELECT id, name FROM backup_remotes WHERE id = ? AND user_id = ?')
     .bind(remoteId, userId)
-    .first();
+    .first<{ id: number; name: string }>();
+  if (!remote) return httpError(c, 404, 'remote not found');
 
-  if (!existing) {
-    return httpError(c, 404, 'remote not found');
-  }
-
-  // 检查是否绑定定时任务（与原版对齐：绑定中的远端不可删除�?
   const boundSchedules = await db
     .prepare('SELECT schedule_id FROM backup_schedule_remotes WHERE remote_id = ? LIMIT 1')
     .bind(remoteId)
@@ -845,10 +999,13 @@ backupRouter.delete('/remotes/:id', async (c) => {
   if (boundSchedules) {
     return httpError(c, 409, 'remote is referenced by schedule(s); detach them first');
   }
-
   await db.prepare('DELETE FROM backup_remotes WHERE id = ? AND user_id = ?').bind(remoteId, userId).run();
-
-  return c.json({ success: true });
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_remote_delete',
+    metadata: { remoteId: Number(remote.id), name: remote.name },
+  });
+  return new Response(null, { status: 204 });
 });
 
 /**
@@ -858,39 +1015,47 @@ backupRouter.get('/remotes/:id/reveal', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
-
   const remote = await db
     .prepare(
-      `SELECT id, name, backend_type, config_summary, encrypted, created_at, updated_at
-       FROM backup_remotes WHERE id = ? AND user_id = ?`
+      `SELECT id, name, backend_type, config_summary, encrypted
+       FROM backup_remotes WHERE id = ? AND user_id = ?`,
     )
     .bind(remoteId, userId)
     .first<{
-      id: string;
-      name: string;
-      backend_type: string;
-      config_summary: string;
-      encrypted: number;
-      created_at: string;
-      updated_at: string;
+      id: string; name: string; backend_type: string; config_summary: string | null; encrypted: number;
     }>();
+  if (!remote) return httpError(c, 404, 'remote not found');
 
-  if (!remote) {
-    return httpError(c, 404, 'remote not found');
+  const cfg = safeParseConfig(remote.config_summary);
+  const rawSecrets = cfg._secrets;
+  const secrets: Record<string, unknown> = rawSecrets && typeof rawSecrets === 'object' && !Array.isArray(rawSecrets)
+    ? { ...(rawSecrets as Record<string, unknown>) } : {};
+  delete cfg._secrets;
+  const outConfig: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cfg)) {
+    if (k.startsWith('_') || REMOTE_SENSITIVE_FIELDS.has(k)) continue;
+    outConfig[k] = v === null || v === undefined ? '' : String(v);
   }
-
-  await insertAuditLog({
-    db, userId, action: 'backup_remote_reveal', entityType: 'backup_remote',
-    details: { remote_id: remoteId, remote_name: remote.name, backend_type: remote.backend_type },
+  let agePassphrase = '';
+  for (const [k, v] of Object.entries(secrets)) {
+    if (k === REMOTE_AGE_PASSPHRASE_KEY) {
+      agePassphrase = String(v ?? '');
+    } else {
+      outConfig[k] = String(v ?? '');
+    }
+  }
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_remote_reveal',
+    metadata: { remoteId: Number(remote.id), name: remote.name },
   });
   return c.json({
     id: Number(remote.id),
     name: remote.name,
     backend_type: remote.backend_type,
-    config: safeParseConfig(remote.config_summary),
     encrypted: Boolean(remote.encrypted),
-    created_at: remote.created_at,
-    updated_at: remote.updated_at,
+    config: outConfig,
+    age_passphrase: agePassphrase,
   });
 });
 
@@ -1156,12 +1321,16 @@ backupRouter.post('/remotes/:id/test', async (c) => {
       serverLogger.info('app', 'Could not update backup_remotes test status (table may not have the new columns yet)', dbError);
     }
 
-    return c.json(testResult);
+    return c.json({
+      ok: testResult.ok,
+      error: testResult.ok ? null : testResult.message,
+      listing: (testResult as any).listing ?? null,
+    });
   } catch (error) {
     return c.json({
       ok: false,
-      backend_type: remote.backend_type,
-      message: error instanceof Error ? error.message : 'Unknown error',
+      error: error instanceof Error ? error.message : 'Unknown error',
+      listing: null,
     }, 500);
   }
 });
@@ -1249,93 +1418,26 @@ backupRouter.post('/remotes/test', apiValidator('json', RemoteTestSchema), async
  */
 backupRouter.get('/schedules', async (c) => {
   const db = c.env.DB;
-
-  let rows;
-  try {
-    // 先尝试查询带所有新字段的版�?
-    rows = await db
-      .prepare(
-        `SELECT s.id, s.name, s.cron_expr,
-                s.retention_days, s.include_attachments, s.enabled, s.created_at, s.updated_at,
-                s.next_run_at, s.last_run_at, s.last_run_status
-         FROM backup_schedules s
-         ORDER BY s.created_at DESC`
-      )
-      .all<{
-        id: string;
-        name: string;
-        user_id: string;
-        cron_expr: string;
-        retention_days: number | null;
-        include_attachments: number;
-        enabled: number;
-        created_at: string;
-        updated_at: string;
-        next_run_at: string | null;
-        last_run_at: string | null;
-        last_run_status: string | null;
-      }>();
-  } catch (error) {
-    // 如果失败，回退到查询旧字段版本
-    serverLogger.info('src.routers.admin', '[Backup] Falling back to query without timezone_offset');
-    rows = await db
-      .prepare(
-        `SELECT s.id, s.name, s.cron_expr,
-                s.retention_days, s.include_attachments, s.enabled, s.created_at, s.updated_at
-         FROM backup_schedules s
-         ORDER BY s.created_at DESC`
-      )
-      .all<{
-        id: string;
-        name: string;
-        user_id: string;
-        cron_expr: string;
-        retention_days: number | null;
-        include_attachments: number;
-        enabled: number;
-        created_at: string;
-        updated_at: string;
-      }>();
+  const userId = c.get('userId');
+  const rows = await db
+    .prepare(
+      `SELECT id, name, cron_expr, retention_days, include_attachments, enabled,
+              next_run_at, last_run_at, last_run_status, created_at
+       FROM backup_schedules
+       WHERE user_id = ?
+       ORDER BY id ASC`,
+    )
+    .bind(userId)
+    .all<{
+      id: string; name: string; cron_expr: string; retention_days: number | null;
+      include_attachments: number; enabled: number; next_run_at: string | null;
+      last_run_at: string | null; last_run_status: string | null; created_at: string;
+    }>();
+  const out = [];
+  for (const row of rows.results || []) {
+    out.push(await buildScheduleOut(db, row));
   }
-
-  // 批量预取所有 schedule 的 M2M remote 映射（对齐原版 _build_schedule_out）
-  const scheduleIds = rows.results.map(r => String(r.id));
-  const m2mBySchedule = new Map<string, Array<string | number>>();
-  if (scheduleIds.length > 0) {
-    const placeholders = scheduleIds.map(() => '?').join(',');
-    const m2m = await db
-      .prepare(`SELECT schedule_id, remote_id FROM backup_schedule_remotes WHERE schedule_id IN (${placeholders}) ORDER BY sort_order ASC`)
-      .bind(...scheduleIds)
-      .all<{ schedule_id: number; remote_id: number }>();
-    for (const row of m2m.results) {
-      const sid = String(row.schedule_id);
-      if (!m2mBySchedule.has(sid)) m2mBySchedule.set(sid, []);
-      m2mBySchedule.get(sid)!.push(row.remote_id);
-    }
-  }
-
-  const schedules = rows.results.map((row) => {
-    // remote_ids 统一从 M2M 表读（对齐原版）；统一转 number 便于前端严格相等判断
-    const m2mIds = m2mBySchedule.get(String(row.id));
-    const parsedRemoteIds: number[] = m2mIds ? m2mIds.map(Number).filter((n) => !Number.isNaN(n)) : [];
-    return {
-      id: Number(row.id),
-      name: row.name,
-      cron_expr: row.cron_expr,
-      retention_days: row.retention_days ?? 30,
-      include_attachments: Boolean(row.include_attachments),
-      enabled: Boolean(row.enabled),
-      timezone_offset: 0, // 调度不再存时区，统一走 system_settings
-      next_run_at: (row as any).next_run_at,
-      last_run_at: (row as any).last_run_at,
-      last_run_status: (row as any).last_run_status,
-      remote_ids: parsedRemoteIds,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-    };
-  });
-
-  return c.json(schedules);
+  return c.json(out);
 });
 
 /**
@@ -1343,76 +1445,73 @@ backupRouter.get('/schedules', async (c) => {
  */
 backupRouter.post('/schedules', apiValidator('json', ScheduleCreateSchema), async (c) => {
   const db = c.env.DB;
-  const req = c.req.valid('json');
-  const serverNow = nowUtc();
+  const req = c.req.valid('json') as {
+    name: string; cron_expr: string; retention_days: number;
+    include_attachments: boolean; enabled: boolean; remote_ids: number[];
+  };
   const userId = c.get('userId');
-  
-  // 获取时区偏移：优先使用请求中的值，否则从系统设置获�?
-  let timezoneOffset = req.timezone_offset;
-  if (timezoneOffset === undefined || timezoneOffset === null) {
-    try {
-      const sysSetting = await db.prepare('SELECT timezone_offset FROM system_settings WHERE id = ?')
-        .bind('default').first<{ timezone_offset: number }>();
-      if (sysSetting) {
-        timezoneOffset = sysSetting.timezone_offset;
-        serverLogger.info('src.routers.admin', `[Backup] Using timezone from system_settings: ${timezoneOffset}`);
-      }
-    } catch (e) {
-      // 表可能不存在，忽�?
-    }
-  }
-  
-  // 验证 cron 表达式（与原版 CronTrigger 对齐）
+  const serverNow = new Date().toISOString();
+
   const cronCheck = validateCronExpression(req.cron_expr);
   if (!cronCheck.valid) {
-    // 对齐原版：detail=f"invalid cron: {exc}" → envelope message 带 invalid cron 前缀
     return httpError(c, 400, `invalid cron: ${cronCheck.error}`);
   }
 
-  // 计算首次运行时间（使用系统时区）
+  const remoteIds = req.remote_ids.map(Number);
+  if (remoteIds.length > 0) {
+    const ph = remoteIds.map(() => '?').join(',');
+    const rs = await db
+      .prepare(`SELECT id FROM backup_remotes WHERE user_id = ? AND id IN (${ph})`)
+      .bind(userId, ...remoteIds)
+      .all<{ id: number }>();
+    const found = new Set(rs.results.map((r) => Number(r.id)));
+    const missing = remoteIds.filter((rid) => !found.has(rid));
+    if (missing.length > 0) {
+      return httpError(c, 400, `remote ids not found: [${missing.join(', ')}]`);
+    }
+  }
+
+  let timezoneOffset = 0;
+  try {
+    const sysSetting = await db.prepare('SELECT timezone_offset FROM system_settings WHERE id = ?')
+      .bind('default').first<{ timezone_offset: number }>();
+    if (sysSetting) timezoneOffset = sysSetting.timezone_offset;
+  } catch { /* ignore */ }
   const nextRunAt = calculateNextRun(req.cron_expr, timezoneOffset ?? 0);
 
-  // 插入调度（对齐原版：remote 关联走 backup_schedule_remotes M2M）
   const insertResult = await db
     .prepare(
       `INSERT INTO backup_schedules
        (name, user_id, cron_expr, retention_days, include_attachments, enabled, next_run_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
-      req.name,
-      userId,
-      req.cron_expr,
-      req.retention_days ?? 30,
-      req.include_attachments !== false ? 1 : 0,
-      req.enabled !== false ? 1 : 0,
-      nextRunAt,
-      serverNow,
-      serverNow
+      req.name, userId, req.cron_expr, req.retention_days,
+      req.include_attachments ? 1 : 0, req.enabled ? 1 : 0,
+      nextRunAt, serverNow, serverNow,
     )
     .run();
-
-  const scheduleId = insertResult.meta.last_row_id as number;
-
-  // schedule ↔ remote 多对多（对齐原版 BackupScheduleRemote）
-  if (req.remote_ids && req.remote_ids.length > 0) {
-    await replaceScheduleRemotes(db, scheduleId, req.remote_ids);
+  const scheduleId = Number(insertResult.meta.last_row_id);
+  if (remoteIds.length > 0) {
+    await replaceScheduleRemotes(db, scheduleId, remoteIds);
   }
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_schedule_create',
+    metadata: { scheduleId, name: req.name, remotes: remoteIds },
+  });
 
-  return c.json({
-    id: scheduleId,
-    name: req.name,
-    cron_expr: req.cron_expr,
-    retention_days: req.retention_days ?? 30,
-    include_attachments: req.include_attachments ?? true,
-    enabled: req.enabled ?? true,
-    timezone_offset: timezoneOffset ?? 0,
-    next_run_at: nextRunAt,
-    last_run_at: null,
-    last_run_status: null,
-    remote_ids: (req.remote_ids || []).map(Number).filter((n) => !Number.isNaN(n)),
-    created_at: serverNow,
-  }, 201);
+  const row = await db.prepare(
+    `SELECT id, name, cron_expr, retention_days, include_attachments, enabled,
+            next_run_at, last_run_at, last_run_status, created_at
+     FROM backup_schedules WHERE id = ?`,
+  ).bind(String(scheduleId)).first<{
+    id: string; name: string; cron_expr: string; retention_days: number | null;
+    include_attachments: number; enabled: number; next_run_at: string | null;
+    last_run_at: string | null; last_run_status: string | null; created_at: string;
+  }>();
+  if (!row) return httpError(c, 500, 'schedule not found after create');
+  return c.json(await buildScheduleOut(db, row), 201);
 });
 
 /**
@@ -1429,126 +1528,101 @@ backupRouter.post('/schedules', apiValidator('json', ScheduleCreateSchema), asyn
 backupRouter.patch('/schedules/:id', apiValidator('json', ScheduleUpdateSchema), async (c) => {
   const db = c.env.DB;
   const scheduleId = c.req.param('id');
-  const req = c.req.valid('json');
-  const serverNow = nowUtc();
-
+  const userId = c.get('userId');
+  const req = c.req.valid('json') as {
+    name?: string | null; cron_expr?: string | null; retention_days?: number | null;
+    include_attachments?: boolean | null; enabled?: boolean | null; remote_ids?: number[] | null;
+  };
+  const serverNow = new Date().toISOString();
   const existing = await db
     .prepare('SELECT id, enabled, cron_expr, user_id FROM backup_schedules WHERE id = ?')
     .bind(scheduleId)
     .first<{ id: number; enabled: number | boolean; cron_expr: string; user_id: string }>();
-
-  if (!existing) {
+  if (!existing || existing.user_id !== userId) {
     return httpError(c, 404, 'schedule not found');
   }
 
-  // 解析时区偏移（调度不存时区，统一从 system_settings 读取）
-  let timezoneOffset = 0;
-  try {
-    const sysSetting = await db
-      .prepare('SELECT timezone_offset FROM system_settings WHERE id = ?')
-      .bind('default')
-      .first<{ timezone_offset: number }>();
-    if (sysSetting) {
-      timezoneOffset = sysSetting.timezone_offset;
-    }
-  } catch { /* ignore */ }
-
-  const updates: string[] = ['updated_at = ?'];
-  const params: (string | number | null)[] = [serverNow];
-
-  // 对齐上游 0024：启用或改 cron 时刷新生效边界（通知中心据此判断是否已过期）
-  const enabling = req.enabled === true && !existing.enabled;
-  const changingCron = req.cron_expr !== undefined && req.cron_expr !== existing.cron_expr;
-  if (enabling || changingCron) {
-    updates.push('cron_effective_at = ?');
-    params.push(serverNow);
-  }
-
-  if (req.name !== undefined) {
-    updates.push('name = ?');
-    params.push(req.name);
-  }
-
-  if (req.remote_ids !== undefined) {
-    // M2M 全量覆盖（对齐原版）；helper 内部会同步写 remote_ids JSON 列兼容旧数据
-    await replaceScheduleRemotes(db, scheduleId, req.remote_ids);
-  }
-
-  if (req.cron_expr !== undefined) {
+  if (req.cron_expr !== undefined && req.cron_expr !== null) {
     const cronCheck = validateCronExpression(req.cron_expr);
-    if (!cronCheck.valid) {
-      // 对齐原版：detail=f"invalid cron: {exc}" → envelope message 带 invalid cron 前缀
-      return httpError(c, 400, `invalid cron: ${cronCheck.error}`);
-    }
-    updates.push('cron_expr = ?');
-    params.push(req.cron_expr);
-    // 更新 cron 表达式时重新计算下次运行时间（使用时区偏移）
-    const nextRunAt = calculateNextRun(req.cron_expr, timezoneOffset ?? 0);
-    updates.push('next_run_at = ?');
-    params.push(nextRunAt);
+    if (!cronCheck.valid) return httpError(c, 400, `invalid cron: ${cronCheck.error}`);
   }
-
-  if (req.timezone_offset !== undefined) {
-    // 调度不再存 per-schedule 时区（对齐原版），忽略该字段
-  }
-
-  if (req.retention_days !== undefined) {
-    updates.push('retention_days = ?');
-    params.push(req.retention_days);
-  }
-
-  if (req.include_attachments !== undefined) {
-    updates.push('include_attachments = ?');
-    params.push(req.include_attachments ? 1 : 0);
-  }
-
-  if (req.enabled !== undefined) {
-    updates.push('enabled = ?');
-    params.push(req.enabled ? 1 : 0);
-    // 如果启用了，也重新计算下次运行时�?
-    if (req.enabled) {
-      const existingSchedule = await db
-        .prepare('SELECT cron_expr FROM backup_schedules WHERE id = ?')
-        .bind(scheduleId)
-        .first<{ cron_expr: string }>();
-      
-      if (existingSchedule) {
-        const cronToUse = req.cron_expr || existingSchedule.cron_expr;
-        const nextRunAt = calculateNextRun(cronToUse, timezoneOffset ?? 0);
-        updates.push('next_run_at = ?');
-        params.push(nextRunAt);
+  let remoteIds: number[] | null = null;
+  if (req.remote_ids !== undefined && req.remote_ids !== null) {
+    remoteIds = req.remote_ids.map(Number);
+    if (remoteIds.length > 0) {
+      const ph = remoteIds.map(() => '?').join(',');
+      const rs = await db
+        .prepare(`SELECT id FROM backup_remotes WHERE user_id = ? AND id IN (${ph})`)
+        .bind(userId, ...remoteIds)
+        .all<{ id: number }>();
+      const found = new Set(rs.results.map((r) => Number(r.id)));
+      const missing = remoteIds.filter((rid) => !found.has(rid));
+      if (missing.length > 0) {
+        return httpError(c, 400, `remote ids not found: [${missing.join(', ')}]`);
       }
     }
   }
 
-  params.push(scheduleId);
-
-  // 尝试执行更新，如�?timezone_offset 不存在则移除它再重试
+  let timezoneOffset = 0;
   try {
-    await db
-      .prepare(`UPDATE backup_schedules SET ${updates.join(', ')} WHERE id = ?`)
-      .bind(...params)
-      .run();
-  } catch (error) {
-    // 如果错误是关�?timezone_offset 列不存在，则移除该字段重�?
-    const errorStr = String(error);
-    if (errorStr.includes('timezone_offset') && req.timezone_offset !== undefined) {
-      serverLogger.info('src.routers.admin', '[Backup] Retrying update without timezone_offset');
-      // 移除 timezone_offset 相关的更�?
-      const filteredUpdates = updates.filter(u => !u.includes('timezone_offset'));
-      const filteredParams = params.filter((_, i) => i < params.length - 1);
-      filteredParams.push(scheduleId);
-      
-      await db
-        .prepare(`UPDATE backup_schedules SET ${filteredUpdates.join(', ')} WHERE id = ?`)
-        .bind(...filteredParams)
-        .run();
-    } else {
-      throw error;
-    }
-  }
+    const sysSetting = await db.prepare('SELECT timezone_offset FROM system_settings WHERE id = ?')
+      .bind('default').first<{ timezone_offset: number }>();
+    if (sysSetting) timezoneOffset = sysSetting.timezone_offset;
+  } catch { /* ignore */ }
 
-  return c.json({ success: true });
+  const updates: string[] = ['updated_at = ?'];
+  const params: (string | number | null)[] = [serverNow];
+  const enabling = req.enabled === true && !existing.enabled;
+  const changingCron = req.cron_expr !== undefined && req.cron_expr !== null
+    && req.cron_expr !== existing.cron_expr;
+  if (enabling || changingCron) {
+    updates.push('cron_effective_at = ?');
+    params.push(serverNow);
+  }
+  if (req.name !== undefined && req.name !== null) {
+    updates.push('name = ?');
+    params.push(req.name);
+  }
+  if (req.cron_expr !== undefined && req.cron_expr !== null) {
+    updates.push('cron_expr = ?');
+    params.push(req.cron_expr);
+    updates.push('next_run_at = ?');
+    params.push(calculateNextRun(req.cron_expr, timezoneOffset));
+  }
+  if (req.retention_days !== undefined && req.retention_days !== null) {
+    updates.push('retention_days = ?');
+    params.push(req.retention_days);
+  }
+  if (req.include_attachments !== undefined && req.include_attachments !== null) {
+    updates.push('include_attachments = ?');
+    params.push(req.include_attachments ? 1 : 0);
+  }
+  if (req.enabled !== undefined && req.enabled !== null) {
+    updates.push('enabled = ?');
+    params.push(req.enabled ? 1 : 0);
+  }
+  params.push(scheduleId);
+  await db.prepare(`UPDATE backup_schedules SET ${updates.join(', ')} WHERE id = ?`).bind(...params).run();
+  if (remoteIds !== null) {
+    await replaceScheduleRemotes(db, scheduleId, remoteIds);
+  }
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_schedule_update',
+    metadata: { scheduleId: Number(existing.id) },
+  });
+
+  const row = await db.prepare(
+    `SELECT id, name, cron_expr, retention_days, include_attachments, enabled,
+            next_run_at, last_run_at, last_run_status, created_at
+     FROM backup_schedules WHERE id = ?`,
+  ).bind(scheduleId).first<{
+    id: string; name: string; cron_expr: string; retention_days: number | null;
+    include_attachments: number; enabled: number; next_run_at: string | null;
+    last_run_at: string | null; last_run_status: string | null; created_at: string;
+  }>();
+  if (!row) return httpError(c, 404, 'schedule not found');
+  return c.json(await buildScheduleOut(db, row));
 });
 
 /**
@@ -1557,21 +1631,20 @@ backupRouter.patch('/schedules/:id', apiValidator('json', ScheduleUpdateSchema),
 backupRouter.delete('/schedules/:id', async (c) => {
   const db = c.env.DB;
   const scheduleId = c.req.param('id');
-
+  const userId = c.get('userId');
   const existing = await db
-    .prepare('SELECT id FROM backup_schedules WHERE id = ?')
-    .bind(scheduleId)
-    .first();
-
-  if (!existing) {
-    return httpError(c, 404, 'schedule not found');
-  }
-
-  // 清理 M2M 关联（对齐原版：显式删除 schedule_remotes 行）
+    .prepare('SELECT id FROM backup_schedules WHERE id = ? AND user_id = ?')
+    .bind(scheduleId, userId)
+    .first<{ id: number }>();
+  if (!existing) return httpError(c, 404, 'schedule not found');
   await db.prepare('DELETE FROM backup_schedule_remotes WHERE schedule_id = ?').bind(scheduleId).run();
-  await db.prepare('DELETE FROM backup_schedules WHERE id = ?').bind(scheduleId).run();
-
-  return c.json({ success: true });
+  await db.prepare('DELETE FROM backup_schedules WHERE id = ? AND user_id = ?').bind(scheduleId, userId).run();
+  await insertAuditRecord(db, {
+    userId,
+    action: 'backup_schedule_delete',
+    metadata: { scheduleId: Number(existing.id) },
+  });
+  return new Response(null, { status: 204 });
 });
 
 /**
@@ -1580,84 +1653,51 @@ backupRouter.delete('/schedules/:id', async (c) => {
 backupRouter.post('/schedules/:id/run-now', async (c) => {
   const db = c.env.DB;
   const scheduleId = c.req.param('id');
-  const serverNow = nowUtc();
+  const userId = c.get('userId');
+  const serverNow = toPydanticUtcIso(new Date()) as string;
 
   const schedule = await db
     .prepare('SELECT id, name, user_id, retention_days FROM backup_schedules WHERE id = ?')
     .bind(scheduleId)
-    .first<{ id: number; name: string; user_id: string; retention_days: number | null }>();
+    .first<{ id: number | string; name: string; user_id: string; retention_days: number | null }>();
 
-  if (!schedule) {
+  if (!schedule || String(schedule.user_id) !== String(userId)) {
     return httpError(c, 404, 'schedule not found');
+  }
+
+  const remoteIds = await resolveScheduleRemoteIds(db, schedule.id);
+  if (remoteIds.length === 0) {
+    return httpError(c, 400, 'schedule has no target remotes');
   }
 
   const ledger = await db
     .prepare('SELECT id FROM ledgers WHERE user_id = ? LIMIT 1')
     .bind(schedule.user_id)
     .first<{ id: string }>();
-
   const ledgerId = ledger?.id || null;
 
-  let remoteConfigs: Array<{ remoteId: string; config: Record<string, string> }> = [];
+  const remoteConfigs: Array<{ remoteId: string; config: Record<string, string> }> = [];
   let shouldEncrypt = false;
-
-  // remote_ids 优先从 M2M 表读（对齐原版），回退 remote_ids JSON 列
-  const remoteIds = await resolveScheduleRemoteIds(db, schedule.id);
   for (const rid of remoteIds) {
     const strRid = String(rid);
     const remote = await db
       .prepare('SELECT backend_type, config_summary, encrypted FROM backup_remotes WHERE id = ?')
       .bind(strRid)
       .first<{ backend_type: string; config_summary: string; encrypted: number }>();
-
     if (remote) {
       const parsedConfig = safeParseConfig(remote.config_summary);
-      // 补充 R2 Bucket 绑定
-      if (remote.backend_type === 'r2' && c.env.R2) {
-        parsedConfig._r2Bucket = c.env.R2;
-      }
+      if (remote.backend_type === 'r2' && c.env.R2) parsedConfig._r2Bucket = c.env.R2;
       remoteConfigs.push({ remoteId: strRid, config: { backend_type: remote.backend_type, ...parsedConfig } });
       if (remote.encrypted === 1) shouldEncrypt = true;
     }
   }
 
-  // 兜底：无远端配置时尝�?sys_config S3
-  if (remoteConfigs.length === 0) {
-    try {
-      const sysConfig = await getFirstEnabledS3Config(db, c.env);
-      if (sysConfig && sysConfig.bucketName) {
-        remoteConfigs.push({
-          remoteId: 'sys_config',
-          config: {
-            backend_type: 's3',
-            endpoint: sysConfig.endpoint || 'https://s3.amazonaws.com',
-            bucket: sysConfig.bucketName,
-            access_key_id: sysConfig.accessKeyId,
-            secret_access_key: sysConfig.secretAccessKey,
-            region: sysConfig.region || 'auto',
-            savePath: sysConfig.savePath,
-          }
-        });
-      }
-    } catch {}
-  }
-
-  const remoteId = remoteConfigs[0]?.remoteId || null;
-
   const runInsertResult = await db
-    .prepare(
-      `INSERT INTO backup_runs (user_id, status, started_at)
-       VALUES (?, 'running', ?)`
-    )
+    .prepare(`INSERT INTO backup_runs (user_id, status, started_at) VALUES (?, 'running', ?)`)
     .bind(schedule.user_id, serverNow)
     .run();
-
   const runId = runInsertResult.meta.last_row_id as number;
 
-  // 原版不广�?running 状态，只在备份完成时广播最终状�?
-
-  // 后台执行备份（模仿原�?threading.Thread�?
-  // 通过 Workflow 后台执行备份（无 30s 超时限制；_r2Bucket 实例不可序列化，剔除后由 Workflow 重建）
   if (c.env.BACKUP_WORKFLOW) {
     try {
       await c.env.BACKUP_WORKFLOW.create({
@@ -1671,8 +1711,6 @@ backupRouter.post('/schedules/:id/run-now', async (c) => {
           }),
           shouldEncrypt,
           retentionDays: schedule.retention_days ?? undefined,
-          // 对齐原版：run-now 走 ad-hoc 路径（schedule_id=None）——历史显示"手动触发"，
-          // 且不更新计划的 last_run_at/last_run_status（只有 cron 更新）
           scheduleId: null,
           serverNow,
         },
@@ -1707,20 +1745,20 @@ backupRouter.post('/schedules/:id/run-now', async (c) => {
     })());
   }
 
-  // 立即返回 running 状态（与原�?202 模式一致）
+  // 对齐上游 run_schedule_now：立即返回 placeholder（真实 run 在后台创建），
+  // id=0、started_at 当前时间、targets 为空。
   return c.json({
-    id: runId,
-    schedule_id: Number(scheduleId),
+    id: 0,
+    schedule_id: Number(schedule.id),
     schedule_name: schedule.name,
-    status: 'running',
     started_at: serverNow,
     finished_at: null,
+    status: 'running',
     backup_filename: null,
     bytes_total: null,
     error_message: null,
     log_text: null,
     targets: [],
-    message: 'Backup started',
   }, 202);
 });
 
@@ -1733,127 +1771,97 @@ backupRouter.post('/schedules/:id/run-now', async (c) => {
  */
 backupRouter.get('/runs', async (c) => {
   const db = c.env.DB;
-  const limit = boundedInt(c.req.query('limit'), 50, 1, 100);
-  const offset = boundedInt(c.req.query('offset'), 0, 0, 1_000_000);
+  const userId = c.get('userId');
+  const rawScheduleId = c.req.query('schedule_id');
+  const rawLimit = c.req.query('limit');
+  const rawOffset = c.req.query('offset');
 
+  let scheduleId: number | null = null;
+  if (rawScheduleId !== undefined) {
+    if (!/^[+-]?\d+$/.test(rawScheduleId.trim())) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'schedule_id'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawScheduleId,
+      }]);
+    }
+    scheduleId = Number(rawScheduleId);
+  }
+  let limit = 50;
+  if (rawLimit !== undefined) {
+    if (!/^[+-]?\d+$/.test(rawLimit.trim())) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'limit'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
+      }]);
+    }
+    limit = Number(rawLimit);
+  }
+  let offset = 0;
+  if (rawOffset !== undefined) {
+    if (!/^[+-]?\d+$/.test(rawOffset.trim())) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'offset'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawOffset,
+      }]);
+    }
+    offset = Number(rawOffset);
+  }
+
+  const where = scheduleId === null ? 'r.user_id = ?' : 'r.user_id = ? AND r.schedule_id = ?';
+  const bindParams = scheduleId === null ? [userId] : [userId, scheduleId];
   const rows = await db
     .prepare(
-      `SELECT r.id, r.schedule_id, r.status,
-              r.started_at, r.finished_at, r.error_message, r.log_text, r.bytes_total,
-              r.backup_filename, s.name as schedule_name
+      `SELECT r.id, r.schedule_id, r.status, r.started_at, r.finished_at, r.error_message,
+              r.log_text, r.bytes_total, r.backup_filename, s.name AS schedule_name
        FROM backup_runs r
        LEFT JOIN backup_schedules s ON r.schedule_id = s.id
-       ORDER BY r.started_at DESC
-       LIMIT ? OFFSET ?`
+       WHERE ${where}
+       ORDER BY r.id DESC
+       LIMIT ? OFFSET ?`,
     )
-    .bind(limit, offset)
-    .all<{
-      id: number;
-      schedule_id: number | null;
-      status: string;
-      started_at: string;
-      finished_at: string | null;
-      error_message: string | null;
-      log_text: string | null;
-      bytes_total: number | null;
-      backup_filename: string | null;
-      schedule_name: string | null;
-    }>();
+    .bind(...bindParams, limit, offset)
+    .all<Record<string, any>>();
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) AS cnt FROM backup_runs r WHERE ${where}`)
+    .bind(...bindParams)
+    .first<{ cnt: number }>();
 
-  const totalRow = await db.prepare('SELECT COUNT(*) as cnt FROM backup_runs').first<{ cnt: number }>();
-
-  // 批量获取所�?targets（避�?N+1 查询�?
-  const runIds = rows.results.map(r => r.id);
-  let allTargets: any[] = [];
-  if (runIds.length > 0) {
-    try {
-      const placeholders = runIds.map(() => '?').join(',');
-      const targetResult = await db.prepare(
-        `SELECT t.id, t.run_id, t.remote_id, t.status, t.started_at, t.finished_at, t.bytes_transferred, t.error_message,
-                r.name as remote_name
-         FROM backup_run_targets t
-         LEFT JOIN backup_remotes r ON t.remote_id = r.id
-         WHERE t.run_id IN (${placeholders})`
-      ).bind(...runIds).all();
-      allTargets = targetResult.results || [];
-    } catch (e) {
-      serverLogger.error('src.routers.admin', '[Backup] Failed to query backup_run_targets:', (e as Error).message);
-    }
+  const items: Array<Record<string, unknown>> = [];
+  for (const row of rows.results ?? []) {
+    items.push(await buildRunOut(db, row, row.schedule_name ?? null));
   }
-
-  // �?run_id 分组 targets
-  const targetsByRun: Record<number, any[]> = {};
-  for (const t of allTargets) {
-    const runId = t.run_id;
-    if (!targetsByRun[runId]) targetsByRun[runId] = [];
-    targetsByRun[runId].push(t);
-  }
-
-  // 构建 runs 列表
-  const runs = rows.results.map(row => ({
-      id: String(row.id),
-      schedule_id: row.schedule_id ? String(row.schedule_id) : null,
-      schedule_name: row.schedule_name || null,
-      status: row.status,
-      started_at: row.started_at,
-      finished_at: row.finished_at,
-      backup_filename: row.backup_filename,
-      bytes_total: row.bytes_total,
-      error_message: row.error_message,
-      log_text: row.log_text,
-      targets: targetsByRun[row.id] || [],
-    }));
-
-  return c.json({
-    total: totalRow?.cnt ?? 0,
-    items: runs,
-  });
+  return c.json({ items, total: totalRow?.cnt ?? 0 });
 });
 
 /**
- * 获取备份运行状�?
+ * 获取备份运行状态
  */
 backupRouter.get('/runs/:id', async (c) => {
   const db = c.env.DB;
+  const userId = c.get('userId');
   const runId = c.req.param('id');
+  if (!/^[+-]?\d+$/.test(runId.trim())) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['path', 'run_id'],
+      msg: 'Input should be a valid integer, unable to parse string as an integer', input: runId,
+    }]);
+  }
 
   const row = await db
     .prepare(
-      `SELECT r.id, r.schedule_id, r.status,
-              r.started_at, r.finished_at, r.error_message, r.bytes_total,
-              r.backup_filename
+      `SELECT r.id, r.schedule_id, r.status, r.started_at, r.finished_at, r.error_message,
+              r.log_text, r.bytes_total, r.backup_filename, s.name AS schedule_name
        FROM backup_runs r
-       WHERE r.id = ?`
+       LEFT JOIN backup_schedules s ON r.schedule_id = s.id
+       WHERE r.id = ? AND r.user_id = ?`,
     )
-    .bind(runId)
-    .first<{
-      id: number;
-      schedule_id: number | null;
-      status: string;
-      started_at: string;
-      finished_at: string | null;
-      error_message: string | null;
-      bytes_total: number | null;
-      backup_filename: string | null;
-    }>();
+    .bind(runId, userId)
+    .first<Record<string, any>>();
 
   if (!row) {
     return httpError(c, 404, 'run not found');
   }
-
-  return c.json({
-    id: String(row.id),
-    schedule_id: row.schedule_id ? String(row.schedule_id) : null,
-    schedule_name: null,
-    status: row.status,
-    started_at: row.started_at,
-    finished_at: row.finished_at,
-    backup_filename: row.backup_filename,
-    bytes_total: row.bytes_total,
-    error_message: row.error_message,
-    log_text: null,
-    targets: [],
-  });
+  return c.json(await buildRunOut(db, row, row.schedule_name ?? null));
 });
 
 /**
@@ -1909,59 +1917,41 @@ backupRouter.post('/runs/:runId/prepare-restore', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
   const runId = c.req.param('runId');
-
-  // 先尝试精确匹�?
-  let run = await db
-    .prepare('SELECT * FROM backup_runs WHERE id = ? AND user_id = ?')
-    .bind(runId, userId)
-    .first();
-
-  // 兼容旧数据：user_id �?NULL 的记录，通过 schedule 匹配
-  if (!run) {
-    run = await db
-      .prepare(`SELECT r.* FROM backup_runs r 
-                LEFT JOIN backup_schedules s ON r.schedule_id = s.id 
-                WHERE r.id = ? AND (r.user_id = ? OR (r.user_id IS NULL AND s.user_id = ?))`)
-      .bind(runId, userId, userId)
-      .first();
-    
-    // 补充 user_id
-    if (run) {
-      await db.prepare('UPDATE backup_runs SET user_id = ? WHERE id = ? AND user_id IS NULL')
-        .bind(userId, runId).run();
-    }
+  if (!/^[+-]?\d+$/.test(runId.trim())) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['path', 'run_id'],
+      msg: 'Input should be a valid integer, unable to parse string as an integer', input: runId,
+    }]);
   }
 
+  const run = await db
+    .prepare('SELECT * FROM backup_runs WHERE id = ? AND user_id = ?')
+    .bind(runId, userId)
+    .first<Record<string, any>>();
   if (!run) {
     return httpError(c, 404, 'run not found');
   }
-
-  // 检查状�?
   if (run.status !== 'succeeded' && run.status !== 'partial') {
     return httpError(c, 400, `run status is ${run.status}, not eligible for restore`);
   }
 
-  // 查找�?remote 信息
-  let sourceRemoteId: number | null = null;
-  let sourceRemoteName: string | null = null;
-  try {
-    const target = await db.prepare(
-      `SELECT t.remote_id, r.name FROM backup_run_targets t 
-       LEFT JOIN backup_remotes r ON t.remote_id = r.id 
-       WHERE t.run_id = ? AND t.status = 'succeeded' LIMIT 1`
-    ).bind(runId).first<{ remote_id: number; name: string }>();
-    if (target) {
-      sourceRemoteId = target.remote_id;
-      sourceRemoteName = target.name;
-    }
-  } catch {}
+  const existing = await db
+    .prepare(
+      `SELECT id, status FROM backup_restores
+       WHERE run_id = ? AND status IN ('preparing', 'downloading', 'extracting')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(runId)
+    .first<{ id: number; status: string }>();
+  if (existing) {
+    return httpError(c, 409, 'restore for this run is already in progress');
+  }
 
-  // 清理�?run 的旧 restore 记录（避�?stuck �?preparing 状态）
+  // 清理该 run 的旧 restore 记录（对齐上游 cleanup_restore 重试语义）
   try {
-    await db.prepare('DELETE FROM backup_restores WHERE run_id = ? AND user_id = ?')
-      .bind(runId, userId).run();
+    await db.prepare('DELETE FROM backup_restores WHERE run_id = ?')
+      .bind(runId).run();
   } catch {}
-
   const restore = await db
     .prepare(
       `INSERT INTO backup_restores (user_id, run_id, status, created_at, extracted_path)
@@ -1970,22 +1960,21 @@ backupRouter.post('/runs/:runId/prepare-restore', async (c) => {
     .bind(userId, runId, `data/restore/${runId}/extracted`)
     .run();
 
-  // 返回与原版一致的格式
+  // 对齐上游 prepare_restore 的立即响应（source_remote_* 此时仍为 None）
   const restoreId = (restore as any).meta?.last_row_id;
   const restoreResult = {
     run_id: Number(runId),
     phase: 'downloading',
-    started_at: new Date().toISOString(),
+    started_at: toPydanticUtcIso(new Date()),
     finished_at: null,
-    bytes_total: run.bytes_total || null,
+    bytes_total: run.bytes_total ?? null,
     bytes_downloaded: 0,
     error_message: null,
     extracted_path: null,
-    source_remote_id: sourceRemoteId,
-    source_remote_name: sourceRemoteName,
-    backup_filename: run.backup_filename || null,
+    source_remote_id: null,
+    source_remote_name: null,
+    backup_filename: run.backup_filename ?? null,
   };
-
   // 后台下载备份�?R2（等同于原版下载到本地目录）
   const strRunId = String(runId);
 
@@ -2034,6 +2023,15 @@ backupRouter.post('/runs/:runId/prepare-restore', async (c) => {
       });
     }
   })());
+
+  try {
+    await insertAuditRecord(db, {
+      userId,
+      ledgerId: null,
+      action: 'backup_restore_prepare',
+      metadata: { runId: Number(runId) },
+    });
+  } catch { /* audit best-effort */ }
 
   return c.json(restoreResult, 202);
 });
@@ -2179,15 +2177,20 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
  */
 backupRouter.get('/restores', async (c) => {
   const db = c.env.DB;
-  const userId = c.get('userId');
-  const limit = boundedInt(c.req.query('limit'), 20, 1, 200);
-
-  const result = await db
-    .prepare('SELECT * FROM backup_restores WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
-    .bind(userId, limit)
-    .all();
-
-  return c.json({ items: result.results || [] });
+  let rows: Array<Record<string, any>> = [];
+  try {
+    const res = await db
+      .prepare('SELECT * FROM backup_restores ORDER BY created_at DESC, id DESC')
+      .all<Record<string, any>>();
+    rows = (res.results ?? []).slice().sort((a, b) => {
+      const ta = String(a.created_at ?? '');
+      const tb = String(b.created_at ?? '');
+      return tb.localeCompare(ta);
+    });
+  } catch { /* table may not exist on old schema */ }
+  const items: Array<Record<string, unknown>> = [];
+  for (const row of rows) items.push(await buildRestoreOut(db, row));
+  return c.json({ items });
 });
 
 /**
@@ -2195,68 +2198,21 @@ backupRouter.get('/restores', async (c) => {
  */
 backupRouter.get('/restores/:id', async (c) => {
   const db = c.env.DB;
-  const userId = c.get('userId');
   const runId = c.req.param('id');
-
-  // 前端传入的是 backup run ID，不�?restore record ID
-  // 兼容两种查询方式
-  let restore = await db
-    .prepare('SELECT * FROM backup_restores WHERE run_id = ? AND user_id = ?')
-    .bind(runId, userId)
-    .first<{ id: number; run_id: number; status: string; created_at: string; finished_at: string | null; error_message: string | null; extracted_path: string | null }>();
-
-  // 回退：按 restore record ID 查询
-  if (!restore) {
-    restore = await db
-      .prepare('SELECT * FROM backup_restores WHERE id = ? AND user_id = ?')
-      .bind(runId, userId)
-      .first<{ id: number; run_id: number; status: string; created_at: string; finished_at: string | null; error_message: string | null; extracted_path: string | null }>();
+  if (!/^[+-]?\d+$/.test(runId.trim())) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['path', 'run_id'],
+      msg: 'Input should be a valid integer, unable to parse string as an integer', input: runId,
+    }]);
   }
-
+  const restore = await db
+    .prepare('SELECT * FROM backup_restores WHERE run_id = ? ORDER BY id DESC LIMIT 1')
+    .bind(runId)
+    .first<Record<string, any>>();
   if (!restore) {
     return httpError(c, 404, 'restore not found');
   }
-
-  // 如果 restore 还在 preparing 状态（超过 1 分钟），标记�?done
-  if (restore.status === 'preparing') {
-    const createdAt = new Date(restore.created_at).getTime();
-    if (Date.now() - createdAt > 60000) {
-      await db.prepare(`UPDATE backup_restores SET status = 'done', finished_at = datetime('now') WHERE id = ?`)
-        .bind(restore.id).run();
-      restore.status = 'done';
-      restore.finished_at = new Date().toISOString();
-    }
-  }
-
-  // 返回与原版一致的格式 �?�?backup_runs 补充数据
-  const runData = await db.prepare(
-    `SELECT bytes_total, backup_filename FROM backup_runs WHERE id = ?`
-  ).bind(restore.run_id).first<{ bytes_total: number | null; backup_filename: string | null }>();
-
-  let sourceRemoteId: number | null = null;
-  let sourceRemoteName: string | null = null;
-  try {
-    const target = await db.prepare(
-      `SELECT t.remote_id, r.name FROM backup_run_targets t
-       LEFT JOIN backup_remotes r ON t.remote_id = r.id
-       WHERE t.run_id = ? LIMIT 1`
-    ).bind(restore.run_id).first<{ remote_id: number; name: string }>();
-    if (target) { sourceRemoteId = target.remote_id; sourceRemoteName = target.name; }
-  } catch {}
-
-  return c.json({
-    run_id: restore.run_id,
-    phase: restore.status || 'unknown',
-    started_at: restore.created_at,
-    finished_at: restore.finished_at || null,
-    bytes_total: runData?.bytes_total || null,
-    bytes_downloaded: runData?.bytes_total || null,
-    error_message: restore.error_message || null,
-    extracted_path: restore.extracted_path || `data/restore/${restore.run_id}/extracted`,
-    source_remote_id: sourceRemoteId,
-    source_remote_name: sourceRemoteName,
-    backup_filename: runData?.backup_filename || null,
-  });
+  return c.json(await buildRestoreOut(db, restore));
 });
 
 /**
@@ -2266,13 +2222,28 @@ backupRouter.delete('/restores/:id', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
   const id = c.req.param('id');
-
-  // 前端传入 restoreRun.id �?backup run ID，原版用 run_id 参数
-  await db
-    .prepare('DELETE FROM backup_restores WHERE run_id = ? AND user_id = ?')
-    .bind(id, userId)
-    .run();
-
+  if (!/^[+-]?\d+$/.test(id.trim())) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['path', 'run_id'],
+      msg: 'Input should be a valid integer, unable to parse string as an integer', input: id,
+    }]);
+  }
+  const existing = await db
+    .prepare(`SELECT id, status FROM backup_restores WHERE run_id = ? ORDER BY id DESC LIMIT 1`)
+    .bind(id)
+    .first<{ id: number; status: string }>();
+  if (existing && ['preparing', 'downloading', 'extracting'].includes(existing.status)) {
+    return httpError(c, 409, 'cannot delete a restore that is still running');
+  }
+  await db.prepare('DELETE FROM backup_restores WHERE run_id = ?').bind(id).run();
+  try {
+    await insertAuditRecord(db, {
+      userId,
+      ledgerId: null,
+      action: 'backup_restore_cleanup',
+      metadata: { runId: Number(id) },
+    });
+  } catch { /* audit best-effort */ }
   return c.body(null, 204);
 });
 
@@ -2445,10 +2416,83 @@ backupRouter.delete('/phantom-devices', async (c) => {
 
 // 两个上传端点：上游挂在 /admin/backups/*（复数，admin.py 里的历史命名；其余备份端点在
 // /admin/backup/*）。按上游 URL 注册，不提供其它别名。
+// 上游 admin.py 的 upload-db/upload-snapshot 只要求 _BACKUP_SCOPE_DEP
+// （ops_write 或 app_write），不要求管理员身份。
 export const adminBackupsRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
-adminBackupsRouter.use('/backups/*', requireAdmin);
+const backupUploadScope: MiddlewareHandler<{ Bindings: Bindings; Variables: Variables }> = async (c, next) => {
+  const denied = requireAnyScopes(c, ['ops_write'], ['app_write']);
+  if (denied) return denied;
+  await next();
+};
+adminBackupsRouter.use('/backups/upload-db', backupUploadScope);
+adminBackupsRouter.use('/backups/upload-snapshot', backupUploadScope);
+
+const BACKUP_MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+
+function safeBackupFileName(raw: string | null | undefined, fallback: string): string {
+  let candidate = raw ? raw.split('/').pop() ?? '' : '';
+  candidate = candidate.trim();
+  if (!candidate) candidate = fallback;
+  const cleaned = candidate.replace(/[^A-Za-z0-9._-]/g, '_');
+  return cleaned.slice(0, 255) || fallback;
+}
+
+function backupIsPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Python json.dumps(..., ensure_ascii=False[, sort_keys=True]) 默认分隔符 (", ", ": ")。 */
+function pyJsonDumps(value: unknown, sortKeys: boolean): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'number') return Number.isFinite(value) ? JSON.stringify(value) : 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => pyJsonDumps(v, sortKeys)).join(', ')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (sortKeys) keys.sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}: ${pyJsonDumps(obj[k], sortKeys)}`).join(', ')}}`;
+}
+
+async function findAccessibleLedgerForBackup(
+  db: D1Database, userId: string, ledgerExternalId: string,
+): Promise<{ id: string; user_id: string; external_id: string } | null> {
+  return db.prepare(
+    `SELECT l.id, l.user_id, l.external_id
+     FROM ledgers l
+     JOIN ledger_members lm ON lm.ledger_id = l.id
+     WHERE lm.user_id = ? AND l.external_id = ?
+     LIMIT 1`,
+  ).bind(userId, ledgerExternalId).first<{ id: string; user_id: string; external_id: string }>();
+}
+
+function buildArtifactOutput(row: {
+  id: string; user_id: string; ledger_external_id: string; kind: string;
+  file_name: string; content_type: string | null; checksum_sha256: string;
+  size_bytes: number; metadata_json: string | null; created_at: string;
+}) {
+  let parsed: unknown = {};
+  try { parsed = row.metadata_json ? JSON.parse(row.metadata_json) : {}; } catch { /* ignore */ }
+  const metadata = backupIsPlainObject(parsed) ? { ...parsed } : {};
+  const note = typeof metadata.note === 'string' ? metadata.note : null;
+  delete metadata.note;
+  return {
+    id: row.id,
+    ledger_id: row.ledger_external_id,
+    kind: row.kind,
+    file_name: row.file_name,
+    content_type: row.content_type,
+    checksum: row.checksum_sha256,
+    size: row.size_bytes,
+    created_at: toPydanticUtcIso(row.created_at),
+    created_by: row.user_id,
+    note,
+    metadata,
+  };
+}
+
 // ---------------------------------------------------------------------------
-// POST /admin/backups/upload-db - 上传数据库备份文�?
+// POST /admin/backups/upload-db - 上传数据库备份文件
 // ---------------------------------------------------------------------------
 
 adminBackupsRouter.post('/backups/upload-db', async (c) => {
@@ -2456,42 +2500,111 @@ adminBackupsRouter.post('/backups/upload-db', async (c) => {
   const db = c.env.DB;
   const r2 = c.env.R2;
 
-  const formData = await c.req.formData();
-  const ledgerId = formData.get('ledger_id') as string | null;
-  const file = formData.get('file') as File | null;
-  const note = formData.get('note') as string | null;
+  let formData: FormData;
+  try {
+    formData = await c.req.formData();
+  } catch {
+    return validationError(c, [{
+      type: 'missing', loc: ['body'], msg: 'Field required',
+    }]);
+  }
+  const rawLedgerId = formData.get('ledger_id');
+  if (typeof rawLedgerId !== 'string' || rawLedgerId === '') {
+    if (rawLedgerId === null) {
+      return validationError(c, [{
+        type: 'missing', loc: ['body', 'ledger_id'], msg: 'Field required',
+      }]);
+    }
+    return validationError(c, [{
+      type: 'string_type', loc: ['body', 'ledger_id'], msg: 'Input should be a valid string',
+    }]);
+  }
+  const rawFile = formData.get('file');
+  if (!rawFile || typeof rawFile === 'string' || typeof (rawFile as Blob).arrayBuffer !== 'function') {
+    return validationError(c, [{
+      type: 'missing', loc: ['body', 'file'], msg: 'Field required',
+    }]);
+  }
+  const file = rawFile as File;
 
-  if (!file) return httpError(c, 400, 'Attachment file is empty');
-  const MAX_BACKUP_UPLOAD_BYTES = 100 * 1024 * 1024;
-  if (file.size > MAX_BACKUP_UPLOAD_BYTES) {
+  const ledger = await findAccessibleLedgerForBackup(db, userId, rawLedgerId);
+  if (!ledger) {
+    return httpError(c, 404, 'Ledger not found');
+  }
+
+  const rawBuffer = await file.arrayBuffer();
+  if (rawBuffer.byteLength === 0) {
+    return httpError(c, 400, 'Backup file is empty');
+  }
+  if (rawBuffer.byteLength > BACKUP_MAX_UPLOAD_BYTES) {
     return httpError(c, 413, 'Backup upload too large');
   }
 
-  const buffer = await file.arrayBuffer();
-  const checksum = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)))
-    .map(b => b.toString(16).padStart(2, '0')).join('');
-  const fileName = file.name || `backup-${Date.now()}.db`;
-  const r2Key = `beecount/backups/${userId}/${fileName}`;
-
-  if (r2) {
-    await r2.put(r2Key, buffer, { httpMetadata: { contentType: file.type || 'application/octet-stream' } });
+  const metadataObj: Record<string, unknown> = {};
+  const rawMetadata = formData.get('metadata');
+  if (typeof rawMetadata === 'string' && rawMetadata.trim()) {
+    let parsedMeta: unknown;
+    try {
+      parsedMeta = JSON.parse(rawMetadata);
+    } catch {
+      return httpError(c, 400, 'Backup metadata must be valid JSON');
+    }
+    if (!backupIsPlainObject(parsedMeta)) {
+      return httpError(c, 400, 'Backup metadata must be a JSON object');
+    }
+    Object.assign(metadataObj, parsedMeta);
+  }
+  const rawNote = formData.get('note');
+  if (typeof rawNote === 'string' && rawNote) {
+    metadataObj.note = rawNote;
   }
 
+  const artifactId = randomUUID();
+  const fileName = safeBackupFileName(file.name || '', 'backup.sqlite3');
+  const r2Key = `beecount/backups/${ledger.external_id}/db/${artifactId}_${fileName}`;
+  const checksum = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', rawBuffer)))
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+  const contentType = file.type || null;
   const serverNow = new Date().toISOString();
-  // 对齐原版 backup_snapshots：文件元数据（kind/file_name/checksum/size）并入 snapshot_json
-  await db.prepare(`INSERT INTO backup_snapshots (user_id, ledger_id, snapshot_json, note, created_at)
-    VALUES (?, ?, ?, ?, ?)`)
-    .bind(userId, ledgerId || null, JSON.stringify({ kind: 'db', file_name: fileName, checksum, size: buffer.byteLength }), note, serverNow).run();
 
-  // 备份产物记录（对齐原版 kind=db + checksum + storage_path）
-  const artifactId = crypto.randomUUID();
-  await db.prepare(`INSERT INTO backup_artifacts
-    (id, user_id, ledger_id, kind, file_name, storage_path, content_type, checksum_sha256, size_bytes, metadata_json, created_at)
-    VALUES (?, ?, ?, 'db', ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(artifactId, userId, ledgerId || null, fileName, r2Key, file.type || null, checksum, buffer.byteLength,
-      note ? JSON.stringify({ note }) : null, serverNow).run();
+  if (r2) {
+    await r2.put(r2Key, rawBuffer, { httpMetadata: { contentType: contentType || 'application/octet-stream' } });
+  }
 
-  return c.json({ success: true, file_name: fileName, size: buffer.byteLength, checksum });
+  await db.prepare(
+    `INSERT INTO backup_artifacts
+     (id, user_id, ledger_id, kind, file_name, storage_path, content_type, checksum_sha256,
+      size_bytes, metadata_json, created_at)
+     VALUES (?, ?, ?, 'db', ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    artifactId, userId, ledger.id, fileName, r2Key, contentType, checksum,
+    rawBuffer.byteLength, JSON.stringify(metadataObj), serverNow,
+  ).run();
+
+  await insertAuditRecord(db, {
+    userId,
+    ledgerId: ledger.id,
+    action: 'backup_upload_db',
+    metadata: {
+      ledgerId: ledger.external_id,
+      artifactId,
+      size: rawBuffer.byteLength,
+    },
+  });
+
+  const payload = buildArtifactOutput({
+    id: artifactId,
+    user_id: userId,
+    ledger_external_id: ledger.external_id,
+    kind: 'db',
+    file_name: fileName,
+    content_type: contentType,
+    checksum_sha256: checksum,
+    size_bytes: rawBuffer.byteLength,
+    metadata_json: JSON.stringify(metadataObj),
+    created_at: serverNow,
+  });
+  return c.json({ ...payload, snapshot_id: null });
 });
 
 // ---------------------------------------------------------------------------
@@ -2501,41 +2614,110 @@ adminBackupsRouter.post('/backups/upload-db', async (c) => {
 const UploadSnapshotSchema = z.object({
   ledger_id: z.string(),
   payload: z.record(z.any()),
-  note: z.string().optional(),
-  metadata: z.record(z.any()).optional(),
+  note: z.string().nullable().optional(),
+  metadata: z.record(z.any()).default({}),
 });
 
 adminBackupsRouter.post('/backups/upload-snapshot', apiValidator('json', UploadSnapshotSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const r2 = c.env.R2;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as {
+    ledger_id: string;
+    payload: Record<string, unknown>;
+    note?: string | null;
+    metadata: Record<string, unknown>;
+  };
 
-  const jsonStr = JSON.stringify(req.payload);
-  const checksum = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jsonStr))))
-    .map(b => b.toString(16).padStart(2, '0')).join('');
-  const fileName = `snapshot-${Date.now()}.json`;
-  const r2Key = `beecount/backups/${userId}/${fileName}`;
-
-  if (r2) {
-    await r2.put(r2Key, new TextEncoder().encode(jsonStr), { httpMetadata: { contentType: 'application/json' } });
+  const ledger = await findAccessibleLedgerForBackup(db, userId, req.ledger_id);
+  if (!ledger) {
+    return httpError(c, 404, 'Ledger not found');
   }
 
+  const metadataObj: Record<string, unknown> = { ...(req.metadata ?? {}) };
+  if (req.note) metadataObj.note = req.note;
+
+  const content = req.payload.content;
+  let normalized: Record<string, unknown>;
+  if (typeof content === 'string' && content.trim()) {
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(content);
+    } catch {
+      return httpError(c, 400, 'Snapshot content is not valid JSON');
+    }
+    if (!backupIsPlainObject(decoded)) {
+      return httpError(c, 400, 'Snapshot content must be a JSON object');
+    }
+    normalized = { ...req.payload };
+  } else {
+    normalized = { content: pyJsonDumps(req.payload, false) };
+  }
+  const existingMeta = normalized.metadata;
+  const payloadMeta: Record<string, unknown> = backupIsPlainObject(existingMeta) ? { ...existingMeta } : {};
+  Object.assign(payloadMeta, metadataObj);
+  normalized.metadata = payloadMeta;
+
+  const payloadText = pyJsonDumps(normalized, true);
+  const payloadBytes = new TextEncoder().encode(payloadText);
+  if (payloadBytes.byteLength > BACKUP_MAX_UPLOAD_BYTES) {
+    return httpError(c, 413, 'Backup upload too large');
+  }
+
+  const artifactId = randomUUID();
+  const fileName = safeBackupFileName(`${ledger.external_id}-${artifactId}.json`, 'snapshot.json');
+  const r2Key = `beecount/backups/${ledger.external_id}/snapshot/${fileName}`;
+  const checksum = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', payloadBytes)))
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
   const serverNow = new Date().toISOString();
-  await db.prepare(`INSERT INTO backup_snapshots (user_id, ledger_id, snapshot_json, note, created_at)
-    VALUES (?, ?, ?, ?, ?)`)
-    .bind(userId, req.ledger_id, JSON.stringify({ kind: 'snapshot', file_name: fileName, checksum, size: jsonStr.length }), req.note || null, serverNow).run();
+  const snapshotId = randomUUID();
 
-  // 备份产物记录（对齐原版 kind=snapshot + checksum + storage_path）
-  const artifactId = crypto.randomUUID();
-  const metadata = { ...(req.metadata || {}), ...(req.note ? { note: req.note } : {}) };
-  await db.prepare(`INSERT INTO backup_artifacts
-    (id, user_id, ledger_id, kind, file_name, storage_path, content_type, checksum_sha256, size_bytes, metadata_json, created_at)
-    VALUES (?, ?, ?, 'snapshot', ?, ?, 'application/json', ?, ?, ?, ?)`)
-    .bind(artifactId, userId, req.ledger_id, fileName, r2Key, checksum, jsonStr.length,
-      JSON.stringify(metadata), serverNow).run();
+  if (r2) {
+    await r2.put(r2Key, payloadBytes, { httpMetadata: { contentType: 'application/json' } });
+  }
 
-  return c.json({ success: true, file_name: fileName, size: jsonStr.length, checksum });
+  await db.prepare(
+    `INSERT INTO backup_artifacts
+     (id, user_id, ledger_id, kind, file_name, storage_path, content_type, checksum_sha256,
+      size_bytes, metadata_json, created_at)
+     VALUES (?, ?, ?, 'snapshot', ?, ?, 'application/json', ?, ?, ?, ?)`,
+  ).bind(
+    artifactId, userId, ledger.id, fileName, r2Key, checksum, payloadBytes.byteLength,
+    JSON.stringify(metadataObj), serverNow,
+  ).run();
+
+  await db.prepare(
+    `INSERT INTO backup_snapshots (id, user_id, ledger_id, snapshot_json, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    snapshotId, userId, ledger.id, pyJsonDumps(normalized, false), req.note ?? null, serverNow,
+  ).run();
+
+  await insertAuditRecord(db, {
+    userId,
+    ledgerId: ledger.id,
+    action: 'backup_upload_snapshot',
+    metadata: {
+      ledgerId: ledger.external_id,
+      artifactId,
+      snapshotId,
+      size: payloadBytes.byteLength,
+    },
+  });
+
+  const payload = buildArtifactOutput({
+    id: artifactId,
+    user_id: userId,
+    ledger_external_id: ledger.external_id,
+    kind: 'snapshot',
+    file_name: fileName,
+    content_type: 'application/json',
+    checksum_sha256: checksum,
+    size_bytes: payloadBytes.byteLength,
+    metadata_json: JSON.stringify(metadataObj),
+    created_at: serverNow,
+  });
+  return c.json({ ...payload, snapshot_id: snapshotId });
 });
 
 // ============================================================================

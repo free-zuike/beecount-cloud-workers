@@ -79,6 +79,7 @@ async function gcAttachmentFile(
     fileId,
     sha256: attFile.sha256,
     scope: { userId },
+    checkCategoryIcon: true,
   });
   if (stillReferenced) return;
   if (attFile.storage_path) {

@@ -23,9 +23,11 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { randomUUID } from 'crypto';
-import { insertAuditLog } from '../lib/audit';
+import { insertAuditRecord } from '../lib/audit';
 import { idempotencyMiddleware } from '../lib/idempotency';
-import { httpError, httpErrorPayload } from '../lib/http-error';
+import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
+import { apiValidator } from '../lib/api-validator';
+import { toPydanticUtcIso } from '../lib/datetime';
 
 // ===========================
 // 辅助函数
@@ -39,20 +41,168 @@ function safeJsonStringify(obj: unknown): string {
   return JSON.stringify(obj);
 }
 
+/** Python datetime.isoformat() 风格 UTC 时间：+00:00 后缀，毫秒非 0 补 6 位微秒 */
+function toUtcIso(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().replace('Z', '+00:00');
+  const iso = d.toISOString();
+  return iso.replace(/\.(\d{3})Z$/, (_m, ms: string) =>
+    ms === '000' ? '+00:00' : `.${ms}000+00:00`,
+  );
+}
+
+function writeDeviceId(c: any): string {
+  return c.req.header('X-Device-ID') || 'web-console';
+}
+
+function toIso8601(raw: unknown): string {
+  if (raw instanceof Date) return toUtcIso(raw);
+  if (typeof raw === 'string' && raw.trim()) {
+    let value = raw.trim();
+    if (value.endsWith('Z')) value = value.slice(0, -1) + '+00:00';
+    if (!/[zZ]$/.test(value) && !/[+-]\d{2}:?\d{2}$/.test(value)) value += 'Z';
+    const d = new Date(value);
+    if (!Number.isNaN(d.getTime())) return toUtcIso(d);
+  }
+  return toUtcIso(new Date());
+}
+
+function pyFloat(raw: unknown): number {
+  if (raw == null) return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (typeof raw === 'string') {
+    const n = Number(raw.trim());
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function normalizeTxTags(raw: unknown): string | null {
+  if (raw == null) return null;
+  let parts: string[];
+  if (Array.isArray(raw)) parts = raw.map(v => String(v).trim()).filter(Boolean);
+  else if (typeof raw === 'string') parts = raw.split(',').map(v => v.trim()).filter(Boolean);
+  else return null;
+  const dedup = [...new Set(parts)];
+  return dedup.length ? dedup.join(',') : null;
+}
+
+function normalizeCamelTxAccounts(item: Record<string, any>): Record<string, any> {
+  const kind = item.txType || item.tx_type || item.type || 'expense';
+  if (kind === 'transfer') {
+    item.accountId = null;
+    item.accountName = null;
+  } else {
+    item.fromAccountId = null;
+    item.fromAccountName = null;
+    item.toAccountId = null;
+    item.toAccountName = null;
+  }
+  return item;
+}
+
+function fullTxChange(item: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { note: null, tags: '', tagIds: [], ...item };
+  return normalizeCamelTxAccounts(out);
+}
+
+/** 取写权限账本（owner/editor member，且未软删）。 */
+async function findWriteLedger(
+  db: D1Database,
+  userId: string,
+  externalId: string,
+): Promise<{ id: string; external_id: string; user_id: string | null; currency?: string | null } | null> {
+  const row = await db.prepare(
+    `SELECT l.* FROM ledgers l
+     JOIN ledger_members lm ON lm.ledger_id = l.id
+     WHERE l.external_id = ? AND lm.user_id = ? AND lm.role IN ('owner', 'editor')
+       AND NOT EXISTS (
+         SELECT 1 FROM sync_changes sc
+         WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
+           AND sc.action = 'delete'
+           AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
+                               WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
+       )`
+  ).bind(externalId, userId).first<{ id: string; external_id: string; user_id: string | null; currency?: string | null }>();
+  return row ?? null;
+}
+
+async function broadcastLedger(c: any, ledgerId: string, changeId: number, serverNow: string): Promise<void> {
+  try {
+    const db = c.env.DB as D1Database;
+    const ledger = await db.prepare('SELECT external_id FROM ledgers WHERE id = ?')
+      .bind(ledgerId).first<{ external_id: string }>();
+    if (!ledger) return;
+    const members = await db.prepare('SELECT user_id FROM ledger_members WHERE ledger_id = ?')
+      .bind(ledgerId).all<{ user_id: string }>();
+    const payload = {
+      type: 'sync_change',
+      ledgerId: ledger.external_id,
+      serverCursor: changeId,
+      serverTimestamp: serverNow,
+    };
+    for (const m of members.results ?? []) {
+      try {
+        const doId = c.env.BEECOUNT_DO.idFromName(`ws-${m.user_id}`);
+        const stub = c.env.BEECOUNT_DO.get(doId);
+        await stub.fetch(new Request('https://dummy/broadcast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: JSON.stringify(payload) }),
+        }));
+      } catch { /* ignore */ }
+      try {
+        const { getWsManager } = await import('../lib/ws-manager');
+        await getWsManager().broadcastToUser(m.user_id, payload);
+      } catch { /* ignore */ }
+    }
+  } catch { /* best-effort */ }
+}
+
+/** 无引用附件 GC（ledger scope；对齐上游 gc_orphan_attachments_for_ledger） */
+async function gcLedgerAttachments(
+  db: D1Database,
+  env: { R2?: R2Bucket },
+  ledgerId: string,
+  fileIds: Iterable<string>,
+): Promise<void> {
+  for (const rawId of fileIds) {
+    const fileId = String(rawId ?? '').trim();
+    if (!fileId) continue;
+    try {
+      const cf1 = `"cloudFileId":"${fileId}"`;
+      const cf2 = `"cloudFileId": "${fileId}"`;
+      const ref = await db.prepare(
+        `SELECT COUNT(*) AS cnt FROM read_tx_projection
+         WHERE ledger_id = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
+           OR INSTR(pending_attachment_gc_json, ?) > 0)`
+      ).bind(ledgerId, cf1, cf2, `"${fileId}":`).first<{ cnt: number }>();
+      if (ref?.cnt) continue;
+      const att = await db.prepare(
+        'SELECT id, storage_path FROM attachment_files WHERE id = ? AND ledger_id = ?'
+      ).bind(fileId, ledgerId).first<{ id: string; storage_path: string }>();
+      if (!att) continue;
+      if (att.storage_path) {
+        try { await deleteFromStorage(db, env, att.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+      }
+      await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+    } catch { /* best-effort */ }
+  }
+}
+
 // ===========================
 // Schema 定义
 // ===========================
 
 const BatchTransactionCreateSchema = z.object({
-  ledger_id: z.string().optional(),
   base_change_id: z.number().int().min(0).default(0),
   transactions: z.array(z.object({
-    tx_type: z.enum(['expense', 'income', 'transfer']).default('expense'),
+    tx_type: z.string().default('expense'),
     amount: z.number(),
     happened_at: z.string().or(z.date()),
     note: z.string().nullable().optional(),
     category_name: z.string().nullable().optional(),
-    category_kind: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
+    category_kind: z.string().nullable().optional(),
     account_name: z.string().nullable().optional(),
     from_account_name: z.string().nullable().optional(),
     to_account_name: z.string().nullable().optional(),
@@ -63,13 +213,13 @@ const BatchTransactionCreateSchema = z.object({
     tags: z.union([z.string(), z.array(z.string())]).nullable().optional(),
     tag_ids: z.array(z.string()).nullable().optional(),
     attachments: z.array(z.record(z.any())).nullable().optional(),
-    exclude_from_stats: z.boolean().nullable().optional(),
-    exclude_from_budget: z.boolean().nullable().optional(),
+    exclude_from_stats: z.boolean().default(false),
+    exclude_from_budget: z.boolean().default(false),
     currency_code: z.string().nullable().optional(),
     currencyCode: z.string().nullable().optional(),
     native_amount: z.number().nullable().optional(),
     nativeAmount: z.number().nullable().optional(),
-  })),
+  })).min(1).max(50),
   auto_ai_tag: z.boolean().default(true),
   extra_tag_name: z.string().nullable().optional(),
   attach_image_id: z.string().nullable().optional(),
@@ -78,9 +228,8 @@ const BatchTransactionCreateSchema = z.object({
 });
 
 const BatchTransactionDeleteSchema = z.object({
-  ledger_id: z.string().optional(),
   base_change_id: z.number().int().min(0).default(0),
-  tx_ids: z.array(z.string()).max(200),
+  tx_ids: z.array(z.string()).min(1).max(200),
   device_id: z.string().optional(),
 });
 
@@ -287,20 +436,27 @@ async function resolveTransactionAttachments(
 async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Response> {
   const db = c.env.DB as D1Database;
   const userId = c.get('userId') as string;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = c.req.header('X-Device-ID') || req.device_id || 'web-console';
 
-  const ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
-    .first<{ id: string; external_id: string }>();
+  const ledger = await findWriteLedger(db, userId, ledgerExternalId);
   if (!ledger) return httpError(c, 404, 'Ledger not found');
+  const ledgerUserId = ledger.user_id ?? userId;
 
-  const deviceId = req.device_id || c.req.header('X-Device-ID') || 'unknown';
-  const createdSyncIds: string[] = [];
-  let maxChangeId = 0;
+  // 先校验所有交易类型（上游 create_transaction ValueError → BATCH_TX_INVALID）
+  for (const [i, tx] of (req.transactions as Array<Record<string, any>>).entries()) {
+    const txType = String(tx.tx_type ?? 'expense');
+    if (!['expense', 'income', 'transfer'].includes(txType)) {
+      return c.json({
+        ...httpErrorPayload(400, 'write validation failed: invalid transaction type', c.req.header('cf-ray') || ''),
+        error_code: 'BATCH_TX_INVALID',
+        failed_index: i,
+      }, 400);
+    }
+  }
 
-  // B2 共享附件：consume ai_image_cache 转正式 attachment（一次性）→ 每笔 tx 挂同一份
+  // B2 共享附件：consume ai_image_cache 转正式 attachment（一次性）
   const sharedAttachment = req.attach_image_id
     ? await consumeAiImageAsAttachment(db, c.env, userId, ledger, req.attach_image_id)
     : null;
@@ -310,42 +466,9 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
   if (req.auto_ai_tag) autoTagNames.push(await resolveOrMakeAiTagName(db, userId, req.locale || 'zh'));
   if (req.extra_tag_name) autoTagNames.push(req.extra_tag_name);
 
-  // name → sync_id map（已有 tag + 需要新建的 tag 实体）
-  const tagNameToSyncId = new Map<string, string>();
-  const existingTags = await db
-    .prepare('SELECT sync_id, name FROM user_tag_projection WHERE user_id = ?')
-    .bind(userId)
-    .all<{ sync_id: string; name: string | null }>();
-  for (const t of existingTags.results) {
-    if (t.name) tagNameToSyncId.set(t.name, t.sync_id);
-  }
-
-  const neededNames = new Set<string>(autoTagNames);
-  for (const tx of req.transactions) {
-    for (const t of splitTags(tx.tags)) neededNames.add(t);
-  }
-  for (const name of neededNames) {
-    if (tagNameToSyncId.has(name)) continue;
-    const tagSyncId = newSyncId('tag');
-    // tag 是 user-global：sync_changes 用 scope='user'，投影写 user_tag_projection
-    await db.batch([
-      db.prepare(
-        `INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
-         VALUES (?, ?, 'tag', ?, 'upsert', ?, ?, ?, ?, 'user')`
-      ).bind(userId, ledger.id, tagSyncId, JSON.stringify({ syncId: tagSyncId, name }), serverNow, userId, deviceId),
-      db.prepare(
-        `INSERT OR REPLACE INTO user_tag_projection (sync_id, user_id, name, source_change_id)
-         VALUES (?, ?, ?, (SELECT last_insert_rowid()))`
-      ).bind(tagSyncId, userId, name),
-    ]);
-    tagNameToSyncId.set(name, tagSyncId);
-  }
-
-  // 对齐原版 #133：批量是「整批成功或整批失败」（原版在 snapshot 上 mutate 后一次 commit，
-  // 任一条抛错整批回滚）。这里先在写库前逐条解析 attachments，任一条不合法就整体 400
-  // （带 failed_index），避免前半段落库、后半段失败的半成品。
+  // 先校验全部 attachments，任何一条非法整批拒绝（不落 tag/tx）
   const resolvedAttachments: unknown[] = [];
-  for (const [i, tx] of req.transactions.entries()) {
+  for (const [i, tx] of (req.transactions as Array<Record<string, any>>).entries()) {
     if (tx.attachments === undefined || tx.attachments === null) {
       resolvedAttachments.push(mergeSharedAttachment(tx.attachments, sharedAttachment));
       continue;
@@ -356,8 +479,6 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      // 对齐原版 transactions_batch：detail={"error_code","message":str(exc),"failed_index"}
-      // → envelope message 为异常原文，error_code/failed_index 作为顶层额外字段
       return c.json({
         ...httpErrorPayload(400, message, c.req.header('cf-ray') || ''),
         error_code: 'BATCH_TX_INVALID',
@@ -366,83 +487,124 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
     }
   }
 
-  for (const [txIndex, tx] of req.transactions.entries()) {
+  // name → sync_id map（已有 tag + 需要新建的 tag 实体）
+  const tagNameToSyncId = new Map<string, string>();
+  const existingTags = await db
+    .prepare('SELECT sync_id, name FROM user_tag_projection WHERE user_id = ?')
+    .bind(userId)
+    .all<{ sync_id: string; name: string | null }>();
+  for (const t of existingTags.results) {
+    const n = String(t.name ?? '').trim();
+    if (n) tagNameToSyncId.set(n, t.sync_id);
+  }
+
+  const neededNames = new Set<string>(autoTagNames.map(n => String(n).trim()).filter(Boolean));
+  for (const tx of req.transactions) {
+    for (const t of splitTags(tx.tags)) {
+      const trimmed = String(t).trim();
+      if (trimmed) neededNames.add(trimmed);
+    }
+  }
+  const createdTags: Array<{ syncId: string; name: string }> = [];
+  for (const name of neededNames) {
+    if (tagNameToSyncId.has(name)) continue;
+    const tagSyncId = newSyncId('tag');
+    const tagPayload = {
+      syncId: tagSyncId,
+      name,
+      color: null,
+      createdByUserId: userId,
+      updatedByUserId: userId,
+    };
+    await db.batch([
+      db.prepare(
+        `INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
+         VALUES (?, NULL, 'tag', ?, 'upsert', ?, ?, ?, ?, 'user')`
+      ).bind(userId, tagSyncId, JSON.stringify(tagPayload), serverNow, userId, deviceId),
+      db.prepare(
+        `INSERT INTO user_tag_projection (sync_id, user_id, name, color, source_change_id)
+         VALUES (?, ?, ?, NULL, (SELECT last_insert_rowid()))`
+      ).bind(tagSyncId, userId, name),
+    ]);
+    tagNameToSyncId.set(name, tagSyncId);
+    createdTags.push({ syncId: tagSyncId, name });
+  }
+
+  const createdSyncIds: string[] = [];
+  let maxChangeId = 0;
+
+  for (const [txIndex, tx] of (req.transactions as Array<Record<string, any>>).entries()) {
     const txSyncId = newSyncId('tx');
-    const txType = tx.tx_type || 'expense';
+    const txType = String(tx.tx_type ?? 'expense');
 
-    // 确保分类存在
-    let categorySyncId: string | null = tx.category_id || null;
-    if (tx.category_name && !categorySyncId) {
-      const cat = await db
-        .prepare('SELECT sync_id FROM user_category_projection WHERE user_id = ? AND name = ? AND kind = ? LIMIT 1')
-        .bind(userId, tx.category_name, tx.category_kind || txType)
-        .first<{ sync_id: string }>();
-      if (cat) categorySyncId = cat.sync_id;
-    }
-
-    // 确保账户存在
-    let accountSyncId: string | null = tx.account_id || null;
-    if (tx.account_name && !accountSyncId) {
-      const acc = await db
-        .prepare('SELECT sync_id FROM user_account_projection WHERE user_id = ? AND name = ? LIMIT 1')
-        .bind(userId, tx.account_name)
-        .first<{ sync_id: string }>();
-      if (acc) accountSyncId = acc.sync_id;
-    }
-
-    // 与原版 transaction_normalization 对齐：按交易类型清空无效账户字段
-    // （transfer 只用 from/to；expense/income 只用一个账户），防 partial merge
-    // 恢复旧转账关联——投影与同步 payload 同口径。
-    const txAccountCols = normalizeTransactionAccounts(txType, {
-      account_sync_id: accountSyncId,
-      account_name: tx.account_name ?? null,
-      from_account_sync_id: tx.from_account_id ?? null,
-      from_account_name: tx.from_account_name ?? null,
-      to_account_sync_id: tx.to_account_id ?? null,
-      to_account_name: tx.to_account_name ?? null,
-    });
-
-    // 合并 auto tags（LLM 已识别的 tags + 自动加的 AI 记账 / 图片记账），去重保序
-    const userTags = splitTags(tx.tags);
-    const mergedTags = [...userTags, ...autoTagNames.filter(t => t && !userTags.includes(t))];
-    const tagIds = mergedTags.map(n => tagNameToSyncId.get(n)).filter((v): v is string => !!v);
-
-    const attachments = resolvedAttachments[txIndex];
-
-    const payload: Record<string, unknown> = {
+    const item: Record<string, any> = {
       syncId: txSyncId,
       type: txType,
-      amount: tx.amount,
-      happenedAt: tx.happened_at,
-      note: tx.note || null,
-      categoryId: categorySyncId,
-      categoryName: tx.category_name ?? null,
-      categoryKind: tx.category_kind ?? txType,
-      accountId: txAccountCols.account_sync_id,
-      accountName: txAccountCols.account_name,
-      fromAccountId: txAccountCols.from_account_sync_id,
-      fromAccountName: txAccountCols.from_account_name,
-      toAccountId: txAccountCols.to_account_sync_id,
-      toAccountName: txAccountCols.to_account_name,
-      // #150 full_transaction_change：显式空值（tags:''/tagIds:[]）标记 web 完整记录
-      tags: mergedTags.length ? mergedTags : '',
-      tagIds: tagIds.length ? tagIds : [],
-      attachments,
-      excludeFromStats: tx.exclude_from_stats ?? false,
-      excludeFromBudget: tx.exclude_from_budget ?? false,
-      updatedByUserId: userId,
-      createdByUserId: userId,
-      currencyCode: tx.currency_code ?? tx.currencyCode ?? null,
-      nativeAmount: tx.native_amount ?? tx.nativeAmount ?? null,
+      amount: pyFloat(tx.amount),
+      happenedAt: toIso8601(tx.happened_at),
     };
+    const currencyCode = tx.currency_code ?? tx.currencyCode;
+    const nativeAmount = tx.native_amount ?? tx.nativeAmount;
+    if (currencyCode != null) item.currencyCode = String(currencyCode).toUpperCase();
+    if (nativeAmount != null) item.nativeAmount = pyFloat(nativeAmount);
+    if (tx.note != null) item.note = String(tx.note);
+    if (tx.category_name != null) item.categoryName = String(tx.category_name);
+    if (tx.category_kind != null) item.categoryKind = String(tx.category_kind);
+    if (tx.category_id != null) item.categoryId = String(tx.category_id);
+    if (tx.account_name != null) item.accountName = String(tx.account_name);
+    if (tx.account_id != null) item.accountId = String(tx.account_id);
+    if (tx.from_account_name != null) item.fromAccountName = String(tx.from_account_name);
+    if (tx.from_account_id != null) item.fromAccountId = String(tx.from_account_id);
+    if (tx.to_account_name != null) item.toAccountName = String(tx.to_account_name);
+    if (tx.to_account_id != null) item.toAccountId = String(tx.to_account_id);
 
-    // sync_changes + projection 同事务原子写入（db.batch = SQL transaction，
-    // 任一失败整批回滚，不再需要"投影失败回删 sync_changes"的手动补偿）
+    const userTags = splitTags(tx.tags).map(t => String(t).trim()).filter(Boolean);
+    const mergedNames = [...userTags];
+    for (const t of autoTagNames) {
+      const trimmed = String(t).trim();
+      if (trimmed && !mergedNames.includes(trimmed)) mergedNames.push(trimmed);
+    }
+    const tagsCsv = normalizeTxTags(mergedNames);
+    if (tagsCsv !== null) item.tags = tagsCsv;
+    const tagIds: string[] = [];
+    for (const n of mergedNames) {
+      const sid = tagNameToSyncId.get(n);
+      if (sid && !tagIds.includes(sid)) tagIds.push(sid);
+    }
+    if (tagIds.length) item.tagIds = tagIds;
+    const attachments = resolvedAttachments[txIndex];
+    if (Array.isArray(attachments)) item.attachments = attachments;
+    item.excludeFromStats = Boolean(tx.exclude_from_stats);
+    item.excludeFromBudget = Boolean(tx.exclude_from_budget);
+    item.createdByUserId = userId;
+    item.updatedByUserId = userId;
+    normalizeCamelTxAccounts(item);
+
+    // 投影账户按名补全（#41；只在投影，不改 emitted payload）
+    const resolveAccountIdByName = async (name: unknown): Promise<string | null> => {
+      if (!name || typeof name !== 'string') return null;
+      const rows = await db.prepare(
+        'SELECT sync_id FROM user_account_projection WHERE user_id = ? AND name = ? LIMIT 2'
+      ).bind(userId, name).all<{ sync_id: string }>();
+      return rows.results.length === 1 ? rows.results[0].sync_id : null;
+    };
+    let accountSyncId = item.accountId ?? null;
+    let fromAccountSyncId = item.fromAccountId ?? null;
+    let toAccountSyncId = item.toAccountId ?? null;
+    if (!accountSyncId && item.accountName) accountSyncId = await resolveAccountIdByName(item.accountName);
+    if (!fromAccountSyncId && item.fromAccountName) fromAccountSyncId = await resolveAccountIdByName(item.fromAccountName);
+    if (!toAccountSyncId && item.toAccountName) toAccountSyncId = await resolveAccountIdByName(item.toAccountName);
+
+    const payload = fullTxChange(item);
+    const tagIdsJson = Array.isArray(item.tagIds) && item.tagIds.length ? safeJsonStringify(item.tagIds) : null;
+    const attachmentsJson = Array.isArray(item.attachments) && item.attachments.length
+      ? safeJsonStringify(item.attachments) : null;
+
     const batchResults = await db.batch([
       db.prepare(`INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
         VALUES (?, ?, 'transaction', ?, 'upsert', ?, ?, ?, ?, 'ledger')`)
-        .bind(userId, ledger.id, txSyncId, JSON.stringify(payload), serverNow, userId, deviceId),
-      db.prepare(`INSERT OR REPLACE INTO read_tx_projection
+        .bind(ledgerUserId, ledger.id, txSyncId, safeJsonStringify(payload), serverNow, userId, deviceId),
+      db.prepare(`INSERT INTO read_tx_projection
           (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
            category_sync_id, category_name, category_kind,
            account_sync_id, account_name,
@@ -452,35 +614,47 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
            exclude_from_stats, exclude_from_budget,
            created_by_user_id, last_edited_by_user_id,
            currency_code, native_amount)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()),
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT last_insert_rowid()),
           ?, ?, ?, ?, ?, ?)`)
-        .bind(ledger.id, txSyncId, userId, txType, tx.amount, tx.happened_at, tx.note || null,
-          categorySyncId, tx.category_name || null, tx.category_kind || null,
-          txAccountCols.account_sync_id, txAccountCols.account_name,
-          txAccountCols.from_account_sync_id, txAccountCols.from_account_name,
-          txAccountCols.to_account_sync_id, txAccountCols.to_account_name,
-          mergedTags.length ? mergedTags.join(',') : null,
-          tagIds.length ? safeJsonStringify(tagIds) : null,
-          attachments ? safeJsonStringify(attachments) : null,
-          0,
-          tx.exclude_from_stats != null ? (tx.exclude_from_stats ? 1 : 0) : null,
-          tx.exclude_from_budget != null ? (tx.exclude_from_budget ? 1 : 0) : null,
+        .bind(ledger.id, txSyncId, ledgerUserId, txType, item.amount, item.happenedAt,
+          item.note ?? null,
+          item.categoryId ?? null, item.categoryName ?? null, item.categoryKind ?? null,
+          accountSyncId, item.accountName ?? null,
+          fromAccountSyncId, item.fromAccountName ?? null,
+          toAccountSyncId, item.toAccountName ?? null,
+          item.tags ?? null,
+          tagIdsJson,
+          attachmentsJson,
+          item.excludeFromStats ? 1 : 0,
+          item.excludeFromBudget ? 1 : 0,
           userId, userId,
-          tx.currency_code ?? tx.currencyCode ?? null,
-          tx.native_amount ?? tx.nativeAmount ?? null,),
+          item.currencyCode ?? null,
+          item.nativeAmount ?? null),
     ]);
 
     const changeId = batchResults[0].meta.last_row_id as number;
     maxChangeId = Math.max(maxChangeId, changeId);
-
     createdSyncIds.push(txSyncId);
   }
 
+  await insertAuditRecord(db, {
+    userId,
+    ledgerId: ledger.id,
+    action: 'web_tx_batch_create',
+    metadata: {
+      ledgerId: ledger.external_id, baseChangeId: req.base_change_id || 0,
+      newChangeId: maxChangeId, createdCount: createdSyncIds.length,
+      createdIds: createdSyncIds,
+      attachmentFileId: sharedAttachment?.cloudFileId ?? null,
+      autoTagNames: autoTagNames,
+    },
+  });
+
   return c.json({
-    ledger_id: ledgerExternalId,
+    ledger_id: ledger.external_id,
     base_change_id: req.base_change_id || 0,
     new_change_id: maxChangeId,
-    server_timestamp: serverNow,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     created_sync_ids: createdSyncIds,
     attachment_id: sharedAttachment?.cloudFileId ?? null,
   });
@@ -495,111 +669,131 @@ const batchDeleteHandler = async (c: any) => {
   serverLogger.info('app', '[BATCH] batchDeleteHandler matched, url:', c.req.url);
   const userId = c.get('userId');
   const db = c.env.DB as D1Database;
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
+  const deviceId = writeDeviceId(c);
 
-  const ledgerIdParam = c.req.param('ledgerId') ?? req.ledger_id;
-  let ledgerId: string | null = null;
+  const ledgerExternalId = c.req.param('ledgerId');
+  if (!ledgerExternalId) return httpError(c, 404, 'Ledger not found');
+  const ledger = await findWriteLedger(db, userId, ledgerExternalId);
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
+  const ledgerUserId = ledger.user_id ?? userId;
 
-  if (ledgerIdParam) {
-    const ledger = await db
-      .prepare('SELECT id FROM ledgers WHERE user_id = ? AND external_id = ?')
-      .bind(userId, ledgerIdParam)
-      .first();
-
-    if (ledger) {
-      ledgerId = (ledger as { id: string }).id;
-    }
-  } else {
-    const defaultLedger = await db
-      .prepare('SELECT id FROM ledgers WHERE user_id = ? LIMIT 1')
-      .bind(userId)
-      .first();
-
-    if (defaultLedger) {
-      ledgerId = (defaultLedger as { id: string }).id;
+  // 去重（保序），同一 sync_id 只删一次
+  const uniqueIds: string[] = [];
+  const seenIds = new Set<string>();
+  for (const raw of req.tx_ids as string[]) {
+    if (raw && !seenIds.has(raw)) {
+      uniqueIds.push(raw);
+      seenIds.add(raw);
     }
   }
 
-  if (!ledgerId) {
-    return httpError(c, 404, 'Ledger not found');
-  }
-
-  const deviceId = req.device_id ?? 'batch-write';
-  const deletedIds: string[] = [];
-  const failed: Array<{ tx_id: string; reason: string }> = [];
-  const stmts: any[] = [];
-  const deleteIndices: number[] = [];
-  const processedTxIds: string[] = [];
-
-  // 对齐上游:只处理本账本投影中已存在的 tx_id,不存在的报 not_found(跨账本同理)
-  const existingSet = new Set<string>();
-  for (let i = 0; i < req.tx_ids.length; i += 500) {
-    const chunk = req.tx_ids.slice(i, i + 500);
+  // 读取源投影（含附件/创建人），按 actor 校验鉴权
+  const rowMap = new Map<string, Record<string, any>>();
+  for (let i = 0; i < uniqueIds.length; i += 90) {
+    const chunk = uniqueIds.slice(i, i + 90);
     const placeholders = chunk.map(() => '?').join(',');
     const rows = await db.prepare(
-      `SELECT sync_id FROM read_tx_projection WHERE ledger_id = ? AND sync_id IN (${placeholders})`
-    ).bind(ledgerId, ...chunk).all<{ sync_id: string }>();
-    for (const r of rows.results) existingSet.add(r.sync_id);
+      `SELECT * FROM read_tx_projection WHERE ledger_id = ? AND sync_id IN (${placeholders})`
+    ).bind(ledger.id, ...chunk).all<Record<string, any>>();
+    for (const r of rows.results ?? []) rowMap.set(r.sync_id, r);
   }
 
-  for (const txSyncId of req.tx_ids) {
-    if (!existingSet.has(txSyncId)) {
-      failed.push({ tx_id: txSyncId, reason: 'not_found' });
+  const deletedIds: string[] = [];
+  const failed: Array<{ tx_id: string; reason: string; message?: string }> = [];
+  const deleteSlots: number[] = [];
+  const stmts: any[] = [];
+  const gcFileIds = new Set<string>();
+
+  for (const txSyncId of uniqueIds) {
+    const row = rowMap.get(txSyncId);
+    if (!row) {
+      failed.push({ tx_id: txSyncId, reason: 'not_found', message: 'transaction not in ledger' });
       continue;
     }
-    const insertIdx = stmts.length;
-    deleteIndices.push(insertIdx);
-    processedTxIds.push(txSyncId);
+    const creator = row.created_by_user_id;
+    if (typeof creator === 'string' && creator.trim() && creator.trim() !== userId) {
+      failed.push({
+        tx_id: txSyncId,
+        reason: 'permission_denied',
+        message: 'write role forbidden: entity owner mismatch',
+      });
+      continue;
+    }
+    if (row.attachments_json) {
+      try {
+        const atts = JSON.parse(String(row.attachments_json));
+        if (Array.isArray(atts)) {
+          for (const a of atts) {
+            if (a && typeof a === 'object' && typeof a.cloudFileId === 'string' && a.cloudFileId.trim()) {
+              gcFileIds.add(a.cloudFileId.trim());
+            }
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    if (row.pending_attachment_gc_json) {
+      try {
+        const pending = JSON.parse(String(row.pending_attachment_gc_json));
+        if (pending && typeof pending === 'object') {
+          for (const k of Object.keys(pending)) if (k) gcFileIds.add(k);
+        }
+      } catch { /* ignore */ }
+    }
+    deleteSlots.push(stmts.length);
     stmts.push(
       db.prepare(
         `INSERT INTO sync_changes
          (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_device_id, updated_by_user_id, scope)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ledger')`
-      )
-        .bind(userId, ledgerId, 'transaction', txSyncId, 'delete', '{}', serverNow, deviceId, userId),
-    );
-    stmts.push(
+         VALUES (?, ?, 'transaction', ?, 'delete', '{}', ?, ?, ?, 'ledger')`
+      ).bind(ledgerUserId, ledger.id, txSyncId, serverNow, deviceId, userId),
       db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
-        .bind(ledgerId, txSyncId),
+        .bind(ledger.id, txSyncId),
     );
-    stmts.push(
-      db.prepare(
-        `DELETE FROM sync_changes WHERE ledger_id = ? AND entity_type = 'transaction' AND entity_sync_id = ? AND action != 'delete'`
-      ).bind(ledgerId, txSyncId),
-    );
+    deletedIds.push(txSyncId);
   }
 
-  // 分块批量执行（D1 batch 最多 100 语句）
-  const allResults: { meta: { last_row_id: number; changes: number } }[] = [];
+  const allResults: Array<{ meta: { last_row_id: number; changes: number } }> = [];
   for (let i = 0; i < stmts.length; i += 100) {
     const chunk = stmts.slice(i, i + 100);
     const results = await db.batch(chunk);
-    allResults.push(...results);
+    allResults.push(...(results as unknown as Array<{ meta: { last_row_id: number; changes: number } }>));
+  }
+  let newChangeId = 0;
+  for (const slot of deleteSlots) {
+    newChangeId = Math.max(newChangeId, Number(allResults[slot]?.meta?.last_row_id ?? 0));
+  }
+  if (newChangeId === 0) {
+    const latest = await db.prepare('SELECT MAX(change_id) AS m FROM sync_changes WHERE ledger_id = ?')
+      .bind(ledger.id).first<{ m: number | null }>();
+    newChangeId = Number(latest?.m ?? 0);
   }
 
-  for (let j = 0; j < deleteIndices.length; j++) {
-    const idx = deleteIndices[j];
-    if (allResults[idx].meta.changes > 0) {
-      deletedIds.push(processedTxIds[j]);
-    }
+  if (gcFileIds.size) {
+    await gcLedgerAttachments(db, c.env, ledger.id, gcFileIds);
   }
 
-  const latestCursor = await db
-    .prepare('SELECT MAX(change_id) as max_id FROM sync_changes WHERE user_id = ?')
-    .bind(userId)
-    .first();
-
-  await insertAuditLog({
-    db, userId, ledgerId, action: 'batch_delete', entityType: 'transaction',
-    details: { count: deletedIds.length, ids: deletedIds },
+  await insertAuditRecord(db, {
+    userId,
+    ledgerId: ledger.id,
+    action: 'web_tx_batch_delete',
+    metadata: {
+      ledgerId: ledger.external_id, baseChangeId: req.base_change_id || 0,
+      newChangeId, deletedCount: deletedIds.length, deletedIds,
+      failedCount: failed.length, failedIds: failed.map((f) => f.tx_id),
+    },
   });
 
+  if (deletedIds.length) {
+    await broadcastLedger(c, ledger.id, newChangeId, serverNow);
+  }
+
   return c.json({
-    ledger_id: ledgerIdParam ?? 'default',
-    base_change_id: 0,
-    new_change_id: (latestCursor as { max_id: number | null } | null)?.max_id ?? 0,
-    server_timestamp: serverNow,
+    ledger_id: ledger.external_id,
+    base_change_id: req.base_change_id || 0,
+    new_change_id: newChangeId,
+    server_timestamp: toPydanticUtcIso(serverNow) as string,
     deleted_tx_ids: deletedIds,
     failed,
   });
@@ -608,13 +802,13 @@ const batchDeleteHandler = async (c: any) => {
 // POST /write/ledgers/:ledgerId/transactions/batch/delete - 批量删除交易
 // ---------------------------------------------------------------------------
 
-batchWriteRouter.post('/ledgers/:ledgerId/transactions/batch/delete', zValidator('json', BatchTransactionDeleteSchema), batchDeleteHandler);
+batchWriteRouter.post('/ledgers/:ledgerId/transactions/batch/delete', apiValidator('json', BatchTransactionDeleteSchema), batchDeleteHandler);
 
 // POST /write/ledgers/:ledgerId/transactions/batch - 批量创建交易
 // ---------------------------------------------------------------------------
-batchWriteRouter.post('/ledgers/:ledgerId/transactions/batch', zValidator('json', BatchTransactionCreateSchema), async (c) => {
+batchWriteRouter.post('/ledgers/:ledgerId/transactions/batch', apiValidator('json', BatchTransactionCreateSchema), async (c) => {
   const req = c.req.valid('json');
-  const ledgerExternalId = req.ledger_id || c.req.param('ledgerId');
+  const ledgerExternalId = c.req.param('ledgerId') as string;
   if (!ledgerExternalId) return httpError(c, 400, 'ledger_id is required');
   return runBatchCreate(c, ledgerExternalId);
 });

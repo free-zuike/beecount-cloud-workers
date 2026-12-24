@@ -6,7 +6,7 @@
  */
 
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
+import { apiValidator } from '../lib/api-validator';
 import { z } from 'zod';
 
 import { requireAnyScopes } from '../middleware/scope';
@@ -56,7 +56,7 @@ const MarkNotificationsReadSchema = z.object({
   ids: z.array(z.string().min(1).max(128)).min(1).max(200),
 });
 
-notificationsRouter.post('/read', zValidator('json', MarkNotificationsReadSchema), async (c) => {
+notificationsRouter.post('/read', apiValidator('json', MarkNotificationsReadSchema), async (c) => {
   const denied = requireAnyScopes(c, ['web_write'], []);
   if (denied) return denied;
 

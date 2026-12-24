@@ -13,6 +13,7 @@ import { buildWinner, isoUtcOrOriginal, normalizeWinnerAccounts } from './winner
 import { httpError, validationError } from '../../lib/http-error';
 import { requireAnyScopes } from '../../middleware/scope';
 import { incMetric } from '../../lib/metrics';
+import { toPydanticUtcIso, toPythonUtcIso } from '../../lib/datetime';
 
 export const snapshotRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -91,7 +92,6 @@ snapshotRouter.get('/pull', async (c) => {
   if (limitParsed instanceof Response) return limitParsed;
   const since = sinceParsed;
   const limit = limitParsed;
-  const ledgerId = c.req.query('ledger_id');
   const rawDeviceId = c.req.query('device_id');
   const restoreDeviceId = c.req.query('restore_device_id');
 
@@ -104,7 +104,7 @@ snapshotRouter.get('/pull', async (c) => {
   const restoring = since === 0 || restoreDeviceId != null;
   const deviceId = restoreDeviceId ?? rawDeviceId;
 
-  serverLogger.info('src.routers.sync', '[SYNC] /sync/pull since:', since, 'limit:', limit, 'ledger_id:', ledgerId, 'device_id:', deviceId, 'restoring:', restoring);
+  serverLogger.info('src.routers.sync', '[SYNC] /sync/pull since:', since, 'limit:', limit, 'device_id:', deviceId, 'restoring:', restoring);
 
   try {
 // 设备验证 + heartbeat
@@ -152,17 +152,17 @@ snapshotRouter.get('/pull', async (c) => {
       SELECT c.change_id, c.entity_type, c.entity_sync_id, c.action, c.payload_json, c.updated_at, c.updated_by_device_id, c.scope, l.external_id as ledger_id
       FROM sync_changes c
       LEFT JOIN ledgers l ON c.ledger_id = l.id
-      WHERE (
+      WHERE `;
+    let params: (string | number)[];
+    if (accessibleLedgerIds.length > 0) {
+      query += `(
         (c.scope = 'user' AND c.user_id = ? AND c.change_id > ?)
         OR (c.scope = 'ledger' AND c.ledger_id IN (${accessibleLedgerIds.map(() => '?').join(',')}) AND c.change_id > ?)
-      )
-    `;
-
-    const params: (string | number)[] = [userId, since, ...accessibleLedgerIds, since];
-    
-    if (ledgerId) {
-      query += ' AND (l.external_id = ? OR c.scope = \'user\')';
-      params.push(ledgerId);
+      )`;
+      params = [userId, since, ...accessibleLedgerIds, since];
+    } else {
+      query += `(c.scope = 'user' AND c.user_id = ? AND c.change_id > ?)`;
+      params = [userId, since];
     }
 
     // 与原版对齐：普通增量拉取过滤设备自身变更（依赖 WS 推送获取实时更新）；
@@ -224,8 +224,8 @@ snapshotRouter.get('/pull', async (c) => {
       }
       const now = new Date().toISOString();
       for (const [ledgerExtId, lastCursor] of Object.entries(perLedgerCursor)) {
-        await db.prepare(`INSERT INTO sync_cursors (user_id, device_id, ledger_external_id, last_cursor, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, device_id, ledger_external_id) DO UPDATE SET last_cursor = ?, updated_at = ?`)
-          .bind(userId, deviceId, ledgerExtId, lastCursor, now, lastCursor, now).run();
+        await db.prepare(`INSERT INTO sync_cursors (user_id, device_id, ledger_external_id, last_cursor, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, device_id, ledger_external_id) DO UPDATE SET last_cursor = MAX(sync_cursors.last_cursor, excluded.last_cursor), updated_at = excluded.updated_at`)
+          .bind(userId, deviceId, ledgerExtId, lastCursor, now).run();
       }
     }
 
@@ -251,7 +251,7 @@ snapshotRouter.get('/pull', async (c) => {
           entity_sync_id: c.entity_sync_id,
           action: c.action,
           payload,
-          updated_at: c.updated_at,
+          updated_at: toPydanticUtcIso(c.updated_at) ?? c.updated_at,
           updated_by_device_id: c.updated_by_device_id ?? null,
           scope: c.scope || 'ledger',
         };
@@ -282,20 +282,28 @@ snapshotRouter.get('/ledgers', async (c) => {
   const db = c.env.DB;
 
   try {
-    // 查询用户可访问的所有账本（自有 + 共享成员）— 与原版 list_accessible_ledgers 对齐
-    const ledgers = await db
-      .prepare(`SELECT l.id, l.external_id, l.name, l.currency, l.created_at, 'owner' as role
-                FROM ledgers l WHERE l.user_id = ?
-                UNION
-                SELECT l.id, l.external_id, l.name, l.currency, l.created_at, lm.role
-                FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id
-                WHERE lm.user_id = ?`)
-      .bind(userId, userId)
-      .all<{ id: string; external_id: string; name: string; currency: string; created_at: string; role: string }>();
+    // 对齐上游 list_accessible_ledgers: via LedgerMember, order created_at desc
+    const memberRows = await db
+      .prepare('SELECT ledger_id FROM ledger_members WHERE user_id = ?')
+      .bind(userId)
+      .all<{ ledger_id: string }>();
+    const memberIds = [...new Set(memberRows.results.map((m) => m.ledger_id))];
+    let ledgers: Array<{ id: string; external_id: string; name: string; currency: string; created_at: string | null }> = [];
+    if (memberIds.length > 0) {
+      const ph = memberIds.map(() => '?').join(',');
+      const ledgerRows = await db
+        .prepare(
+          `SELECT id, external_id, name, currency, created_at
+           FROM ledgers WHERE id IN (${ph})`,
+        )
+        .bind(...memberIds)
+        .all<{ id: string; external_id: string; name: string; currency: string; created_at: string | null }>();
+      ledgers = ledgerRows.results.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+    }
 
     const result: Array<Record<string, unknown>> = [];
 
-    for (const l of ledgers.results) {
+    for (const l of ledgers) {
       // 软删除检查：最后一个 ledger_snapshot delete tombstone
       const tombstone = await db
         .prepare(`SELECT action FROM sync_changes WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'delete' ORDER BY change_id DESC LIMIT 1`)
@@ -316,7 +324,6 @@ snapshotRouter.get('/ledgers', async (c) => {
         .bind(l.id)
         .first<{ updated_at: string }>();
 
-      // 估算大小
       const txCount = await db
         .prepare('SELECT COUNT(*) as cnt FROM read_tx_projection WHERE ledger_id = ?')
         .bind(l.id)
@@ -325,10 +332,10 @@ snapshotRouter.get('/ledgers', async (c) => {
       result.push({
         ledger_id: l.external_id,
         path: l.external_id,
-        updated_at: latestUpdated?.updated_at ?? new Date().toISOString(),
+        updated_at: toPydanticUtcIso(latestUpdated?.updated_at ?? new Date().toISOString()),
         size: 512 + (txCount?.cnt ?? 0) * 300,
         metadata: { source: 'lazy_rebuild' },
-        role: l.role,
+        role: 'owner',
       });
     }
 
@@ -340,7 +347,7 @@ snapshotRouter.get('/ledgers', async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /sync/full - 全量同步：返回账本完整快照
+// GET /sync/full - 全量同步：返回账本完整快照（对齐 snapshot_builder.build）
 // ---------------------------------------------------------------------------
 
 snapshotRouter.get('/full', async (c) => {
@@ -348,10 +355,9 @@ snapshotRouter.get('/full', async (c) => {
   if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
-  
+
   const ledgerId = c.req.query('ledger_id');
   if (!ledgerId) {
-    // 对齐原版 ledger_id: str（必填 query）：缺失 → 422 验证 envelope
     return validationError(c, [{
       type: 'missing',
       loc: ['query', 'ledger_id'],
@@ -365,17 +371,11 @@ snapshotRouter.get('/full', async (c) => {
   if (versionBlocked) return versionBlocked;
 
   try {
-    // #7（对齐上游 full.py，1.11.0 已含）：latest_cursor 必须同时覆盖
-    // 「当前用户可访问账本的 max change_id」与「当前用户的 user-scope max」。
-    // 快照里含 user-global 账户/分类/标签，若游标只取单个账本，客户端拿到的
-    // snapshot 可能比游标新，后续增量会重复重放甚至状态回退。
+    // latest_cursor 必须同时覆盖「当前用户可访问账本的 max change_id」与
+    // 「当前用户的 user-scope max」（上游 full.py）。
     const accessibleRows = await db
-      .prepare(
-        `SELECT l.id FROM ledgers l WHERE l.user_id = ?
-         UNION
-         SELECT lm.ledger_id FROM ledger_members lm WHERE lm.user_id = ?`,
-      )
-      .bind(userId, userId)
+      .prepare('SELECT ledger_id AS id FROM ledger_members WHERE user_id = ?')
+      .bind(userId)
       .all<{ id: string }>();
     const accessibleIds = accessibleRows.results.map((r) => r.id);
     let accessibleLedgerCursor = 0;
@@ -391,36 +391,31 @@ snapshotRouter.get('/full', async (c) => {
       .prepare("SELECT MAX(change_id) AS max_id FROM sync_changes WHERE scope = 'user' AND user_id = ?")
       .bind(userId)
       .first<{ max_id: number | null }>();
-    const latestCursor = Math.max(accessibleLedgerCursor, userCursorRow?.max_id ?? 0);
+    const userCursor = userCursorRow?.max_id ?? 0;
+    const latestCursor = Math.max(accessibleLedgerCursor, userCursor);
 
-    // 支持共享账本：先查 owner 的，再查通过 ledger_members 共享的
-    let ledger = await db
-      .prepare(`SELECT id, external_id, name, currency, month_start_day, user_id FROM ledgers WHERE user_id = ? AND external_id = ?`)
-      .bind(userId, ledgerId)
-      .first<{ id: string; external_id: string; name: string | null; currency: string; month_start_day: number; user_id: string }>();
-
-    if (!ledger) {
-      // 检查是否通过 ledger_members 共享
-      const shared = await db
-        .prepare(`SELECT l.id, l.external_id, l.name, l.currency, l.month_start_day, l.user_id
-                  FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id
-                  WHERE lm.user_id = ? AND l.external_id = ?`)
-        .bind(userId, ledgerId)
-        .first<{ id: string; external_id: string; name: string | null; currency: string; month_start_day: number; user_id: string }>();
-      if (shared) ledger = shared;
-    }
+    const membershipRows = await db
+      .prepare('SELECT ledger_id FROM ledger_members WHERE user_id = ?')
+      .bind(userId)
+      .all<{ ledger_id: string }>();
+    const membershipIds = new Set(membershipRows.results.map((m) => m.ledger_id));
+    const candidateRows = await db
+      .prepare(
+        `SELECT id, external_id, name, currency, month_start_day, user_id
+         FROM ledgers WHERE external_id = ?`,
+      )
+      .bind(ledgerId)
+      .all<{
+        id: string; external_id: string; name: string | null;
+        currency: string; month_start_day: number; user_id: string;
+      }>();
+    const ledger = candidateRows.results.find((row) => membershipIds.has(row.id)) ?? null;
 
     if (!ledger) {
       return c.json({ ledger_id: ledgerId, snapshot: null, latest_cursor: latestCursor });
     }
 
-    console.debug(`[SYNC] sync/full ledger found: id=${ledger.id}, external_id=${ledger.external_id}`);
-
-    // 诊断：检查投影表中的 ledger_id 是否匹配
-    const sampleTx = await db.prepare('SELECT ledger_id FROM read_tx_projection LIMIT 3').all<{ ledger_id: string }>();
-    console.debug(`[SYNC] sync/full projection ledger_ids:`, JSON.stringify(sampleTx.results?.map(r => r.ledger_id)));
-    console.debug(`[SYNC] sync/full looking for ledger.id:`, ledger.id);
-
+    // Tombstone 检查:若最后一次 ledger_snapshot 是 delete,返回 None
     const tombstone = await db
       .prepare(`SELECT action FROM sync_changes WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'delete' ORDER BY change_id DESC LIMIT 1`)
       .bind(ledger.id)
@@ -429,125 +424,169 @@ snapshotRouter.get('/full', async (c) => {
       return c.json({ ledger_id: ledgerId, snapshot: null, latest_cursor: latestCursor });
     }
 
-    // 检查账本是否有任何变更
-    const ledgerChangeId = await db
+    // Ledger 没任何 change → 空账本,返回 None
+    const ledgerChangeIdRow = await db
       .prepare('SELECT MAX(change_id) as max_id FROM sync_changes WHERE ledger_id = ?')
       .bind(ledger.id)
       .first<{ max_id: number | null }>();
-
-    // 检查投影表是否有数据——交易、预算、账户、分类、标签都要检查
-    const hasProjectionsById = !!(await db.prepare('SELECT 1 FROM read_tx_projection WHERE ledger_id = ? LIMIT 1').bind(ledger.id).first()) ||
-      !!(await db.prepare('SELECT 1 FROM read_budget_projection WHERE ledger_id = ? LIMIT 1').bind(ledger.id).first());
-    const hasProjectionsByExtId = !!(await db.prepare('SELECT 1 FROM read_tx_projection WHERE ledger_id = ? LIMIT 1').bind(ledger.external_id).first()) ||
-      !!(await db.prepare('SELECT 1 FROM read_budget_projection WHERE ledger_id = ? LIMIT 1').bind(ledger.external_id).first());
-    const hasProjections = hasProjectionsById || hasProjectionsByExtId;
-    // 用实际匹配的值查询
-    const effectiveLedgerId = hasProjectionsById ? ledger.id : ledger.external_id;
-
-    if (!ledgerChangeId?.max_id && !hasProjections) {
+    const ledgerChangeId = ledgerChangeIdRow?.max_id ?? 0;
+    if (ledgerChangeId === 0) {
       return c.json({ ledger_id: ledgerId, snapshot: null, latest_cursor: latestCursor });
     }
 
-    const [txs, accounts, categories, tags, budgets] = await Promise.all([
-      db.prepare('SELECT * FROM read_tx_projection WHERE ledger_id = ?').bind(effectiveLedgerId).all(),
-      db.prepare('SELECT * FROM user_account_projection WHERE user_id = ?').bind(userId).all(),
-      db.prepare('SELECT * FROM user_category_projection WHERE user_id = ?').bind(userId).all(),
-      db.prepare('SELECT * FROM user_tag_projection WHERE user_id = ?').bind(userId).all(),
-      db.prepare('SELECT * FROM read_budget_projection WHERE ledger_id = ?').bind(effectiveLedgerId).all(),
-    ]);
-    console.log(`[SYNC] sync/full ledger=${ledger.id} ext=${ledger.external_id} effective=${effectiveLedgerId} txs=${txs.results.length} budgets=${budgets.results.length} userId=${userId}`);
-
-    // 检查缓存（与原版 snapshot_cache 对齐）。分类/账户/标签等 user-global
-    // 更新不推进 ledger change_id，缓存键跟踪 owner 全局版本（对齐上游 0758b41/full.py）
-    const userChangeRow = await db
-      .prepare("SELECT MAX(change_id) AS max_id FROM sync_changes WHERE scope = 'user' AND user_id = ?")
-      .bind(ledger.user_id).first<{ max_id: number | null }>().catch(() => null);
-    const cacheKey = Math.max(ledgerChangeId?.max_id ?? 0, userChangeRow?.max_id ?? 0);
+    // 分类等 user-global 更新不会推进 ledger change_id。缓存必须同时跟踪
+    // owner 的全局版本;change_id 在全表单调递增,取 max 可覆盖任一侧的变更。
+    let ownerCursor = userCursor;
+    if (ledger.user_id !== userId) {
+      const ownerRow = await db
+        .prepare("SELECT MAX(change_id) AS max_id FROM sync_changes WHERE scope = 'user' AND user_id = ?")
+        .bind(ledger.user_id)
+        .first<{ max_id: number | null }>();
+      ownerCursor = ownerRow?.max_id ?? 0;
+    }
+    const cacheKey = Math.max(ledgerChangeId, ownerCursor);
     let snapshot = snapshotCacheGet(ledger.id, cacheKey) as Record<string, unknown> | null;
     if (!snapshot) {
+      const ownerId = ledger.user_id;
+      const [txs, accounts, categories, tags, budgets] = await Promise.all([
+        db.prepare(
+          `SELECT sync_id, tx_type, amount, happened_at, note,
+                  category_sync_id, category_name, category_kind,
+                  account_sync_id, account_name,
+                  from_account_sync_id, from_account_name,
+                  to_account_sync_id, to_account_name,
+                  tags_csv, tag_sync_ids_json, attachments_json,
+                  tx_index, created_by_user_id,
+                  currency_code, native_amount,
+                  exclude_from_stats, exclude_from_budget
+           FROM read_tx_projection
+           WHERE ledger_id = ?
+           ORDER BY happened_at DESC, tx_index DESC`,
+        ).bind(ledger.id).all<Record<string, unknown>>(),
+        db.prepare(
+          `SELECT sync_id, name, account_type, currency, initial_balance, note,
+                  credit_limit, billing_day, payment_due_day, billing_day_rule,
+                  bank_name, card_last_four, hidden
+           FROM user_account_projection WHERE user_id = ?`,
+        ).bind(ownerId).all<Record<string, unknown>>(),
+        db.prepare(
+          `SELECT sync_id, name, kind, level, sort_order, icon, icon_type,
+                  custom_icon_path, icon_cloud_file_id, icon_cloud_sha256,
+                  parent_name, parent_sync_id
+           FROM user_category_projection WHERE user_id = ?
+           ORDER BY sort_order ASC, name ASC`,
+        ).bind(ownerId).all<Record<string, unknown>>(),
+        db.prepare(
+          `SELECT sync_id, name, color
+           FROM user_tag_projection WHERE user_id = ?
+           ORDER BY name ASC`,
+        ).bind(ownerId).all<Record<string, unknown>>(),
+        db.prepare(
+          `SELECT sync_id, budget_type, category_sync_id, amount, period, start_day, enabled
+           FROM read_budget_projection WHERE ledger_id = ?`,
+        ).bind(ledger.id).all<Record<string, unknown>>(),
+      ]);
+
+      const items = txs.results.map((row) => {
+        const item: Record<string, unknown> = {
+          syncId: row.sync_id,
+          type: row.tx_type,
+          amount: row.amount,
+          happenedAt: toPythonUtcIso(row.happened_at as string) ?? row.happened_at,
+          excludeFromStats: Boolean(row.exclude_from_stats),
+          excludeFromBudget: Boolean(row.exclude_from_budget),
+        };
+        if (row.note !== null && row.note !== undefined) item.note = row.note;
+        if (row.category_sync_id) item.categoryId = row.category_sync_id;
+        if (row.category_name) item.categoryName = row.category_name;
+        if (row.category_kind) item.categoryKind = row.category_kind;
+        if (row.account_sync_id) item.accountId = row.account_sync_id;
+        if (row.account_name) item.accountName = row.account_name;
+        if (row.from_account_sync_id) item.fromAccountId = row.from_account_sync_id;
+        if (row.from_account_name) item.fromAccountName = row.from_account_name;
+        if (row.to_account_sync_id) item.toAccountId = row.to_account_sync_id;
+        if (row.to_account_name) item.toAccountName = row.to_account_name;
+        if (row.tags_csv) item.tags = row.tags_csv;
+        if (row.tag_sync_ids_json) {
+          try {
+            const ids = JSON.parse(row.tag_sync_ids_json as string);
+            if (Array.isArray(ids) && ids.length > 0) item.tagIds = ids;
+          } catch { /* ignore */ }
+        }
+        if (row.attachments_json) {
+          try {
+            const atts = JSON.parse(row.attachments_json as string);
+            if (Array.isArray(atts) && atts.length > 0) item.attachments = atts;
+          } catch { /* ignore */ }
+        }
+        if (row.tx_index) item.txIndex = row.tx_index;
+        if (row.created_by_user_id) item.createdByUserId = row.created_by_user_id;
+        if (row.currency_code) item.currencyCode = row.currency_code;
+        if (row.native_amount !== null && row.native_amount !== undefined) {
+          item.nativeAmount = row.native_amount;
+        }
+        return item;
+      });
+
+      const accountItems = accounts.results.map((row) => {
+        const acc: Record<string, unknown> = { syncId: row.sync_id, name: (row.name as string) || '' };
+        if (row.account_type) acc.type = row.account_type;
+        if (row.currency) acc.currency = row.currency;
+        if (row.initial_balance !== null && row.initial_balance !== undefined) acc.initialBalance = row.initial_balance;
+        if (row.note) acc.note = row.note;
+        if (row.credit_limit !== null && row.credit_limit !== undefined) acc.creditLimit = row.credit_limit;
+        if (row.billing_day !== null && row.billing_day !== undefined) acc.billingDay = row.billing_day;
+        if (row.payment_due_day !== null && row.payment_due_day !== undefined) acc.paymentDueDay = row.payment_due_day;
+        if (row.billing_day_rule !== null && row.billing_day_rule !== undefined) acc.billingDayRule = row.billing_day_rule;
+        if (row.bank_name) acc.bankName = row.bank_name;
+        if (row.card_last_four) acc.cardLastFour = row.card_last_four;
+        acc.hidden = Boolean(row.hidden);
+        return acc;
+      });
+
+      const categoryItems = categories.results.map((row) => {
+        const cat: Record<string, unknown> = { syncId: row.sync_id, name: (row.name as string) || '' };
+        if (row.kind) cat.kind = row.kind;
+        if (row.level !== null && row.level !== undefined) cat.level = row.level;
+        if (row.sort_order !== null && row.sort_order !== undefined) cat.sortOrder = row.sort_order;
+        if (row.icon) cat.icon = row.icon;
+        if (row.icon_type) cat.iconType = row.icon_type;
+        if (row.custom_icon_path) cat.customIconPath = row.custom_icon_path;
+        if (row.icon_cloud_file_id) cat.iconCloudFileId = row.icon_cloud_file_id;
+        if (row.icon_cloud_sha256) cat.iconCloudSha256 = row.icon_cloud_sha256;
+        if (row.parent_name) cat.parentName = row.parent_name;
+        if (row.parent_sync_id) cat.parentSyncId = row.parent_sync_id;
+        return cat;
+      });
+
+      const tagItems = tags.results.map((row) => {
+        const tag: Record<string, unknown> = { syncId: row.sync_id, name: (row.name as string) || '' };
+        if (row.color) tag.color = row.color;
+        return tag;
+      });
+
+      const budgetItems = budgets.results.map((row) => {
+        const b: Record<string, unknown> = { syncId: row.sync_id, ledgerSyncId: ledger.external_id };
+        if (row.budget_type) b.type = row.budget_type;
+        if (row.category_sync_id) b.categoryId = row.category_sync_id;
+        if (row.amount !== null && row.amount !== undefined) b.amount = row.amount;
+        if (row.period) b.period = row.period;
+        if (row.start_day !== null && row.start_day !== undefined) b.startDay = row.start_day;
+        b.enabled = Boolean(row.enabled);
+        return b;
+      });
+
       snapshot = {
         ledgerSyncId: ledger.external_id,
         ledgerName: ledger.name || ledger.external_id,
         currency: ledger.currency || 'CNY',
         monthStartDay: ledger.month_start_day || 1,
-        count: txs.results.length,
-        items: txs.results.map((r) => {
-          const row = r as Record<string, unknown>;
-          const item: Record<string, unknown> = {
-            syncId: row.sync_id,
-            type: row.tx_type,
-            amount: row.amount,
-            happenedAt: isoUtcOrOriginal(row.happened_at),
-            // 对齐原版 07c4093：全量快照保留交易统计/预算标记，防止 apply 缺省重置
-            excludeFromStats: Boolean(row.exclude_from_stats),
-            excludeFromBudget: Boolean(row.exclude_from_budget),
-          };
-          if (row.note != null) item.note = row.note;
-          if (row.category_sync_id) item.categoryId = row.category_sync_id;
-          if (row.category_name) item.categoryName = row.category_name;
-          if (row.category_kind) item.categoryKind = row.category_kind;
-          if (row.account_sync_id) item.accountId = row.account_sync_id;
-          if (row.account_name) item.accountName = row.account_name;
-          if (row.from_account_sync_id) item.fromAccountId = row.from_account_sync_id;
-          if (row.from_account_name) item.fromAccountName = row.from_account_name;
-          if (row.to_account_sync_id) item.toAccountId = row.to_account_sync_id;
-          if (row.to_account_name) item.toAccountName = row.to_account_name;
-          if (row.tags_csv) item.tags = row.tags_csv;
-          if (row.tag_sync_ids_json) {
-            try {
-              const parsed = JSON.parse(row.tag_sync_ids_json as string);
-              if (Array.isArray(parsed) && parsed.length > 0) item.tagIds = parsed;
-            } catch { /* 忽略坏 JSON，与原版一致 */ }
-          }
-          if (row.attachments_json) {
-            try {
-              const parsed = JSON.parse(row.attachments_json as string);
-              if (Array.isArray(parsed) && parsed.length > 0) item.attachments = parsed;
-            } catch { /* 忽略坏 JSON，与原版一致 */ }
-          }
-          if (row.tx_index) item.txIndex = row.tx_index;
-          if (row.created_by_user_id) item.createdByUserId = row.created_by_user_id;
-          if (row.currency_code) item.currencyCode = row.currency_code;
-          if (row.native_amount != null) item.nativeAmount = row.native_amount;
-          return item;
-        }),
-        accounts: accounts.results.map(r => {
-          const account = convertBooleans(r as Record<string, unknown>);
-          const out: Record<string, unknown> = {
-            ...account,
-            syncId: account.sync_id,
-            type: account.account_type,
-            accountType: account.account_type,
-            initialBalance: account.initial_balance,
-            creditLimit: account.credit_limit,
-            billingDay: account.billing_day,
-            paymentDueDay: account.payment_due_day,
-            bankName: account.bank_name,
-            cardLastFour: account.card_last_four,
-          };
-          // #155：账单日归属偏好仅设置时下发（对齐 snapshot_builder 的 if not None）
-          if (account.billing_day_rule) out.billingDayRule = account.billing_day_rule;
-          return out;
-        }),
-        categories: categories.results.map((r) => {
-          const row = convertBooleans(r as Record<string, unknown>);
-          return {
-            syncId: row.sync_id,
-            name: row.name ?? '',
-            kind: row.kind ?? null,
-            level: row.level ?? null,
-            sortOrder: row.sort_order ?? null,
-            icon: row.icon ?? null,
-            iconType: row.icon_type ?? null,
-            customIconPath: row.custom_icon_path ?? null,
-            iconCloudFileId: row.icon_cloud_file_id ?? null,
-            iconCloudSha256: row.icon_cloud_sha256 ?? null,
-            parentName: row.parent_name ?? null,
-            parentSyncId: row.parent_sync_id ?? null,
-          };
-        }),
-        tags: tags.results.map(r => convertBooleans(r as Record<string, unknown>)),
-        budgets: budgets.results.map(r => convertBooleans(r as Record<string, unknown>)),
+        count: items.length,
+        items,
+        accounts: accountItems,
+        categories: categoryItems,
+        tags: tagItems,
+        budgets: budgetItems,
       };
       snapshotCachePut(ledger.id, cacheKey, snapshot);
     }
@@ -556,13 +595,13 @@ snapshotRouter.get('/full', async (c) => {
       ledger_id: ledgerId,
       latest_cursor: latestCursor,
       snapshot: {
-        change_id: ledgerChangeId?.max_id ?? 0,
+        change_id: ledgerChangeId,
         ledger_id: ledgerId,
         entity_type: 'ledger_snapshot',
         entity_sync_id: ledger.external_id,
         action: 'upsert',
         payload: { content: JSON.stringify(snapshot), metadata: { source: 'lazy_rebuild' } },
-        updated_at: new Date().toISOString(),
+        updated_at: toPydanticUtcIso(new Date().toISOString()),
         updated_by_device_id: null,
         scope: 'ledger',
       },

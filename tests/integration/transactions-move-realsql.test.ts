@@ -42,7 +42,7 @@ function projectTx(ledgerInternalId: string, syncId: string, changeId: number, n
         tags_csv, tag_sync_ids_json, attachments_json, tx_index, source_change_id,
         exclude_from_stats, exclude_from_budget, created_by_user_id, last_edited_by_user_id)
        VALUES (?, ?, 'user-1', 'expense', 12.5, '2025-01-15T10:00:00Z', ?,
-               'tagA', '["tag-1"]', '[]', 1, ?,
+               'tagA', '["tag-1"]', NULL, 1, ?,
                0, 0, 'user-1', 'user-1')`
     )
     .run(ledgerInternalId, syncId, note, changeId);

@@ -120,9 +120,24 @@ const ThemeColorSchema = z.string().nullable().optional()
     }
   });
 
+const CoercedBoolSchema = z.preprocess((value) => {
+  if (value === null || value === undefined || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (value === 0) return false;
+    if (value === 1) return true;
+    return value;
+  }
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase();
+    if (['true', '1', 'yes', 'y', 'on', 't'].includes(text)) return true;
+    if (['false', '0', 'no', 'n', 'off', 'f'].includes(text)) return false;
+  }
+  return value;
+}, z.boolean()).nullable().optional();
+
 const ProfilePatchSchema = z.object({
   display_name: DisplayNameSchema,
-  income_is_red: z.boolean().nullable().optional(),
+  income_is_red: CoercedBoolSchema,
   theme_primary_color: ThemeColorSchema,
   appearance: z.record(z.unknown()).nullable().optional(),
   recording_category_sort: z.enum(['custom', 'count', 'recent']).nullable().optional(),
@@ -141,8 +156,8 @@ profileRouter.get('/me', async (c) => {
   return c.json({
     user_id: userId,
     email: user?.email || '',
-    display_name: profile?.display_name || null,
-    avatar_url: profile?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${profile.avatar_version}` : null,
+    display_name: profile?.display_name ?? null,
+    avatar_url: profile?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}${profile.avatar_version != null ? `?v=${profile.avatar_version}` : ''}` : null,
     avatar_version: profile?.avatar_version || 0,
     income_is_red: profile?.income_is_red != null ? Boolean(profile.income_is_red) : null,
     theme_primary_color: profile?.theme_primary_color ?? null,
@@ -163,11 +178,39 @@ profileRouter.patch('/me', zValidator('json', ProfilePatchSchema, (result, c) =>
       request_id: c.req.header('cf-ray') || '',
     },
     detail: 'Request validation failed',
-    validation: result.error.issues.map(i => ({
-      loc: ['body', ...i.path.map(p => String(p))],
-      msg: i.message,
-      type: 'value_error',
-    })),
+    validation: result.error.issues.map((i) => {
+      const field = String(i.path[0] ?? '');
+      if (field === 'primary_currency') {
+        return {
+          type: 'string_pattern_mismatch',
+          loc: ['body', ...i.path.map(p => String(p))],
+          msg: "String should match pattern '^[A-Za-z]{3,8}$'",
+          input: (i as any).input,
+          ctx: { pattern: '^[A-Za-z]{3,8}$' },
+        };
+      }
+      if (field === 'recording_category_sort') {
+        return {
+          type: 'literal_error',
+          loc: ['body', ...i.path.map(p => String(p))],
+          msg: "Input should be 'custom', 'count' or 'recent'",
+          input: (i as any).input,
+        };
+      }
+      if (field === 'income_is_red') {
+        return {
+          type: 'bool_parsing',
+          loc: ['body', ...i.path.map(p => String(p))],
+          msg: 'Input should be a valid boolean',
+          input: (i as any).input,
+        };
+      }
+      return {
+        loc: ['body', ...i.path.map(p => String(p))],
+        msg: i.message,
+        type: 'value_error',
+      };
+    }),
   }, 422);
 }), async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_write', 'ops_write'], []);
@@ -213,7 +256,7 @@ profileRouter.patch('/me', zValidator('json', ProfilePatchSchema, (result, c) =>
   const profilePayload = {
     avatar_version: updated?.avatar_version ?? 0,
     display_name: updated?.display_name ?? null,
-    income_is_red: updated?.income_is_red ?? null,
+    income_is_red: updated?.income_is_red != null ? Boolean(updated.income_is_red) : null,
     theme_primary_color: updated?.theme_primary_color ?? null,
     appearance: parseJsonObjectOrNull(updated?.appearance_json),
     primary_currency: updated?.primary_currency ?? null,
@@ -235,8 +278,8 @@ profileRouter.patch('/me', zValidator('json', ProfilePatchSchema, (result, c) =>
   return c.json({
     user_id: userId,
     email: user?.email || '',
-    display_name: updated?.display_name || null,
-    avatar_url: updated?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}?v=${updated.avatar_version}` : null,
+    display_name: updated?.display_name ?? null,
+    avatar_url: updated?.avatar_file_id ? `${resolveApiPrefix(c.env.API_PREFIX)}/profile/avatar/${userId}${updated.avatar_version != null ? `?v=${updated.avatar_version}` : ''}` : null,
     avatar_version: updated?.avatar_version || 0,
     income_is_red: updated?.income_is_red != null ? Boolean(updated.income_is_red) : null,
     theme_primary_color: updated?.theme_primary_color,
@@ -267,7 +310,7 @@ profileRouter.post('/avatar', async (c) => {
       type: 'missing', loc: ['body', 'file'], msg: 'Field required',
     }]);
 
-    const mimeLower = (file.type || '').toLowerCase();
+    const mimeLower = (file.type || '').trim().toLowerCase();
     const fileName = (file.name || '').toLowerCase();
     const fileExt = fileName.includes('.') ? fileName.split('.').pop() || '' : '';
     const ext = ALLOWED_MIME[mimeLower] || FILE_EXT_MIME[fileExt];
@@ -282,21 +325,21 @@ profileRouter.post('/avatar', async (c) => {
     const fileId = crypto.randomUUID();
     const storagePath = `avatars/${userId}/${fileId}`;
 
-    // 上游在上传头像时会懒创建 profile 行
+    // 上游在上传头像时会懒创建 profile 行；失败时不留下半成品/不删旧头像
     const oldProfile = await db.prepare('SELECT avatar_file_id FROM user_profiles WHERE user_id = ?').bind(userId).first<{ avatar_file_id: string }>();
-    if (!oldProfile) {
-      await db.prepare('INSERT INTO user_profiles (user_id, avatar_version) VALUES (?, 0)').bind(userId).run();
-    }
-    // 删除旧头像
-    if (oldProfile?.avatar_file_id) {
-      // 兼容旧路径格式（可能是纯 fileId 或完整路径）
-      const oldKey = oldProfile.avatar_file_id.startsWith('avatars/') ? oldProfile.avatar_file_id : `avatars/${userId}/${oldProfile.avatar_file_id}`;
-      await deleteFromStorage(db, c.env, oldKey);
-    }
 
     // 上传到新位置
     const uploadResult = await uploadToStorage(db, c.env, storagePath, new Uint8Array(fileBuffer), mimeLower);
     if (!uploadResult.ok) return httpError(c, 503, 'Avatar upload failed (no available storage)');
+
+    // 上传成功后再清理旧头像
+    if (oldProfile?.avatar_file_id) {
+      const oldKey = oldProfile.avatar_file_id.startsWith('avatars/') ? oldProfile.avatar_file_id : `avatars/${userId}/${oldProfile.avatar_file_id}`;
+      await deleteFromStorage(db, c.env, oldKey);
+    }
+    if (!oldProfile) {
+      await db.prepare('INSERT INTO user_profiles (user_id, avatar_version) VALUES (?, 0)').bind(userId).run();
+    }
 
     const serverNow = nowUtc();
     await db.prepare('UPDATE user_profiles SET avatar_file_id = ?, avatar_version = avatar_version + 1, updated_at = ? WHERE user_id = ?').bind(storagePath, serverNow, userId).run();
@@ -309,7 +352,7 @@ profileRouter.post('/avatar', async (c) => {
     const avatarPayload = {
       avatar_version: ver,
       display_name: profileData?.display_name ?? null,
-      income_is_red: profileData?.income_is_red ?? null,
+      income_is_red: profileData?.income_is_red != null ? Boolean(profileData.income_is_red) : null,
       theme_primary_color: profileData?.theme_primary_color ?? null,
     };
     try {

@@ -80,15 +80,16 @@ export class BeeCountDO extends DurableObject<BackupPackEnv> {
       const sinceSeq = parseInt(url.searchParams.get('since_seq') ?? '0', 10);
       let logs = this.buffer;
       if (level && level !== 'ALL') {
-        const LEVEL_RANK: Record<string, number> = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
-        const minRank = LEVEL_RANK[level.toUpperCase()] ?? 0;
+        const normalizedLevel = level.trim().toUpperCase();
+        const LEVEL_RANK: Record<string, number> = { DEBUG: 0, INFO: 1, WARNING: 2, WARN: 2, ERROR: 3, CRITICAL: 4, FATAL: 4 };
+        const minRank = LEVEL_RANK[normalizedLevel] ?? 0;
         logs = logs.filter((l) => (LEVEL_RANK[l.level.toUpperCase()] ?? 1) >= minRank);
       }
       if (source) {
         // 逗号分隔多个 logger 前缀，前缀匹配（对齐原版 /admin/logs 来源过滤）
         const prefixes = source.split(',').map(s => s.trim()).filter(Boolean);
         if (prefixes.length > 0) {
-          logs = logs.filter((l) => prefixes.some((p) => l.source.includes(p)));
+          logs = logs.filter((l) => prefixes.some((p) => String(l.source || '').startsWith(p)));
         }
       }
       if (sinceSeq > 0) logs = logs.filter((l) => l.id > sinceSeq);
@@ -203,10 +204,12 @@ export class BeeCountDO extends DurableObject<BackupPackEnv> {
         }
         await this.ctx.storage.put(activeKey, token);
       }
-      const entry = { data, createdAt: now, expiresAt: now + 30 * 60 * 1000 };
+      const existing = await this.ctx.storage.get<{ data: unknown; createdAt: number; expiresAt: number } | null>(`import:${token}`);
+      const createdAt = existing?.createdAt ?? now;
+      const expiresAt = existing?.expiresAt ?? (now + 30 * 60 * 1000);
+      const entry = { data, createdAt, expiresAt };
       await this.ctx.storage.put(`import:${token}`, entry);
-      // 30分钟后清理
-      await this.ctx.storage.setAlarm(now + 30 * 60 * 1000);
+      await this.ctx.storage.setAlarm(expiresAt);
       return Response.json({ ok: true });
     }
 

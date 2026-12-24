@@ -52,13 +52,13 @@ export async function lastImportedDates(
   let sql =
     `SELECT source_system, MAX(json_extract(metadata_json, '$.date')) AS day
      FROM mcp_source_references
-     WHERE ledger_id = ? AND source_system LIKE '${RECURRING_SOURCE_PREFIX}%'
-     GROUP BY source_system`;
+     WHERE ledger_id = ? AND source_system LIKE '${RECURRING_SOURCE_PREFIX}%'`;
   const params: string[] = [ledgerId];
   if (ruleId !== undefined) {
     sql += ` AND source_system = ?`;
     params.push(RECURRING_SOURCE_PREFIX + ruleId);
   }
+  sql += ' GROUP BY source_system';
   const rows = await db.prepare(sql).bind(...params).all<{ source_system: string; day: string | null }>();
   const out: Record<string, string> = {};
   for (const row of rows.results ?? []) {

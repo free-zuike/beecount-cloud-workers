@@ -77,9 +77,24 @@ function parseJsonOrNull(text: string | null): unknown {
  *  （生产实况：早期 MCP 写入的规则行时间字段存在空值/非 ISO 格式）。 */
 function safeIso(value: string | null | undefined): string | null {
   if (!value) return null;
-  const d = new Date(value);
+  let text = String(value).trim();
+  if (!text) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += '+00:00';
+  const normalized = text.replace('Z', '+00:00');
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return value;
-  return `${d.toISOString().replace(/Z$/, '+00:00')}`;
+  const iso = d.toISOString();
+  const originalFrac = normalized.match(/\.(\d{1,6})/);
+  let frac = '';
+  if (originalFrac) {
+    const padded = originalFrac[1].padEnd(6, '0');
+    frac = /^0+$/.test(padded) ? '' : `.${padded}`;
+  } else {
+    const ms = iso.match(/\.(\d{3})Z$/)?.[1] ?? '000';
+    frac = ms === '000' ? '' : `.${ms}000`;
+  }
+  return iso.replace(/\.\d{3}Z$/, frac).replace(/Z$/, '+00:00');
 }
 
 export function recordOut(row: MCPStateRow): Record<string, unknown> {

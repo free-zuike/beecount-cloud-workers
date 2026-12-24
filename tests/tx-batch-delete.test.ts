@@ -139,11 +139,11 @@ describe('批量删除交易(移植上游 test_tx_batch_delete.py)', () => {
     expect(projectionCount('lg-b', ['b-1', 'b-2'])).toBe(2);
   });
 
-  it('超过 200 条 → 400(本地 zValidator;上游 422)', async () => {
+  it('超过 200 条 → 422 FastAPI 校验语义', async () => {
     seedLedger('lg1', 'L1');
     const tooMany = Array.from({ length: 201 }, (_, i) => `tx_${i}`);
     const res = await batchDelete('L1', tooMany);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
   });
 
   it('同 Idempotency-Key 重放 → replay 第一份响应,不重复删、change_id 不前进(对齐上游 test_batch_delete_idempotency_replay)', async () => {

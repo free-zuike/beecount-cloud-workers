@@ -244,6 +244,10 @@ export async function decodeRefreshToken(
     if (payload.type !== 'refresh') {
       return { valid: false, reason: 'Invalid token type' };
     }
+    if (typeof payload.exp === 'number' && Date.now() / 1000 >= payload.exp) {
+      // 对齐上游 decode_token：过期 JWT 在签名校验阶段即失败 → Invalid refresh token
+      return { valid: false, reason: 'Invalid refresh token' };
+    }
     if (typeof payload.sub !== 'string' || !payload.sub) {
       return { valid: false, reason: 'Refresh token expired' };
     }
@@ -305,14 +309,17 @@ export async function validateSignedToken(
   token: string,
   secret: string,
   expectedType: string,
-): Promise<{ userId: string; type: string; scopes: string[] } | { expired: true } | null> {
+): Promise<{ userId: string; type: string; scopes: string[] } | { expired: true } | { wrongType: true } | null> {
   try {
     const payload = await decodeJwtPayload(token, secret);
     if (!payload) return null;
     if (payload.exp && Number(payload.exp) < Math.floor(Date.now() / 1000)) {
       return { expired: true };
     }
-    if (payload.type !== expectedType || typeof payload.sub !== 'string' || !payload.sub) {
+    if (payload.type !== expectedType) {
+      return { wrongType: true };
+    }
+    if (typeof payload.sub !== 'string' || !payload.sub) {
       return null;
     }
     return {
@@ -328,9 +335,9 @@ export async function validateSignedToken(
 export async function validateAccessToken(
   token: string,
   secret: string
-): Promise<{ userId: string; scopes: string[]; clientType?: string } | { expired: true } | null> {
+): Promise<{ userId: string; scopes: string[]; clientType?: string } | { expired: true } | { wrongType: true } | null> {
   const result = await validateSignedToken(token, secret, 'access');
-  if (!result || 'expired' in result) return result;
+  if (!result || 'expired' in result || 'wrongType' in result) return result;
   // 对齐上游 get_current_scopes：scopes 缺失/为空即空集合，不默认给 app_write
   const scopes = Array.isArray(result.scopes)
     ? result.scopes.map(String).filter(s => s)

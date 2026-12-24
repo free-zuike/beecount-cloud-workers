@@ -16,6 +16,7 @@ beforeEach(() => {
   sqlite.exec(WRITE_PATH_TABLES);
   sqlite.prepare("INSERT INTO users (id, email, password_hash) VALUES ('user-1', 'b@x.com', 'x')").run();
   sqlite.prepare("INSERT INTO ledgers (id, user_id, external_id, name, currency) VALUES ('ledger-1', 'user-1', 'ledger-1', 'B', 'CNY')").run();
+  sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('ledger-1', 'user-1', 'owner', '2025-01-01T00:00:00Z')").run();
   sqlite.prepare("INSERT INTO devices (id, user_id, name, platform, created_at) VALUES ('dev-1', 'user-1', 't', 't', '2025-01-01T00:00:00Z')").run();
   sqlite.prepare("INSERT INTO user_account_projection (sync_id, user_id, name, account_type, currency) VALUES ('acc-cash', 'user-1', '现金', 'cash', 'CNY')").run();
   sqlite.prepare("INSERT INTO user_category_projection (sync_id, user_id, name, kind, level) VALUES ('cat-food', 'user-1', '餐饮', 'expense', 1)").run();

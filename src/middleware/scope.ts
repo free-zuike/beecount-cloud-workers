@@ -40,8 +40,13 @@ export const scopeGuard = async (c: Context, next: Next) => {
     required = ['web_write'];
     allowed = loose ? ['app_write'] : [];
   } else if (path.startsWith('/devices/') || path === '/devices' || path.startsWith('/api/v1/devices/') || path === '/api/v1/devices') {
-    required = ['ops_write'];
-    allowed = loose ? ['app_write'] : [];
+    if (/\/sync-health$/.test(path)) {
+      required = ['web_read'];
+      allowed = [];
+    } else {
+      required = ['ops_write'];
+      allowed = loose ? ['app_write'] : [];
+    }
   } else {
     return next();
   }

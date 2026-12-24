@@ -196,7 +196,7 @@ describe('CRUD - Accounts', () => {
       name: '更新后账户',
       type: 'credit_card',
       currency: 'CNY',
-      initialBalance: -50,
+      initialBalance: 50,
       note: 'after',
     });
   });

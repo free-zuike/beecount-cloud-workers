@@ -20,16 +20,19 @@ import { boundedInt } from '../lib/query-params';
 
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
-import { normalizeTransactionAccounts, type TxAccountColumns } from '../lib/transaction-normalization';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { hashPassword, verifyPassword } from '../auth';
-import { insertAuditLog } from '../lib/audit';
+import { insertAuditLog, insertAuditRecord } from '../lib/audit';
 import { getRagService } from '../services/rag-refresh';
-import { ensureMaterialCategoryIcon } from '../services/category_icon';
-import { httpError } from '../lib/http-error';
+import { httpError, validationError } from '../lib/http-error';
 import { requireAnyScopes } from '../middleware/scope';
+import { parseUtcMs, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { resolveApiPrefix } from '../lib/api-prefix';
+import { apiValidator } from '../lib/api-validator';
+import { rebuildProjectionFromSnapshot } from '../lib/projection-rebuild';
+import { snapshotCache } from './sync/snapshot';
 
 // ===========================
 // 辅助函数
@@ -47,18 +50,154 @@ const DEVICE_ONLINE_WINDOW_MS = 10 * 60 * 1000;
 // Schema 定义
 // ===========================
 
-/** 创建用户请求 */
+function normalizeAdminEmail(value: string): string | null {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return null;
+  const domain = normalized.split('@').pop() ?? '';
+  if (!normalized.includes('@') || !domain.includes('.')) return '__INVALID__';
+  return normalized;
+}
+
+/** 创建用户请求（对齐 UserAdminCreateRequest） */
 export const AdminUserCreateSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
+  email: z.string().transform((value, ctx) => {
+    const normalized = normalizeAdminEmail(value);
+    if (!normalized || normalized === '__INVALID__') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid email format' });
+      return z.NEVER;
+    }
+    return normalized;
+  }),
+  password: z.string().min(6),
+  is_admin: z.boolean().default(false),
   is_enabled: z.boolean().default(true),
 });
 
-/** 更新用户请求 */
+/** 更新用户请求（对齐 UserAdminPatchRequest） */
 export const AdminUserPatchSchema = z.object({
-  email: z.string().email().optional(),
-  is_enabled: z.boolean().optional(),
+  email: z.preprocess(
+    (value) => (typeof value === 'string' ? normalizeAdminEmail(value) : value),
+    z.union([
+      z.string().refine((v) => v !== '__INVALID__', 'Invalid email format'),
+      z.null(),
+    ]).optional(),
+  ),
+  is_enabled: z.boolean().nullable().optional(),
 });
+
+/** 修改用户密码请求（对齐 UserAdminPasswordChangeRequest） */
+export const AdminUserPasswordChangeSchema = z.object({
+  admin_password: z.string().min(1),
+  new_password: z.string().min(6),
+});
+
+function toNaiveUtcIso(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const converted = toPythonUtcIso(String(value));
+  if (typeof converted !== 'string') return null;
+  return converted.replace(/\+00:00$/, '');
+}
+
+/** Python json.dumps(value, ensure_ascii=False) 默认分隔符（", " / ": "）。 */
+function pyJsonDumpsAdmin(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'number') return Number.isFinite(value) ? JSON.stringify(value) : 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(pyJsonDumpsAdmin).join(', ')}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).map((k) => `${JSON.stringify(k)}: ${pyJsonDumpsAdmin(obj[k])}`).join(', ')}}`;
+}
+
+function pyJsonTruthy(value: unknown): boolean {
+  if (value === null || value === undefined || value === false) return false;
+  if (value === 0 || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value as object).length > 0;
+  return true;
+}
+
+function parseAdminInt(
+  c: any, name: string, def: number, min?: number, max?: number,
+): number | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return def;
+  const trimmed = String(raw).trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['query', name],
+      msg: 'Input should be a valid integer, unable to parse string as an integer', input: raw,
+    }]);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return validationError(c, [{
+      type: 'int_parsing', loc: ['query', name],
+      msg: 'Input should be a valid integer, unable to parse string as an integer', input: raw,
+    }]);
+  }
+  if (min !== undefined && parsed < min) {
+    return validationError(c, [{
+      type: 'greater_than_equal', loc: ['query', name],
+      msg: `Input should be greater than or equal to ${min}`, input: parsed, ctx: { ge: min },
+    }]);
+  }
+  if (max !== undefined && parsed > max) {
+    return validationError(c, [{
+      type: 'less_than_equal', loc: ['query', name],
+      msg: `Input should be less than or equal to ${max}`, input: parsed, ctx: { le: max },
+    }]);
+  }
+  return parsed;
+}
+
+function parseAdminBool(c: any, name: string, def: boolean): boolean | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return def;
+  const value = String(raw).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on', 'y', 't'].includes(value)) return true;
+  if (['false', '0', 'no', 'off', 'n', 'f'].includes(value)) return false;
+  return validationError(c, [{
+    type: 'bool_parsing', loc: ['query', name],
+    msg: 'Input should be a valid boolean, unable to interpret input', input: raw,
+  }]);
+}
+
+interface AdminUserRow {
+  id: string;
+  email: string;
+  is_admin: number;
+  is_enabled: number;
+  created_at: string;
+  display_name: string | null;
+  avatar_file_id: string | null;
+  avatar_version: number | null;
+}
+
+function toAdminUserOut(row: AdminUserRow, apiPrefix: string): AdminUserOut {
+  const avatarVersion = Number(row.avatar_version ?? 0);
+  const avatarFileId = (row.avatar_file_id ?? '').trim();
+  return {
+    id: row.id,
+    email: row.email,
+    is_admin: Boolean(row.is_admin),
+    is_enabled: Boolean(row.is_enabled),
+    created_at: toNaiveUtcIso(row.created_at) as string,
+    display_name: row.display_name ?? null,
+    avatar_url: avatarFileId ? `${apiPrefix}/profile/avatar/${row.id}?v=${avatarVersion}` : null,
+    avatar_version: avatarVersion,
+  };
+}
+
+async function loadAdminUserRow(db: D1Database, userId: string): Promise<AdminUserRow | null> {
+  return db.prepare(
+    `SELECT u.id, u.email, u.is_admin, u.is_enabled, u.created_at,
+            p.display_name, p.avatar_file_id, p.avatar_version
+     FROM users u
+     LEFT JOIN user_profiles p ON p.user_id = u.id
+     WHERE u.id = ?`,
+  ).bind(userId).first<AdminUserRow>();
+}
 
 // ===========================
 // 类型定义
@@ -96,6 +235,7 @@ type Bindings = {
   DB: D1Database;
   JWT_SECRET: string;
   R2?: R2Bucket;
+  API_PREFIX?: string;
   BEECOUNT_DO: DurableObjectNamespace;
   RAG_INDEX_SOURCE_URL?: string;
   EMBEDDING_MODEL?: string;
@@ -117,8 +257,33 @@ const adminRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
  * 检查当前用户是否为管理员
  */
 adminRouter.use('/*', async (c, next) => {
+  const path = c.req.path;
+
+  // 上游 admin.py 只有部分端点 require_admin_user；以下端点仅需 ops_write
+  // （backup upload/artifacts 需 ops_write 或 app_write）。
+  if (/\/backups\/artifacts$/.test(path)) {
+    const denied = requireAnyScopes(c, ['ops_write'], ['app_write']);
+    if (denied) return denied;
+    return next();
+  }
+  if (/\/backups\/(?:create|restore)$/.test(path)) {
+    const denied = requireAnyScopes(c, ['ops_write'], []);
+    if (denied) return denied;
+    return next();
+  }
+  if (/\/health$/.test(path) || /\/rag\/status$/.test(path)
+    || /\/devices\/online$/.test(path) || /\/devices$/.test(path)
+    || /\/sync\/errors$/.test(path)) {
+    const denied = requireAnyScopes(c, ['ops_write'], []);
+    if (denied) return denied;
+    return next();
+  }
+
   const userId = c.get('userId');
   const db = c.env.DB;
+
+  const denied = requireAnyScopes(c, ['ops_write'], []);
+  if (denied) return denied;
 
   const user = await db
     .prepare('SELECT is_admin FROM users WHERE id = ?')
@@ -128,12 +293,6 @@ adminRouter.use('/*', async (c, next) => {
   if (!user || !user.is_admin) {
     return httpError(c, 403, 'Admin required');
   }
-  const path = c.req.path;
-  const backupScoped = /\/backups\/(?:upload-db|upload-snapshot|artifacts)$/.test(path);
-  const denied = backupScoped
-    ? requireAnyScopes(c, ['ops_write', 'app_write'], [])
-    : requireAnyScopes(c, ['ops_write'], []);
-  if (denied) return denied;
 
   await next();
 });
@@ -141,43 +300,29 @@ adminRouter.use('/*', async (c, next) => {
 // Health check endpoint
 adminRouter.get('/health', async (c) => {
   const db = c.env.DB;
-  
   try {
     await db.prepare('SELECT 1').first();
-    
-    // 直接返回 UTC 时间，前端 formatIsoDateTime 用 new Date().getHours() 自动转本地时间
-    // 不做任何时区偏移计算，避免 DB 中 timezone_offset 值不准确导致时间错误
-    
-    // 查询在线用户数（5分钟内有活动视为在线）
     let onlineCount = 0;
     try {
-      const onlineThreshold = new Date(Date.now() - DEVICE_ONLINE_WINDOW_MS).toISOString();
-      const onlineResult = await db
-        .prepare(`SELECT COUNT(DISTINCT user_id) as count 
-                  FROM devices 
-                  WHERE last_seen_at > ?`)
-        .bind(onlineThreshold)
-        .first<{ count: number }>();
-      onlineCount = onlineResult?.count || 0;
-    } catch {}
-    
+      const { getWsManager } = await import('../lib/ws-manager');
+      onlineCount = getWsManager().getOnlineUsers().length;
+    } catch { /* ignore */ }
     return c.json({
       status: 'ok',
       db: 'connected',
       online_ws_users: onlineCount,
-      time: new Date().toISOString(),
+      time: toPythonUtcIso(new Date()),
     });
-  } catch (error) {
+  } catch {
     return c.json({
       status: 'error',
       db: 'disconnected',
       online_ws_users: 0,
-      time: new Date().toISOString(),
+      time: toPythonUtcIso(new Date()),
     }, 503);
   }
 });
 
-// ---------------------------------------------------------------------------
 // GET /admin/overview - 管理员概览
 // ---------------------------------------------------------------------------
 
@@ -204,9 +349,9 @@ adminRouter.get('/overview', async (c) => {
     db.prepare('SELECT COUNT(*) as cnt FROM users WHERE is_enabled = 1').first<{ cnt: number }>(),
     db.prepare('SELECT COUNT(*) as cnt FROM ledgers').first<{ cnt: number }>(),
     db.prepare('SELECT COUNT(*) as cnt FROM read_tx_projection').first<{ cnt: number }>(),
-    db.prepare('SELECT COUNT(DISTINCT sync_id) as cnt FROM user_account_projection').first<{ cnt: number }>(),
-    db.prepare('SELECT COUNT(DISTINCT sync_id) as cnt FROM user_category_projection').first<{ cnt: number }>(),
-    db.prepare('SELECT COUNT(DISTINCT sync_id) as cnt FROM user_tag_projection').first<{ cnt: number }>(),
+    db.prepare('SELECT COUNT(*) as cnt FROM user_account_projection').first<{ cnt: number }>(),
+    db.prepare('SELECT COUNT(*) as cnt FROM user_category_projection').first<{ cnt: number }>(),
+    db.prepare('SELECT COUNT(*) as cnt FROM user_tag_projection').first<{ cnt: number }>(),
   ]);
 
   const response: AdminOverviewOut = {
@@ -235,23 +380,33 @@ adminRouter.get('/overview', async (c) => {
  */
 adminRouter.get('/users', async (c) => {
   const db = c.env.DB;
-  const q = c.req.query('q') ?? null;
-  const status = c.req.query('status') ?? null;
-  const limit = boundedInt(c.req.query('limit'), 100, 1, 1000);
-  const offset = boundedInt(c.req.query('offset'), 0, 0, 1_000_000);
+  const qRaw = c.req.query('q');
+  const statusRaw = c.req.query('status');
+  let status = 'enabled';
+  if (statusRaw !== undefined) {
+    if (!['enabled', 'disabled', 'all'].includes(statusRaw)) {
+      return validationError(c, [{
+        type: 'literal_error', loc: ['query', 'status'],
+        msg: "Input should be 'enabled', 'disabled' or 'all'", input: statusRaw,
+      }]);
+    }
+    status = statusRaw;
+  }
+  const limitParsed = parseAdminInt(c, 'limit', 100, 1, 500);
+  if (limitParsed instanceof Response) return limitParsed;
+  const offsetParsed = parseAdminInt(c, 'offset', 0, 0);
+  if (offsetParsed instanceof Response) return offsetParsed;
 
-  let whereClause = 'WHERE 1=1';
+  const conditions: string[] = [];
   const params: (string | number)[] = [];
-
-  if (q) {
-    whereClause += ' AND (u.email LIKE ? OR p.display_name LIKE ?)';
-    params.push(`%${q}%`, `%${q}%`);
+  if (qRaw && qRaw.trim()) {
+    const like = `%${qRaw.trim()}%`;
+    conditions.push('(LOWER(u.email) LIKE LOWER(?) OR LOWER(u.id) LIKE LOWER(?))');
+    params.push(like, like);
   }
-  if (status === 'enabled') {
-    whereClause += ' AND u.is_enabled = 1';
-  } else if (status === 'disabled') {
-    whereClause += ' AND u.is_enabled = 0';
-  }
+  if (status === 'enabled') conditions.push('u.is_enabled = 1');
+  else if (status === 'disabled') conditions.push('u.is_enabled = 0');
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
   const rows = await db
     .prepare(
@@ -260,35 +415,21 @@ adminRouter.get('/users', async (c) => {
        FROM users u
        LEFT JOIN user_profiles p ON p.user_id = u.id
        ${whereClause}
-       ORDER BY u.created_at DESC
-       LIMIT ? OFFSET ?`
+       ORDER BY u.created_at DESC, u.id DESC
+       LIMIT ? OFFSET ?`,
     )
-    .bind(...params, limit, offset)
-    .all<{
-      id: string;
-      email: string;
-      is_admin: number;
-      is_enabled: number;
-      created_at: string;
-      display_name: string | null;
-      avatar_file_id: string | null;
-      avatar_version: number | null;
-    }>();
+    .bind(...params, limitParsed, offsetParsed)
+    .all<AdminUserRow>();
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) as cnt FROM users u ${whereClause}`)
+    .bind(...params)
+    .first<{ cnt: number }>();
 
-  const totalRow = await db.prepare('SELECT COUNT(*) as cnt FROM users').first<{ cnt: number }>();
-
-  const items: AdminUserOut[] = rows.results.map((row) => ({
-    id: row.id,
-    email: row.email,
-    is_admin: Boolean(row.is_admin),
-    is_enabled: Boolean(row.is_enabled),
-    created_at: row.created_at,
-    display_name: row.display_name,
-    avatar_url: row.avatar_file_id,
-    avatar_version: row.avatar_version ?? 0,
-  }));
-
-  return c.json({ total: totalRow?.cnt ?? 0, items });
+  const apiPrefix = resolveApiPrefix(c.env.API_PREFIX);
+  return c.json({
+    total: totalRow?.cnt ?? 0,
+    items: rows.results.map((row) => toAdminUserOut(row, apiPrefix)),
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -302,47 +443,51 @@ adminRouter.get('/users', async (c) => {
  * - 需要管理员权限
  * - 创建用户及其初始 profile
  */
-adminRouter.post('/users', zValidator('json', AdminUserCreateSchema), async (c) => {
+adminRouter.post('/users', apiValidator('json', AdminUserCreateSchema), async (c) => {
   const db = c.env.DB;
-  const req = c.req.valid('json');
-  const serverNow = nowUtc();
+  const req = c.req.valid('json') as { email: string; password: string; is_admin: boolean; is_enabled: boolean };
+  const serverNow = new Date().toISOString();
 
-  // 检查邮箱是否已存在
+  if (req.password.length < 6) {
+    return httpError(c, 400, 'User password too short');
+  }
   const existing = await db
     .prepare('SELECT id FROM users WHERE email = ?')
-    .bind(req.email.toLowerCase())
+    .bind(req.email)
     .first();
-
   if (existing) {
     return httpError(c, 409, 'User email exists');
   }
 
   const userId = randomUUID();
   const passwordHash = await hashPassword(req.password);
+  await db.prepare(
+    `INSERT INTO users (id, email, password_hash, is_admin, is_enabled, created_at)
+     VALUES (?, ?, ?, 0, ?, ?)`,
+  ).bind(userId, req.email, passwordHash, req.is_enabled ? 1 : 0, serverNow).run();
 
-  await db.batch([
-    db.prepare(
-      `INSERT INTO users (id, email, password_hash, is_admin, is_enabled, created_at)
-       VALUES (?, ?, ?, 0, ?, ?)`
-    ).bind(userId, req.email.toLowerCase(), passwordHash, req.is_enabled ? 1 : 0, serverNow),
-    db.prepare(
-      `INSERT INTO user_profiles (user_id, display_name, avatar_version)
-       VALUES (?, ?, 0)`
-    ).bind(userId, req.email.split('@')[0]),
-  ]);
-
-  await insertAuditLog({ db, userId: c.get('userId'), action: 'admin_user_create', entityType: 'user', entityId: userId, details: { email: req.email.toLowerCase() } });
+  await insertAuditRecord(db, {
+    userId: c.get('userId'),
+    action: 'admin_user_create',
+    metadata: {
+      targetUserId: userId,
+      targetEmail: req.email,
+      isAdmin: false,
+      isEnabled: req.is_enabled,
+      requestedIsAdmin: Boolean(req.is_admin),
+    },
+  });
 
   return c.json({
     id: userId,
-    email: req.email.toLowerCase(),
+    email: req.email,
     is_admin: false,
     is_enabled: req.is_enabled,
-    created_at: serverNow,
+    created_at: toPydanticUtcIso(serverNow),
     display_name: null,
     avatar_url: null,
     avatar_version: 0,
-  } as AdminUserOut);
+  } as AdminUserOut, 201);
 });
 
 // ---------------------------------------------------------------------------
@@ -356,87 +501,47 @@ adminRouter.post('/users', zValidator('json', AdminUserCreateSchema), async (c) 
  * - 可更新邮箱和启用状态
  * - 不能通过此接口修改密码（需要单独端点）
  */
-adminRouter.patch('/users/:id', zValidator('json', AdminUserPatchSchema), async (c) => {
+adminRouter.patch('/users/:id', apiValidator('json', AdminUserPatchSchema), async (c) => {
   const db = c.env.DB;
   const userId = c.req.param('id');
-  const req = c.req.valid('json');
+  const req = c.req.valid('json') as { email?: string | null; is_enabled?: boolean | null };
 
   const user = await db
-    .prepare('SELECT id FROM users WHERE id = ?')
+    .prepare('SELECT id, email, is_admin, is_enabled FROM users WHERE id = ?')
     .bind(userId)
-    .first();
+    .first<{ id: string; email: string; is_admin: number; is_enabled: number }>();
+  if (!user) return httpError(c, 404, 'User not found');
 
-  if (!user) {
-    return httpError(c, 404, 'User not found');
-  }
-
-  // 阻止禁用管理员用户（与原版对齐）
-  if (req.is_enabled === false) {
-    const targetUser = await db.prepare('SELECT is_admin FROM users WHERE id = ?').bind(userId).first<{ is_admin: number }>();
-    if (targetUser?.is_admin) {
-      return httpError(c, 400, 'Cannot disable an admin user');
-    }
-  }
-
-  if (req.email) {
-    // 检查新邮箱是否被占用
+  const changes: Record<string, unknown> = {};
+  if (req.email && req.email !== '__INVALID__' && req.email !== user.email) {
     const existing = await db
       .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
-      .bind(req.email.toLowerCase(), userId)
+      .bind(req.email, userId)
       .first();
-
-    if (existing) {
-      return httpError(c, 409, 'Email already in use');
+    if (existing) return httpError(c, 409, 'Email already in use');
+    await db.prepare('UPDATE users SET email = ? WHERE id = ?').bind(req.email, userId).run();
+    changes.email = req.email;
+  }
+  if (req.is_enabled !== undefined && req.is_enabled !== null
+    && Boolean(req.is_enabled) !== Boolean(user.is_enabled)) {
+    if (req.is_enabled === false && user.is_admin) {
+      return httpError(c, 400, 'Cannot disable an admin user');
     }
-
-    await db.prepare('UPDATE users SET email = ? WHERE id = ?').bind(req.email.toLowerCase(), userId).run();
+    await db.prepare('UPDATE users SET is_enabled = ? WHERE id = ?')
+      .bind(req.is_enabled ? 1 : 0, userId).run();
+    changes.isEnabled = req.is_enabled;
   }
 
-  if (req.is_enabled !== undefined) {
-    await db
-      .prepare('UPDATE users SET is_enabled = ? WHERE id = ?')
-      .bind(req.is_enabled ? 1 : 0, userId)
-      .run();
+  if (Object.keys(changes).length > 0) {
+    await insertAuditRecord(db, {
+      userId: c.get('userId'),
+      action: 'admin_user_patch',
+      metadata: { targetUserId: userId, ...changes },
+    });
   }
-
-  // 返回更新后的用户
-  const row = await db
-    .prepare(
-      `SELECT u.id, u.email, u.is_admin, u.is_enabled, u.created_at,
-              p.display_name, p.avatar_file_id, p.avatar_version
-       FROM users u
-       LEFT JOIN user_profiles p ON p.user_id = u.id
-       WHERE u.id = ?`
-    )
-    .bind(userId)
-    .first<{
-      id: string;
-      email: string;
-      is_admin: number;
-      is_enabled: number;
-      created_at: string;
-      display_name: string | null;
-      avatar_file_id: string | null;
-      avatar_version: number | null;
-    }>();
-
-  if (!row) {
-    return httpError(c, 404, 'User not found');
-  }
-
-  const response: AdminUserOut = {
-    id: row.id,
-    email: row.email,
-    is_admin: Boolean(row.is_admin),
-    is_enabled: Boolean(row.is_enabled),
-    created_at: row.created_at,
-    display_name: row.display_name,
-    avatar_url: row.avatar_file_id,
-    avatar_version: row.avatar_version ?? 0,
-  };
-
-  await insertAuditLog({ db, userId: c.get('userId'), action: 'admin_user_patch', entityType: 'user', entityId: userId, details: { changes: Object.keys(req).filter(k => (req as any)[k] !== undefined) } });
-  return c.json(response);
+  const row = await loadAdminUserRow(db, userId);
+  if (!row) return httpError(c, 404, 'User not found');
+  return c.json(toAdminUserOut(row, resolveApiPrefix(c.env.API_PREFIX)));
 });
 
 // ---------------------------------------------------------------------------
@@ -453,48 +558,40 @@ adminRouter.patch('/users/:id', zValidator('json', AdminUserPatchSchema), async 
 adminRouter.delete('/users/:id', async (c) => {
   const db = c.env.DB;
   const userId = c.req.param('id');
-
-  // 不能删除自己
   const currentUserId = c.get('userId');
   if (userId === currentUserId) {
     return httpError(c, 400, 'Cannot delete current admin user');
   }
-
-  const user = await db.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first();
-
-  if (!user) {
-    return httpError(c, 404, 'User not found');
-  }
-
-  // 阻止删除管理员用户（与原版对齐）
-  const targetUser = await db.prepare('SELECT is_admin FROM users WHERE id = ?').bind(userId).first<{ is_admin: number }>();
-  if (targetUser?.is_admin) {
-    return httpError(c, 400, 'Cannot delete an admin user');
-  }
-
-  const now = nowUtc();
-
-  // 软删除（与原版对齐：禁用而非物理删除）
-  await db
-    .prepare('UPDATE users SET is_enabled = 0, is_admin = 0 WHERE id = ?')
+  const user = await db
+    .prepare('SELECT id, email, is_admin, is_enabled, created_at FROM users WHERE id = ?')
     .bind(userId)
-    .run();
+    .first<{ id: string; email: string; is_admin: number; is_enabled: number; created_at: string }>();
+  if (!user) return httpError(c, 404, 'User not found');
+  if (user.is_admin) return httpError(c, 400, 'Cannot delete an admin user');
 
-  // 撤销该用户的所有 refresh tokens
-  await db
-    .prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
-    .bind(now, userId)
-    .run();
+  const now = new Date().toISOString();
+  const results = await db.batch([
+    db.prepare('UPDATE users SET is_enabled = 0, is_admin = 0 WHERE id = ?').bind(userId),
+    db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now, userId),
+    db.prepare('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now, userId),
+  ]);
+  const revokedTokens = Number((results[1] as { meta?: { changes?: number } })?.meta?.changes ?? 0);
+  const revokedDevices = Number((results[2] as { meta?: { changes?: number } })?.meta?.changes ?? 0);
 
-  // 撤销该用户的所有设备
-  await db
-    .prepare('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
-    .bind(now, userId)
-    .run();
+  await insertAuditRecord(db, {
+    userId: currentUserId,
+    action: 'admin_user_soft_delete',
+    metadata: {
+      targetUserId: user.id,
+      targetEmail: user.email,
+      revokedRefreshTokens: revokedTokens,
+      revokedDevices,
+    },
+  });
 
-  await insertAuditLog({ db, userId: c.get('userId'), action: 'admin_user_delete', entityType: 'user', entityId: userId, details: { soft_delete: true } });
-
-  return c.json({ id: userId, email: null, is_admin: false, is_enabled: false, created_at: null });
+  const row = await loadAdminUserRow(db, userId);
+  if (!row) return httpError(c, 404, 'User not found');
+  return c.json(toAdminUserOut(row, resolveApiPrefix(c.env.API_PREFIX)));
 });
 
 // ---------------------------------------------------------------------------
@@ -509,58 +606,78 @@ adminRouter.delete('/users/:id', async (c) => {
  */
 adminRouter.get('/devices', async (c) => {
   const db = c.env.DB;
-  const view = c.req.query('view') ?? 'deduped';
-  const activeWithinDays = boundedInt(c.req.query('active_within_days'), 30, 0, 3650);
+  const currentUserId = c.get('userId');
+  const qRaw = c.req.query('q');
+  const filterUserId = c.req.query('user_id');
+  const onlineOnlyParsed = parseAdminBool(c, 'online_only', false);
+  if (onlineOnlyParsed instanceof Response) return onlineOnlyParsed;
+  const activeParsed = parseAdminInt(c, 'active_within_days', 30, 0, 3650);
+  if (activeParsed instanceof Response) return activeParsed;
+  const limitParsed = parseAdminInt(c, 'limit', 100, 1, 500);
+  if (limitParsed instanceof Response) return limitParsed;
+  const offsetParsed = parseAdminInt(c, 'offset', 0, 0);
+  if (offsetParsed instanceof Response) return offsetParsed;
 
-  let whereClause = 'd.revoked_at IS NULL';
-  const bindParams: (string | number)[] = [];
+  const currentUser = await db
+    .prepare('SELECT is_admin FROM users WHERE id = ?')
+    .bind(currentUserId)
+    .first<{ is_admin: number }>();
+  const isAdmin = Boolean(currentUser?.is_admin);
 
-  if (activeWithinDays > 0) {
-    const cutoff = new Date(Date.now() - activeWithinDays * 24 * 60 * 60 * 1000).toISOString();
-    whereClause += ' AND d.last_seen_at >= ?';
-    bindParams.push(cutoff);
+  const conditions = ['d.revoked_at IS NULL'];
+  const params: (string | number)[] = [];
+  if (!isAdmin) {
+    conditions.push('d.user_id = ?');
+    params.push(currentUserId);
+  } else if (filterUserId) {
+    conditions.push('d.user_id = ?');
+    params.push(filterUserId);
   }
-
-  // 支持前端已有的筛选参数
-  const userId = c.req.query('user_id');
-  if (userId) {
-    whereClause += ' AND d.user_id = ?';
-    bindParams.push(userId);
+  if (activeParsed > 0) {
+    const cutoff = new Date(Date.now() - activeParsed * 24 * 60 * 60 * 1000).toISOString();
+    conditions.push('datetime(d.last_seen_at) >= datetime(?)');
+    params.push(cutoff);
   }
-  const onlineOnly = c.req.query('online_only') === 'true';
-  if (onlineOnly) {
+  if (onlineOnlyParsed) {
     const onlineThreshold = new Date(Date.now() - DEVICE_ONLINE_WINDOW_MS).toISOString();
-    whereClause += ' AND d.last_seen_at > ?';
-    bindParams.push(onlineThreshold);
+    conditions.push('datetime(d.last_seen_at) >= datetime(?)');
+    params.push(onlineThreshold);
   }
+  if (qRaw && qRaw.trim()) {
+    const like = `%${qRaw.trim()}%`;
+    conditions.push(`(LOWER(d.name) LIKE LOWER(?) OR LOWER(d.id) LIKE LOWER(?)
+      OR LOWER(d.platform) LIKE LOWER(?) OR LOWER(u.email) LIKE LOWER(?))`);
+    params.push(like, like, like, like);
+  }
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
-  const stmt = db.prepare(
-    `SELECT d.id, d.name, d.platform, d.app_version, d.os_version, d.device_model,
-            d.last_ip, d.created_at, d.last_seen_at,
-            u.id as user_id, u.email as user_email
-     FROM devices d
-     JOIN users u ON d.user_id = u.id
-     WHERE ${whereClause}
-     ORDER BY d.last_seen_at DESC`
-  );
-  const rows = await (bindParams.length > 0 ? stmt.bind(...bindParams) : stmt).all<{
-      id: string;
-      name: string;
-      platform: string;
-      app_version: string | null;
-      os_version: string | null;
-      device_model: string | null;
-      last_ip: string | null;
-      created_at: string;
-      last_seen_at: string;
-      user_id: string;
-      user_email: string;
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) as cnt FROM devices d JOIN users u ON u.id = d.user_id ${whereClause}`)
+    .bind(...params)
+    .first<{ cnt: number }>();
+  const rows = await db
+    .prepare(
+      `SELECT d.id, d.name, d.platform, d.app_version, d.os_version, d.device_model,
+              d.last_ip, d.created_at, d.last_seen_at, d.revoked_at,
+              u.id as user_id, u.email as user_email
+       FROM devices d
+       JOIN users u ON u.id = d.user_id
+       ${whereClause}
+       ORDER BY d.last_seen_at DESC, d.created_at DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .bind(...params, limitParsed, offsetParsed)
+    .all<{
+      id: string; name: string; platform: string; app_version: string | null;
+      os_version: string | null; device_model: string | null; last_ip: string | null;
+      created_at: string; last_seen_at: string; revoked_at: string | null;
+      user_id: string; user_email: string;
     }>();
 
-  const onlineThreshold = new Date(Date.now() - DEVICE_ONLINE_WINDOW_MS).toISOString();
-
-  if (view === 'sessions') {
-    const items = rows.results.map((row) => ({
+  const thresholdMs = Date.now() - DEVICE_ONLINE_WINDOW_MS;
+  const items = rows.results.map((row) => {
+    const lastSeenMs = parseUtcMs(row.last_seen_at);
+    return {
       id: row.id,
       name: row.name,
       platform: row.platform,
@@ -568,53 +685,15 @@ adminRouter.get('/devices', async (c) => {
       os_version: row.os_version,
       device_model: row.device_model,
       last_ip: row.last_ip,
-      created_at: row.created_at,
-      last_seen_at: row.last_seen_at,
-      is_online: row.last_seen_at > onlineThreshold,
+      created_at: toNaiveUtcIso(row.created_at),
+      last_seen_at: toNaiveUtcIso(row.last_seen_at),
+      is_online: row.revoked_at === null && lastSeenMs !== null && lastSeenMs >= thresholdMs,
       user_id: row.user_id,
       user_email: row.user_email,
-      session_count: 1,
-    }));
-    return c.json({ total: items.length, items });
-  }
+    };
+  });
 
-  // deduped 视图 — 按 (user_id, name, platform, device_model, os_version, app_version) 分组
-  const norm = (v: string | null) => (v || '').trim().toLowerCase() || '__empty__';
-  const groups = new Map<string, typeof rows.results>();
-  for (const row of rows.results) {
-    const key = [row.user_id, row.name, row.platform, row.device_model, row.os_version, row.app_version].map(norm).join('|');
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(row);
-  }
-
-  const items: Array<{
-    id: string; name: string; platform: string; app_version: string | null;
-    os_version: string | null; device_model: string | null; last_ip: string | null;
-    created_at: string; last_seen_at: string; is_online: boolean;
-    user_id: string; user_email: string; session_count: number;
-  }> = [];
-
-  for (const bucket of groups.values()) {
-    const primary = bucket[0]; // 已按 last_seen_at DESC 排序
-    items.push({
-      id: primary.id,
-      name: primary.name,
-      platform: primary.platform,
-      app_version: primary.app_version,
-      os_version: primary.os_version,
-      device_model: primary.device_model,
-      last_ip: primary.last_ip,
-      created_at: primary.created_at,
-      last_seen_at: primary.last_seen_at,
-      is_online: primary.last_seen_at > onlineThreshold,
-      user_id: primary.user_id,
-      user_email: primary.user_email,
-      session_count: bucket.length,
-    });
-  }
-
-  items.sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
-  return c.json({ total: items.length, items });
+  return c.json({ total: totalRow?.cnt ?? 0, items });
 });
 
 // ---------------------------------------------------------------------------
@@ -623,159 +702,136 @@ adminRouter.get('/devices', async (c) => {
 
 adminRouter.get('/devices/online', async (c) => {
   const db = c.env.DB;
-
+  const userId = c.get('userId');
   const onlineThreshold = new Date(Date.now() - DEVICE_ONLINE_WINDOW_MS).toISOString();
-
-  const result = await db
+  const rows = await db
     .prepare(
-      `SELECT COUNT(*) as total_online,
-              COUNT(DISTINCT user_id) as unique_users
+      `SELECT id, name, platform, last_seen_at
        FROM devices
-       WHERE revoked_at IS NULL AND last_seen_at > ?`
+       WHERE user_id = ? AND revoked_at IS NULL AND datetime(last_seen_at) >= datetime(?)`,
     )
-    .bind(onlineThreshold)
-    .first<{ total_online: number; unique_users: number }>();
+    .bind(userId, onlineThreshold)
+    .all<{ id: string; name: string; platform: string; last_seen_at: string }>();
 
   return c.json({
-    total_online: result?.total_online ?? 0,
-    unique_users: result?.unique_users ?? 0,
-    online_threshold_seconds: DEVICE_ONLINE_WINDOW_MS / 1000,
+    count: rows.results.length,
+    devices: rows.results.map((device) => ({
+      id: device.id,
+      name: device.name,
+      platform: device.platform,
+      lastSeenAt: toNaiveUtcIso(device.last_seen_at),
+    })),
   });
 });
 
 // ---------------------------------------------------------------------------
-// GET /admin/logs - 获取最近日志（简化版）
-// ---------------------------------------------------------------------------
-
-/**
- * 获取最近的日志条目
- *
- * 功能说明：
- * - 返回最近的审计日志
- * - 用于管理员排查问题
- */
-// 修改用户密码
-export const AdminUserPasswordChangeSchema = z.object({
-  admin_password: z.string(),
-  new_password: z.string().min(8),
-});
-adminRouter.post('/users/:id/password', zValidator('json', AdminUserPasswordChangeSchema), async (c) => {
+adminRouter.post('/users/:id/password', apiValidator('json', AdminUserPasswordChangeSchema), async (c) => {
   const db = c.env.DB;
   const userId = c.req.param('id');
-  const { admin_password, new_password } = c.req.valid('json');
+  const req = c.req.valid('json') as { admin_password: string; new_password: string };
   const currentUserId = c.get('userId');
 
-  // 验证当前管理员的密码
   const currentUser = await db
     .prepare('SELECT id, password_hash FROM users WHERE id = ?')
     .bind(currentUserId)
     .first<{ id: string; password_hash: string }>();
-
-  if (!currentUser) {
-    return httpError(c, 404, 'User not found');
-  }
-
-  const passwordValid = await verifyPassword(currentUser.password_hash, admin_password);
-  if (!passwordValid) {
+  if (!currentUser || !(await verifyPassword(currentUser.password_hash, req.admin_password))) {
     return httpError(c, 401, 'Admin password mismatch');
   }
 
-  // 检查目标用户是否存在
   const targetUser = await db
     .prepare('SELECT id FROM users WHERE id = ?')
     .bind(userId)
     .first();
+  if (!targetUser) return httpError(c, 404, 'User not found');
 
-  if (!targetUser) {
-    return httpError(c, 404, 'User not found');
-  }
-
-  // 密码更新与 refresh token 吊销必须是同一事务。
-  const newPasswordHash = await hashPassword(new_password);
+  const newPasswordHash = await hashPassword(req.new_password);
   const revokeAt = new Date().toISOString();
-  await db.batch([
+  const results = await db.batch([
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(newPasswordHash, userId),
     db.prepare('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(revokeAt, userId),
   ]);
+  const revokedRefreshTokens = Number((results[1] as { meta?: { changes?: number } })?.meta?.changes ?? 0);
 
-  // 返回更新后的用户信息
-  const updatedUser = await db
-    .prepare(
-      `SELECT u.id, u.email, u.is_admin, u.is_enabled, u.created_at,
-              p.display_name, p.avatar_file_id, p.avatar_version
-       FROM users u
-       LEFT JOIN user_profiles p ON p.user_id = u.id
-       WHERE u.id = ?`
-    )
-    .bind(userId)
-    .first<{
-      id: string;
-      email: string;
-      is_admin: number;
-      is_enabled: number;
-      created_at: string;
-      display_name: string | null;
-      avatar_file_id: string | null;
-      avatar_version: number | null;
-    }>();
+  await insertAuditRecord(db, {
+    userId: currentUserId,
+    action: 'admin_user_password_change',
+    metadata: { targetUserId: userId, revokedRefreshTokens },
+  });
 
-  if (!updatedUser) {
-    return httpError(c, 404, 'User not found');
-  }
-
-  const response: AdminUserOut = {
-    id: updatedUser.id,
-    email: updatedUser.email,
-    is_admin: Boolean(updatedUser.is_admin),
-    is_enabled: Boolean(updatedUser.is_enabled),
-    created_at: updatedUser.created_at,
-    display_name: updatedUser.display_name,
-    avatar_url: updatedUser.avatar_file_id,
-    avatar_version: updatedUser.avatar_version ?? 0,
-  };
-
-  return c.json(response);
+  const row = await loadAdminUserRow(db, userId);
+  if (!row) return httpError(c, 404, 'User not found');
+  return c.json(toAdminUserOut(row, resolveApiPrefix(c.env.API_PREFIX)));
 });
 
+// ---------------------------------------------------------------------------
 adminRouter.get('/logs', async (c) => {
-  const limit = boundedInt(c.req.query('limit'), 500, 1, 1000);
+  const rawLimit = c.req.query('limit');
+  let limit = 200;
+  if (rawLimit !== undefined) {
+    const trimmed = String(rawLimit).trim();
+    if (!/^[+-]?\d+$/.test(trimmed) || !Number.isFinite(Number(trimmed))) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'limit'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
+      }]);
+    }
+    const parsed = Number(trimmed);
+    if (parsed < 1) return validationError(c, [{ type: 'greater_than_equal', loc: ['query', 'limit'], msg: 'Input should be greater than or equal to 1', input: String(parsed) }]);
+    if (parsed > 1000) return validationError(c, [{ type: 'less_than_equal', loc: ['query', 'limit'], msg: 'Input should be less than or equal to 1000', input: String(parsed) }]);
+    limit = parsed;
+  }
   const level = c.req.query('level');
   const q = c.req.query('q');
   const source = c.req.query('source');
-  const sinceSeq = boundedInt(c.req.query('since_seq'), 0, 0, Number.MAX_SAFE_INTEGER);
+  const rawSince = c.req.query('since_seq');
+  let sinceSeq: number | null = null;
+  if (rawSince !== undefined) {
+    const trimmed = String(rawSince).trim();
+    if (!/^[+-]?\d+$/.test(trimmed) || !Number.isFinite(Number(trimmed))) {
+      return validationError(c, [{ type: 'int_parsing', loc: ['query', 'since_seq'], msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawSince }]);
+    }
+    const parsed = Number(trimmed);
+    if (parsed < 0) return validationError(c, [{ type: 'greater_than_equal', loc: ['query', 'since_seq'], msg: 'Input should be greater than or equal to 0', input: String(parsed) }]);
+    sinceSeq = parsed;
+  }
 
-  // 从 LogBuffer DO（内存 ring buffer）读日志 —— 对齐原版「内存，重启清零」。
-  // 审计事件（insertAuditLog）仍在 D1 持久化，但普通日志/请求日志只进内存。
   const doId = c.env.BEECOUNT_DO.idFromName('log-global');
   const stub = c.env.BEECOUNT_DO.get(doId);
-  const params = new URLSearchParams({ limit: String(limit) });
+  const params = new URLSearchParams({ limit: '1000' });
   if (level && level !== 'ALL') params.set('level', level);
   if (source) params.set('source', source);
-  if (sinceSeq > 0) params.set('since_seq', String(sinceSeq));
+  if (sinceSeq !== null && sinceSeq > 0) params.set('since_seq', String(sinceSeq));
   const resp = await stub.fetch(`https://do/log/get?${params.toString()}`);
   const data = await resp.json() as {
     logs: Array<{ id: number; level: string; source: string; message: string; timestamp: string }>;
     total: number;
   };
-
-  const items = data.logs
-    .filter((l) => !q || l.message.includes(q) || l.source.includes(q))
-    .map((l) => ({
-      seq: l.id,
-      ts: l.timestamp,
-      level: l.level || 'INFO',
-      logger: l.source || 'audit',
-      message: l.message,
-      ledger_id: null,
-      user_id: null,
-      device_id: null,
-      metadata: {} as Record<string, unknown>,
-    }));
-
+  const sourcePrefixes = (source ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+  const qLow = q && q.trim() ? q.trim().toLowerCase() : null;
+  const filtered = data.logs.filter((l) => {
+    if (sourcePrefixes.length > 0 && !sourcePrefixes.some((p) => String(l.source || '').startsWith(p))) {
+      return false;
+    }
+    if (qLow !== null && !`${l.message} ${l.source}`.toLowerCase().includes(qLow)) return false;
+    return true;
+  });
+  const page = filtered.slice(-limit);
+  const items = page.map((l) => ({
+    seq: l.id,
+    ts: toPythonUtcIso(l.timestamp) ?? l.timestamp,
+    level: l.level || 'INFO',
+    logger: l.source || 'audit',
+    message: l.message,
+    ledger_id: null,
+    user_id: null,
+    device_id: null,
+  }));
+  const latestSeq = items.length > 0 ? items[items.length - 1].seq : (sinceSeq ?? 0);
   return c.json({
     items,
     capacity: 1000,
-    latest_seq: items.length > 0 ? items[items.length - 1].seq : 0,
+    latest_seq: latestSeq,
   });
 });
 
@@ -783,77 +839,120 @@ adminRouter.get('/logs', async (c) => {
 // POST /admin/backups/create - 创建本地备份快照
 // ---------------------------------------------------------------------------
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+async function parseJsonObjectBody(c: any): Promise<Record<string, unknown> | Response> {
+  let data: unknown;
+  try {
+    data = await c.req.json();
+  } catch {
+    return validationError(c, [{
+      type: 'json_invalid', loc: ['body'], msg: 'JSON decode error', input: {},
+    }]);
+  }
+  if (!isPlainObject(data)) {
+    return validationError(c, [{
+      type: 'model_attributes_type', loc: ['body'],
+      msg: 'Input should be a valid dictionary or object to extract fields from', input: data,
+    }]);
+  }
+  return data;
+}
+
+function requiredStringIssue(
+  c: any, body: Record<string, unknown>, field: string,
+): { value: string } | Response {
+  if (!(field in body)) {
+    return validationError(c, [{
+      type: 'missing', loc: ['body', field], msg: 'Field required',
+    }]);
+  }
+  if (typeof body[field] !== 'string') {
+    return validationError(c, [{
+      type: 'string_type', loc: ['body', field], msg: 'Input should be a valid string', input: body[field],
+    }]);
+  }
+  return { value: body[field] as string };
+}
+
+async function findAccessibleLedger(
+  db: D1Database, userId: string, ledgerExternalId: string,
+): Promise<{ id: string; user_id: string; external_id: string } | null> {
+  return db.prepare(
+    `SELECT l.id, l.user_id, l.external_id
+     FROM ledgers l
+     JOIN ledger_members lm ON lm.ledger_id = l.id
+     WHERE lm.user_id = ? AND l.external_id = ?
+     LIMIT 1`,
+  ).bind(userId, ledgerExternalId).first<{ id: string; user_id: string; external_id: string }>();
+}
+
 export const BackupCreateSchema = z.object({
   ledger_id: z.string(),
-  note: z.string().optional(),
+  note: z.string().nullable().optional(),
 });
 
-adminRouter.post('/backups/create', zValidator('json', BackupCreateSchema), async (c) => {
+adminRouter.post('/backups/create', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  const { ledger_id: ledgerId, note } = c.req.valid('json');
-  const serverNow = nowUtc();
-
-  if (!ledgerId) {
-    return httpError(c, 400, 'ledger_id is required');
+  const parsed = await parseJsonObjectBody(c);
+  if (parsed instanceof Response) return parsed;
+  const ledgerIdParsed = requiredStringIssue(c, parsed, 'ledger_id');
+  if (ledgerIdParsed instanceof Response) return ledgerIdParsed;
+  const ledgerId = ledgerIdParsed.value;
+  let note: string | null = null;
+  if ('note' in parsed && parsed.note !== null) {
+    if (typeof parsed.note !== 'string') {
+      return validationError(c, [{
+        type: 'string_type', loc: ['body', 'note'], msg: 'Input should be a valid string', input: parsed.note,
+      }]);
+    }
+    note = parsed.note;
   }
 
-  const ledger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerId)
-    .first<{ id: string; external_id: string }>();
-
+  const ledger = await findAccessibleLedger(db, userId, ledgerId);
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
 
-  const transactions = await db
-    .prepare('SELECT * FROM read_tx_projection WHERE ledger_id = ?')
-    .bind(ledger.id)
-    .all();
-  const accounts = await db
-    .prepare('SELECT * FROM user_account_projection WHERE user_id = ?')
-    .bind(userId)
-    .all();
-  const categories = await db
-    .prepare('SELECT * FROM user_category_projection WHERE user_id = ?')
-    .bind(userId)
-    .all();
-  const tags = await db
-    .prepare('SELECT * FROM user_tag_projection WHERE user_id = ?')
-    .bind(userId)
-    .all();
-  const budgets = await db
-    .prepare('SELECT * FROM read_budget_projection WHERE ledger_id = ?')
-    .bind(ledger.id)
-    .all();
+  const snapshotRow = await db.prepare(
+    `SELECT payload_json FROM sync_changes
+     WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'upsert'
+     ORDER BY change_id DESC LIMIT 1`,
+  ).bind(ledger.id).first<{ payload_json: string }>();
+  if (!snapshotRow) {
+    return httpError(c, 404, 'No snapshot for ledger');
+  }
 
-  const snapshotData = {
-    ledger_external_id: ledger.external_id,
-    transactions: transactions.results,
-    accounts: accounts.results,
-    categories: categories.results,
-    tags: tags.results,
-    budgets: budgets.results,
-    exported_at: serverNow,
-  };
-
-  const snapshotJson = JSON.stringify(snapshotData);
+  let snapshotPayload: unknown;
+  try {
+    snapshotPayload = JSON.parse(snapshotRow.payload_json);
+  } catch {
+    snapshotPayload = snapshotRow.payload_json;
+  }
+  const snapshotJson = JSON.stringify(snapshotPayload);
   const snapshotId = randomUUID();
+  const serverNow = nowUtc();
 
-  await db
-    .prepare(
-      `INSERT INTO backup_snapshots (id, user_id, ledger_id, snapshot_json, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-    .bind(snapshotId, userId, ledger.id, snapshotJson, note || `Admin backup ${serverNow}`, serverNow)
-    .run();
+  await db.prepare(
+    `INSERT INTO backup_snapshots (id, user_id, ledger_id, snapshot_json, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(snapshotId, userId, ledger.id, snapshotJson, note, serverNow).run();
+
+  await insertAuditRecord(db, {
+    userId,
+    ledgerId: ledger.id,
+    action: 'backup_create',
+    metadata: { ledgerId, snapshotId },
+  });
 
   return c.json({
     snapshot_id: snapshotId,
-    ledger_id: ledger.external_id,
-    created_at: serverNow,
-  }, 201);
+    ledger_id: ledgerId,
+    created_at: toPydanticUtcIso(serverNow),
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -863,24 +962,66 @@ adminRouter.post('/backups/create', zValidator('json', BackupCreateSchema), asyn
 adminRouter.get('/backups/artifacts', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  const ledgerId = c.req.query('ledger_id') || undefined;
-  const kind = c.req.query('kind') || undefined;
-  const limit = boundedInt(c.req.query('limit'), 100, 1, 500);
+  const ledgerId = c.req.query('ledger_id');
+  const rawKind = c.req.query('kind');
+  const rawLimit = c.req.query('limit');
+
+  let kind: string | null = null;
+  if (rawKind !== undefined) {
+    if (rawKind !== 'db' && rawKind !== 'snapshot') {
+      return validationError(c, [{
+        type: 'literal_error', loc: ['query', 'kind'],
+        msg: "Input should be 'db' or 'snapshot'", input: rawKind,
+      }]);
+    }
+    kind = rawKind;
+  }
+  let limit = 100;
+  if (rawLimit !== undefined) {
+    const trimmed = String(rawLimit).trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'limit'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
+      }]);
+    }
+    const parsedLimit = Number(trimmed);
+    if (!Number.isFinite(parsedLimit)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'limit'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
+      }]);
+    }
+    if (parsedLimit < 1) {
+      return validationError(c, [{
+        type: 'greater_than_equal', loc: ['query', 'limit'],
+        msg: 'Input should be greater than or equal to 1', input: String(parsedLimit),
+      }]);
+    }
+    if (parsedLimit > 500) {
+      return validationError(c, [{
+        type: 'less_than_equal', loc: ['query', 'limit'],
+        msg: 'Input should be less than or equal to 500', input: String(parsedLimit),
+      }]);
+    }
+    limit = parsedLimit;
+  }
 
   let q = `SELECT a.id, a.user_id, a.ledger_id, a.kind, a.file_name, a.content_type,
                   a.checksum_sha256, a.size_bytes, a.metadata_json, a.created_at,
                   l.external_id
            FROM backup_artifacts a
-           LEFT JOIN ledgers l ON l.id = a.ledger_id`;
-  const conds = ['a.user_id = ?'];
+           JOIN ledgers l ON l.id = a.ledger_id`;
+  const conds = ['l.user_id = ?'];
   const p: unknown[] = [userId];
 
   if (ledgerId) {
-    // ledger_id 是 external_id（前端传的），先查内部 id
-    const led = await db.prepare('SELECT id FROM ledgers WHERE user_id = ? AND external_id = ?').bind(userId, ledgerId).first<{ id: string }>();
-    if (!led) return c.json([]);
+    const ledger = await findAccessibleLedger(db, userId, ledgerId);
+    if (!ledger) {
+      return httpError(c, 404, 'Ledger not found');
+    }
     conds.push('a.ledger_id = ?');
-    p.push(led.id);
+    p.push(ledger.id);
   }
   if (kind) {
     conds.push('a.kind = ?');
@@ -897,11 +1038,11 @@ adminRouter.get('/backups/artifacts', async (c) => {
   }>();
 
   const items = rows.results.map((row) => {
-    let metadata: Record<string, unknown> = {};
-    try { metadata = row.metadata_json ? JSON.parse(row.metadata_json) : {}; } catch { /* ignore */ }
-    const meta = { ...metadata };
-    const note = typeof meta.note === 'string' ? meta.note : null;
-    delete meta.note;
+    let parsedMeta: unknown = {};
+    try { parsedMeta = row.metadata_json ? JSON.parse(row.metadata_json) : {}; } catch { /* ignore */ }
+    const metadata = isPlainObject(parsedMeta) ? { ...parsedMeta } : {};
+    const note = typeof metadata.note === 'string' ? metadata.note : null;
+    delete metadata.note;
     return {
       id: row.id,
       ledger_id: row.external_id || row.ledger_id || '',
@@ -910,10 +1051,10 @@ adminRouter.get('/backups/artifacts', async (c) => {
       content_type: row.content_type,
       checksum: row.checksum_sha256,
       size: row.size_bytes,
-      created_at: row.created_at,
+      created_at: toPydanticUtcIso(row.created_at),
       created_by: row.user_id,
       note,
-      metadata: meta,
+      metadata,
     };
   });
 
@@ -926,143 +1067,122 @@ adminRouter.get('/backups/artifacts', async (c) => {
 
 export const BackupRestoreSchema = z.object({
   snapshot_id: z.string(),
-  device_id: z.string().optional(),
+  device_id: z.string().nullable().optional(),
 });
 
-// 恢复时把快照中的账户/分类/标签/预算整体回写（按 user/ledger 范围 wipe+repopulate），
-// 对齐上游“恢复带回整个账本”的语义；快照行即投影表的完整行，列名一一对应。
-async function restoreProjectionEntities(
-  db: D1Database, table: string, rows: unknown, deleteSql: string, deleteArg: string,
-  overrides: Record<string, string> = {},
-): Promise<void> {
-  await db.prepare(deleteSql).bind(deleteArg).run();
-  if (!Array.isArray(rows)) return;
-  for (const raw of rows) {
-    const merged = { ...(raw as Record<string, unknown>), ...overrides };
-    const cols = Object.keys(merged).filter((k) => merged[k] !== undefined && merged[k] !== null);
-    if (cols.length === 0) continue;
-    const placeholders = cols.map(() => '?').join(',');
-    await db.prepare(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${placeholders})`)
-      .bind(...cols.map((c) => merged[c] as string | number | null)).run();
-  }
-}
-
-adminRouter.post('/backups/restore', zValidator('json', BackupRestoreSchema), async (c) => {
+adminRouter.post('/backups/restore', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  const { snapshot_id: artifact_id, device_id } = c.req.valid('json');
-  const serverNow = nowUtc();
+  const parsed = await parseJsonObjectBody(c);
+  if (parsed instanceof Response) return parsed;
+  const snapshotIdParsed = requiredStringIssue(c, parsed, 'snapshot_id');
+  if (snapshotIdParsed instanceof Response) return snapshotIdParsed;
+  const snapshotId = snapshotIdParsed.value;
+  let deviceId: string | null = null;
+  if ('device_id' in parsed && parsed.device_id !== null) {
+    if (typeof parsed.device_id !== 'string') {
+      return validationError(c, [{
+        type: 'string_type', loc: ['body', 'device_id'],
+        msg: 'Input should be a valid string', input: parsed.device_id,
+      }]);
+    }
+    deviceId = parsed.device_id;
+  }
 
-  const snapshot = await db
-    .prepare('SELECT * FROM backup_snapshots WHERE id = ?')
-    .bind(artifact_id)
-    .first<{ id: string; user_id: string; ledger_id: string; snapshot_json: string }>();
-
+  const snapshot = await db.prepare(
+    `SELECT id, user_id, ledger_id, snapshot_json FROM backup_snapshots WHERE id = ?`,
+  ).bind(snapshotId).first<{
+    id: string; user_id: string; ledger_id: string; snapshot_json: string;
+  }>();
   if (!snapshot) {
-    // 对齐原版 restore：404 "Snapshot not found"
     return httpError(c, 404, 'Snapshot not found');
   }
 
-  // 对齐原版：json.loads 不捕获解析异常 —— 损坏快照直接抛，走全局 500 INTERNAL_ERROR
-  const snapshotData = JSON.parse(snapshot.snapshot_json) as Record<string, unknown>;
-
-  const ledgerExternalId = (snapshotData as { ledger_external_id?: string }).ledger_external_id;
-
-  let targetLedger = await db
-    .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
-    .first<{ id: string; external_id: string }>();
-
-  if (!targetLedger) {
-    targetLedger = await db
-      .prepare('SELECT id, external_id FROM ledgers WHERE user_id = ? LIMIT 1')
-      .bind(userId)
-      .first<{ id: string; external_id: string }>();
-  }
-
-  if (!targetLedger) {
+  const ledger = await db.prepare(
+    `SELECT id, user_id, external_id FROM ledgers WHERE id = ?`,
+  ).bind(snapshot.ledger_id).first<{ id: string; user_id: string; external_id: string }>();
+  if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
 
-  let restoredTransactions = 0;
-
-  const transactions = (snapshotData as { transactions?: unknown[] }).transactions;
-  if (Array.isArray(transactions)) {
-    for (const tx of transactions) {
-      const txRecord = tx as Record<string, unknown>;
-      const syncId = txRecord.sync_id as string;
-      if (!syncId) continue;
-
-      // restore all transactions from snapshot
-
-      await db
-        .prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
-        .bind(targetLedger.id, syncId)
-        .run();
-
-      const txAcc = normalizeTransactionAccounts(txRecord.tx_type as string, txRecord as unknown as TxAccountColumns);
-
-      await db
-        .prepare(
-          `INSERT OR REPLACE INTO read_tx_projection
-           (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
-            category_sync_id, category_name, category_kind,
-            account_sync_id, account_name,
-            from_account_sync_id, from_account_name,
-            to_account_sync_id, to_account_name,
-            tags_csv, tag_sync_ids_json, attachments_json, tx_index, source_change_id,
-            exclude_from_stats, exclude_from_budget,
-            created_by_user_id, last_edited_by_user_id,
-            currency_code, native_amount)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .bind(
-          targetLedger.id, syncId, userId,
-          txRecord.tx_type, txRecord.amount, txRecord.happened_at, txRecord.note ?? null,
-          txRecord.category_sync_id ?? null, txRecord.category_name ?? null, txRecord.category_kind ?? null,
-          txAcc.account_sync_id, txAcc.account_name,
-          txAcc.from_account_sync_id, txAcc.from_account_name,
-          txAcc.to_account_sync_id, txAcc.to_account_name,
-          txRecord.tags_csv ?? null, txRecord.tag_sync_ids_json ?? null, txRecord.attachments_json ?? null,
-          txRecord.tx_index ?? 0, txRecord.source_change_id ?? 0,
-          // 缺省 False（列是 NOT NULL，不能绑 NULL）
-          txRecord.exclude_from_stats ? 1 : 0,
-          txRecord.exclude_from_budget ? 1 : 0,
-          txRecord.created_by_user_id ?? null, txRecord.last_edited_by_user_id ?? null,
-          txRecord.currency_code ?? null, txRecord.native_amount ?? null,
-        )
-        .run();
-
-      restoredTransactions++;
-    }
+  // Single-user-per-ledger: only the owner (or an admin) may restore.
+  const currentUser = await db.prepare(
+    'SELECT is_admin FROM users WHERE id = ?',
+  ).bind(userId).first<{ is_admin: number }>();
+  if (ledger.user_id !== userId && !currentUser?.is_admin) {
+    return httpError(c, 404, 'Ledger not found');
   }
 
-  // 恢复整个账本：账户/分类/标签按 user_id 整体回写，预算按 ledger_id 整体回写
-  await restoreProjectionEntities(db, 'user_account_projection', (snapshotData as { accounts?: unknown }).accounts, 'DELETE FROM user_account_projection WHERE user_id = ?', userId, { user_id: userId });
-  const rawCategories = (snapshotData as { categories?: unknown }).categories;
-  const normalizedCategories = Array.isArray(rawCategories)
-    ? rawCategories.map((raw) => {
-        if (!raw || typeof raw !== 'object') return raw;
-        const row = raw as Record<string, unknown>;
-        const normalized = ensureMaterialCategoryIcon({
-          name: row.name, icon: row.icon, iconType: row.icon_type,
-        });
-        return { ...row, icon: normalized.icon };
-      })
-    : rawCategories;
-  await restoreProjectionEntities(db, 'user_category_projection', normalizedCategories, 'DELETE FROM user_category_projection WHERE user_id = ?', userId, { user_id: userId });
-  await restoreProjectionEntities(db, 'user_tag_projection', (snapshotData as { tags?: unknown }).tags, 'DELETE FROM user_tag_projection WHERE user_id = ?', userId, { user_id: userId });
-  await restoreProjectionEntities(db, 'read_budget_projection', (snapshotData as { budgets?: unknown }).budgets, 'DELETE FROM read_budget_projection WHERE ledger_id = ?', targetLedger.id, { ledger_id: targetLedger.id });
+  // json.loads 不捕获解析异常 —— 损坏快照走全局 500
+  const payload = JSON.parse(snapshot.snapshot_json) as unknown;
+  const serverNow = nowUtc();
 
-  await insertAuditLog({
-    db, userId, ledgerId: targetLedger.id, action: 'restore', entityType: 'backup_snapshot',
-    details: { artifact_id, restored_transactions: restoredTransactions },
+  const insertRes = await db.prepare(
+    `INSERT INTO sync_changes
+     (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at,
+      updated_by_device_id, updated_by_user_id, scope)
+     VALUES (?, ?, 'ledger_snapshot', 'ledger_snapshot_restore', 'upsert', ?, ?, ?, ?, 'ledger')`,
+  ).bind(
+    userId, snapshot.ledger_id, JSON.stringify(payload), serverNow,
+    deviceId, userId,
+  ).run();
+  const changeId = Number(insertRes.meta.last_row_id);
+
+  snapshotCache.delete(snapshot.ledger_id);
+
+  let restoredSnapshot: Record<string, unknown> | null = null;
+  const content = isPlainObject(payload) && typeof payload.content === 'string' ? payload.content : null;
+  if (content && content.trim()) {
+    try {
+      const maybeSnap = JSON.parse(content);
+      if (isPlainObject(maybeSnap)) restoredSnapshot = maybeSnap;
+    } catch {
+      restoredSnapshot = null;
+    }
+  }
+  if (restoredSnapshot !== null) {
+    await rebuildProjectionFromSnapshot(db, {
+      ledgerId: snapshot.ledger_id,
+      userId: ledger.user_id,
+      snapshot: restoredSnapshot,
+      sourceChangeId: changeId,
+    });
+  }
+
+  await insertAuditRecord(db, {
+    userId,
+    ledgerId: snapshot.ledger_id,
+    action: 'backup_restore',
+    metadata: { snapshotId: snapshot.id },
   });
+
+  const wsMessage = {
+    type: 'backup_restore',
+    serverCursor: changeId,
+    serverTimestamp: toPydanticUtcIso(serverNow),
+  };
+  // Single-user-per-ledger: notify the owner only.
+  try {
+    const doNamespace = c.env.BEECOUNT_DO;
+    if (doNamespace) {
+      const doId = doNamespace.idFromName(`ws-${ledger.user_id}`);
+      const doStub = doNamespace.get(doId);
+      await doStub.fetch(new Request('https://dummy/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: JSON.stringify(wsMessage) }),
+      }));
+    }
+  } catch { /* best-effort */ }
+  try {
+    const { getWsManager } = await import('../lib/ws-manager');
+    await getWsManager().broadcastToUser(ledger.user_id, wsMessage);
+  } catch { /* best-effort */ }
 
   return c.json({
     restored: true,
-    ledger_id: ledgerExternalId,
-    change_id: 0,
+    ledger_id: ledger.external_id,
+    change_id: changeId,
   });
 });
 
@@ -1071,57 +1191,33 @@ adminRouter.post('/backups/restore', zValidator('json', BackupRestoreSchema), as
 // ---------------------------------------------------------------------------
 
 adminRouter.get('/sync/errors', async (c) => {
+  const userId = c.get('userId');
   const db = c.env.DB;
-  const limit = boundedInt(c.req.query('limit'), 100, 1, 1000);
-
   const rows = await db
     .prepare(
-      `SELECT sc.change_id, sc.user_id, sc.ledger_id, sc.entity_type, sc.entity_sync_id,
-              sc.action, sc.payload_json, sc.updated_at, sc.updated_by_device_id, sc.updated_by_user_id,
-              l.external_id as ledger_external_id, l.name as ledger_name, u.email as user_email
-       FROM sync_changes sc
-       LEFT JOIN ledgers l ON l.id = sc.ledger_id
-       LEFT JOIN users u ON u.id = sc.user_id
-       WHERE sc.action = 'delete'
-          OR sc.payload_json = '{}'
-          OR sc.payload_json IS NULL
-       ORDER BY sc.change_id DESC
-       LIMIT ?`
+      `SELECT id, action, metadata_json, created_at
+       FROM audit_logs
+       WHERE user_id = ? AND action IN ('sync_error', 'sync_conflict')
+       ORDER BY id DESC
+       LIMIT 200`,
     )
-    .bind(limit)
-    .all<{
-      change_id: number;
-      user_id: string;
-      ledger_id: string;
-      entity_type: string;
-      entity_sync_id: string;
-      action: string;
-      payload_json: string;
-      updated_at: string;
-      updated_by_device_id: string | null;
-      updated_by_user_id: string | null;
-      ledger_external_id: string | null;
-      ledger_name: string | null;
-      user_email: string | null;
-    }>();
+    .bind(userId)
+    .all<{ id: number; action: string; metadata_json: string | null; created_at: string | null }>();
 
-  const errors = rows.results.map((row) => ({
-    change_id: row.change_id,
-    entity_type: row.entity_type,
-    entity_sync_id: row.entity_sync_id,
-    action: row.action,
-    error_type: row.action === 'delete' ? 'delete_tombstone' : 'empty_payload',
-    updated_at: row.updated_at,
-    device_id: row.updated_by_device_id,
-    user_id: row.user_id,
-    user_email: row.user_email,
-    ledger_id: row.ledger_external_id,
-    ledger_name: row.ledger_name,
-  }));
-
-  return c.json({ errors, count: errors.length });
+  const items = rows.results.map((row) => {
+    let metadata: unknown = null;
+    try { metadata = row.metadata_json ? JSON.parse(row.metadata_json) : null; } catch { metadata = null; }
+    return {
+      id: row.id,
+      action: row.action,
+      metadata,
+      createdAt: toNaiveUtcIso(row.created_at),
+    };
+  });
+  return c.json({ count: items.length, items });
 });
 
+// ---------------------------------------------------------------------------
 // Integrity scan endpoint
 adminRouter.get('/integrity/scan', async (c) => {
   const db = c.env.DB;
@@ -1184,7 +1280,9 @@ adminRouter.get('/integrity/scan', async (c) => {
 // ---------------------------------------------------------------------------
 
 adminRouter.get('/rag/status', async (c) => {
-  const checkLatest = c.req.query('check_latest') === 'true';
+  const checkLatestParsed = parseAdminBool(c, 'check_latest', false);
+  if (checkLatestParsed instanceof Response) return checkLatestParsed;
+  const checkLatest = checkLatestParsed;
   const service = getRagService(c.env);
   await service.init();
   const status = checkLatest ? await service.checkLatest() : service.statusValue();
@@ -1215,9 +1313,42 @@ adminRouter.get('/data-cleanup/scan', async (c) => {
 
 adminRouter.post('/data-cleanup/clean', async (c) => {
   const db = c.env.DB;
-  const body = await c.req.json().catch(() => ({ records: [] }));
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return validationError(c, [{
+      type: 'json_invalid', loc: ['body'], msg: 'JSON decode error', input: {},
+    }]);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || !Array.isArray((body as Record<string, unknown>).records)) {
+    return validationError(c, [{
+      type: 'missing', loc: ['body', 'records'], msg: 'Field required',
+    }]);
+  }
+  const records = (body as { records: Array<Record<string, unknown>> }).records;
+  const knownTypes = new Set([
+    'tx_missing_category', 'tx_missing_account', 'tx_missing_from_account',
+    'tx_missing_to_account', 'budget_missing_category', 'category_missing_parent',
+    'sync_change_missing_entity', 'attachment_no_ref', 'attachment_file_missing',
+    'disk_file_no_row', 'tx_ref_broken_attachment', 'attachment_dup_ref',
+  ]);
+  for (const record of records) {
+    const type = record && typeof record === 'object' ? String(record.type ?? '') : '';
+    if (!record || typeof record !== 'object' || Array.isArray(record)
+      || typeof record.type !== 'string' || typeof record.title !== 'string'
+      || typeof record.subtitle !== 'string') {
+      return validationError(c, [{
+        type: 'missing', loc: ['body', 'records'], msg: 'Field required',
+      }]);
+    }
+    if (!knownTypes.has(type)) {
+      return httpError(c, 400, `unknown orphan type: ${type}`);
+    }
+  }
   const { clean } = await import('../services/data-cleanup/cleaner');
-  const result = await clean(db, body.records || [], c.env.R2, c.get('userId'));
+  const result = await clean(db, records as never, c.env.R2, c.get('userId'));
   return c.json(result);
 });
 
@@ -1230,7 +1361,9 @@ adminRouter.post('/data-cleanup/clean', async (c) => {
 adminRouter.get('/debug/snapshot/:ledgerExternalId', async (c) => {
   const db = c.env.DB;
   const ledgerExternalId = c.req.param('ledgerExternalId');
-  const recentChanges = boundedInt(c.req.query('recent_changes'), 20, 1, 100);
+  const recentChangesParsed = parseAdminInt(c, 'recent_changes', 20, 1, 100);
+  if (recentChangesParsed instanceof Response) return recentChangesParsed;
+  const recentChanges = recentChangesParsed;
 
   const ledger = await db
     .prepare('SELECT id, external_id FROM ledgers WHERE external_id = ?')
@@ -1259,7 +1392,7 @@ adminRouter.get('/debug/snapshot/:ledgerExternalId', async (c) => {
     const payloadObj = payload && typeof payload === 'object' && !Array.isArray(payload)
       ? payload as Record<string, unknown>
       : null;
-    const rawJson = payload ? JSON.stringify(payload) : '';
+    const rawJson = pyJsonTruthy(payload) ? Array.from(pyJsonDumpsAdmin(payload)).slice(0, 500).join('') : '';
     let contentSnapshot: Record<string, unknown> = {};
     const content = payloadObj?.content;
     if (typeof content === 'string' && content.trim()) {
@@ -1273,7 +1406,7 @@ adminRouter.get('/debug/snapshot/:ledgerExternalId', async (c) => {
     snapshotInfo = {
       exists: true,
       change_id: snapshotRow.change_id,
-      updated_at: snapshotRow.updated_at ?? null,
+      updated_at: toNaiveUtcIso(snapshotRow.updated_at),
       source: metadata && typeof metadata === 'object' && !Array.isArray(metadata)
         ? ((metadata as Record<string, unknown>).source ?? null)
         : null,
@@ -1283,7 +1416,7 @@ adminRouter.get('/debug/snapshot/:ledgerExternalId', async (c) => {
         tags: count('tags'),
         items: count('items'),
       },
-      raw_preview: rawJson ? rawJson.slice(0, 500) : '',
+      raw_preview: rawJson,
     };
   }
 
@@ -1307,7 +1440,7 @@ adminRouter.get('/debug/snapshot/:ledgerExternalId', async (c) => {
       entity_type: row.entity_type,
       entity_sync_id: row.entity_sync_id,
       action: row.action,
-      updated_at: row.updated_at ?? null,
+      updated_at: toNaiveUtcIso(row.updated_at),
       updated_by_device_id: row.updated_by_device_id ?? null,
     };
   });

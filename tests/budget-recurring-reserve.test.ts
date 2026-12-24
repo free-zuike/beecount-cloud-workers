@@ -143,8 +143,8 @@ describe('预算用量周期支出预留（移植上游 test_budget_recurring_re
     expect(before.body.recurring_reserve_items).toEqual([
       { name: '房租', due_date: '2030-01-10', amount: 100 },
     ]);
-    expect(before.body.period_start).toBe('2030-01-01T00:00:00.000Z');
-    expect(before.body.period_end).toBe('2030-02-01T00:00:00.000Z');
+    expect(before.body.period_start).toBe('2030-01-01T00:00:00Z');
+    expect(before.body.period_end).toBe('2030-02-01T00:00:00Z');
 
     // 模拟调度器落账并推进游标
     sqlite.prepare(
@@ -204,8 +204,8 @@ describe('预算用量周期支出预留（移植上游 test_budget_recurring_re
     expect(result.status).toBe(200);
     expect(result.body.recurring_reserve).toBe(0);
     expect(result.body.recurring_reserve_items).toEqual([]);
-    expect(result.body.period_start).toBe('2027-03-01T05:00:00.000Z');
-    expect(result.body.period_end).toBe('2027-04-01T04:00:00.000Z');
+    expect(result.body.period_start).toBe('2027-03-01T05:00:00Z');
+    expect(result.body.period_end).toBe('2027-04-01T04:00:00Z');
 
     const bad = await usage('?include_recurring=true&tz_offset_minutes=-300&time_zone=Invalid/Timezone');
     expect(bad.status).toBe(422);

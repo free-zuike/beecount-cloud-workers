@@ -265,21 +265,21 @@ describe('Sync - Full sync', () => {
     expect(res.status).toBe(200);
     const body = await res.json() as any;
     const content = JSON.parse(body.snapshot.payload.content);
-    const account = content.accounts.find((item: any) => item.sync_id === accountId);
+    const account = content.accounts.find((item: any) => item.syncId === accountId);
 
-    expect(account).toMatchObject({
-      sync_id: accountId,
+    // 对齐上游 snapshot_builder.build：干净 camelCase snapshot shape
+    expect(account).toEqual({
       syncId: accountId,
-      account_type: 'debit',
+      name: 'Full Sync Account',
       type: 'debit',
-      accountType: 'debit',
-      initial_balance: 123.45,
+      currency: 'USD',
       initialBalance: 123.45,
       creditLimit: 500,
       billingDay: 3,
       paymentDueDay: 20,
       bankName: 'Test Bank',
       cardLastFour: '1234',
+      hidden: false,
     });
   });
 

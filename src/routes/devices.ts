@@ -18,6 +18,7 @@ import { Hono } from 'hono';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { listSyncFailures } from '../services/sync-health';
 import { httpError, validationError } from '../lib/http-error';
+import { parseUtcMs, toPydanticUtcIso } from '../lib/datetime';
 
 // ===========================
 // 辅助函数
@@ -27,6 +28,16 @@ import { httpError, validationError } from '../lib/http-error';
 function nowUtc(): string {
   return new Date().toISOString();
 }
+
+/** SQLAlchemy SQLite 读回的 DateTime(timezone=False) 经 Pydantic 序列化为无时区后缀的 UTC ISO。 */
+function toNaiveUtcIso(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const ms = parseUtcMs(value);
+  if (ms === null) return value;
+  const iso = new Date(ms).toISOString();
+  return iso.replace(/\.(\d{3})Z$/, (_m, frac: string) => (frac === '000' ? '' : `.${frac}000`));
+}
+
 
 // ===========================
 // 类型定义
@@ -98,60 +109,60 @@ devicesRouter.get('/', async (c) => {
   const daysRaw = c.req.query('active_within_days');
   let activeWithinDays = 30;
   if (daysRaw !== undefined) {
-    const parsed = Number(daysRaw.trim());
-    if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    const trimmedDays = String(daysRaw).trim();
+    if (!/^[+-]?\d+$/.test(trimmedDays)) {
       return validationError(c, [{
         type: 'int_parsing', loc: ['query', 'active_within_days'],
         msg: 'Input should be a valid integer, unable to parse string as an integer',
+        input: daysRaw,
+      }]);
+    }
+    const parsed = Number(trimmedDays);
+    if (!Number.isFinite(parsed)) {
+      return validationError(c, [{
+        type: 'int_parsing', loc: ['query', 'active_within_days'],
+        msg: 'Input should be a valid integer, unable to parse string as an integer',
+        input: daysRaw,
       }]);
     }
     if (parsed < 0) {
       return validationError(c, [{
         type: 'greater_than_equal', loc: ['query', 'active_within_days'],
         msg: 'Input should be greater than or equal to 0',
+        input: parsed, ctx: { ge: 0 },
       }]);
     }
     activeWithinDays = parsed;
   }
 
-  // 计算活跃时间窗口（0 表示不过滤，与原版对齐）
-  const cutoff = activeWithinDays > 0 ? new Date(Date.now() - activeWithinDays * 24 * 60 * 60 * 1000).toISOString() : null;
+  // 计算活跃时间窗口（0 表示不过滤，与原版对齐）；按解析后的 datetime 比较，
+  // 兼容 naive `YYYY-MM-DD HH:MM:SS` 与带时区 ISO 混存。
+  const cutoffMs = activeWithinDays > 0
+    ? Date.now() - activeWithinDays * 24 * 60 * 60 * 1000 : null;
 
-  const rows = cutoff
-    ? await db.prepare(
-        `SELECT id, name, platform, app_version, os_version, device_model,
-                last_ip, last_seen_at, created_at
-         FROM devices
-         WHERE user_id = ? AND revoked_at IS NULL AND last_seen_at >= ?
-         ORDER BY last_seen_at DESC`
-      ).bind(userId, cutoff).all<{
-        id: string;
-        name: string;
-        platform: string;
-        app_version: string | null;
-        os_version: string | null;
-        device_model: string | null;
-        last_ip: string | null;
-        last_seen_at: string;
-        created_at: string;
-      }>()
-    : await db.prepare(
-        `SELECT id, name, platform, app_version, os_version, device_model,
-                last_ip, last_seen_at, created_at
-         FROM devices
-         WHERE user_id = ? AND revoked_at IS NULL
-         ORDER BY last_seen_at DESC`
-      ).bind(userId).all<{
-        id: string;
-        name: string;
-        platform: string;
-        app_version: string | null;
-        os_version: string | null;
-        device_model: string | null;
-        last_ip: string | null;
-        last_seen_at: string;
-        created_at: string;
-      }>();
+  const rawRows = await db.prepare(
+    `SELECT id, name, platform, app_version, os_version, device_model,
+            last_ip, last_seen_at, created_at
+     FROM devices
+     WHERE user_id = ? AND revoked_at IS NULL
+     ORDER BY last_seen_at DESC`,
+  ).bind(userId).all<{
+    id: string;
+    name: string;
+    platform: string;
+    app_version: string | null;
+    os_version: string | null;
+    device_model: string | null;
+    last_ip: string | null;
+    last_seen_at: string;
+    created_at: string;
+  }>();
+  const sortMs = (row: { last_seen_at: string }): number => parseUtcMs(row.last_seen_at) ?? 0;
+  const filtered = rawRows.results
+    .filter((row) => cutoffMs === null || sortMs(row) >= cutoffMs)
+    .slice()
+    .sort((a, b) => sortMs(b) - sortMs(a));
+  const rows = { results: filtered };
 
   // deduped 视图：按 (user_id, name, platform, device_model, os_version, app_version) 分组
   if (view === 'deduped') {
@@ -179,13 +190,13 @@ devicesRouter.get('/', async (c) => {
         os_version: primary.os_version,
         device_model: primary.device_model,
         last_ip: primary.last_ip,
-        last_seen_at: primary.last_seen_at,
-        created_at: primary.created_at,
+        last_seen_at: toNaiveUtcIso(primary.last_seen_at) as string,
+        created_at: toNaiveUtcIso(primary.created_at) as string,
         session_count: count,
       });
     }
     // 按 last_seen_at 倒序排列（与原版对齐）
-    result.sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
+    result.sort((a, b) => (parseUtcMs(b.last_seen_at) ?? 0) - (parseUtcMs(a.last_seen_at) ?? 0));
     return c.json(result);
   }
 
@@ -198,8 +209,8 @@ devicesRouter.get('/', async (c) => {
     os_version: row.os_version,
     device_model: row.device_model,
     last_ip: row.last_ip,
-    last_seen_at: row.last_seen_at,
-    created_at: row.created_at,
+    last_seen_at: toNaiveUtcIso(row.last_seen_at) as string,
+    created_at: toNaiveUtcIso(row.created_at) as string,
     session_count: 1,
   }));
 
@@ -220,7 +231,7 @@ devicesRouter.get('/:id/sync-health', async (c) => {
     .bind(deviceId, userId)
     .first<{ id: string; name: string }>();
   if (!device) {
-    return c.json({ detail: 'Device not found' }, 404);
+    return httpError(c, 404, 'Device not found');
   }
 
   return c.json({

@@ -161,6 +161,10 @@ describe('admin 备份 API', () => {
     const body = await res.json() as any;
     expect(body.name).toBe('myb2');
     expect(body.backend_type).toBe('b2');
+    expect(body.config_summary.key).toBe('******');
+    expect(body.config_summary.account).toBe('acc-x');
+    expect(body.config_summary.bucket).toBe('my-bucket');
+    expect(body.config_summary._secrets).toBeUndefined();
 
     const listed = await api('GET', '/api/v1/admin/backup/remotes', undefined, token);
     expect(listed.status).toBe(200);
@@ -203,7 +207,7 @@ describe('admin 备份 API', () => {
       enabled: true,
       remote_ids: [9999],
     }, token);
-    expect(badRemote.status).toBe(201);
+    expect(badRemote.status).toBe(400);
     await badRemote.json();
 
     const badCron = await api('POST', '/api/v1/admin/backup/schedules', {
@@ -244,12 +248,10 @@ describe('admin 备份 API', () => {
     await blocked.json();
 
     const delSched = await api('DELETE', `/api/v1/admin/backup/schedules/${sid}`, undefined, token);
-    expect(delSched.status).toBe(200);
-    await delSched.json();
+    expect(delSched.status).toBe(204);
 
     const delRemote = await api('DELETE', `/api/v1/admin/backup/remotes/${rid}`, undefined, token);
-    expect(delRemote.status).toBe(200);
-    await delRemote.json();
+    expect(delRemote.status).toBe(204);
   });
 
   it('非 admin 访问远端列表被 403', async () => {

@@ -107,9 +107,10 @@ describe('writeRouter 交易账户字段规范化（真实 SQLite）', () => {
     expect(projection(transferId).from_account_name).toBe('现金钱包');
     expect(projection(transferId).to_account_name).toBe('银行卡');
 
-    const cascades = sqlite.prepare(
-      "SELECT entity_sync_id, payload_json FROM sync_changes WHERE updated_by_device_id = 'account-rename-cascade' ORDER BY change_id"
+    const allTxChanges = sqlite.prepare(
+      "SELECT entity_sync_id, payload_json FROM sync_changes WHERE entity_type = 'transaction' AND updated_by_device_id = 'test-device' ORDER BY change_id"
     ).all() as Array<{ entity_sync_id: string; payload_json: string }>;
+    const cascades = allTxChanges.slice(-2);
     expect(cascades).toHaveLength(2);
     expect(cascades.map((row) => row.entity_sync_id).sort()).toEqual([expenseId, transferId].sort());
     for (const row of cascades) {

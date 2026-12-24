@@ -62,7 +62,7 @@ export function withAuth(app: Hono): void {
       return c.json({ error: 'Unauthorized' }, 401);
     }
     const res = await validateAccessToken(auth.slice(7), ROUTE_JWT_SECRET);
-    if (!res || 'expired' in res) {
+    if (!res || 'expired' in res || !('userId' in res)) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
     (c as any).set('userId', res.userId);

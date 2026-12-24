@@ -1039,6 +1039,7 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
            WHERE parent.user_id = user_category_projection.user_id
              AND parent.kind = user_category_projection.kind
              AND parent.sync_id = user_category_projection.parent_sync_id
+             AND parent.sync_id <> user_category_projection.sync_id
              AND COALESCE(parent.level, 1) = 1
          )
          WHERE parent_sync_id IS NOT NULL
@@ -1046,6 +1047,7 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
                        WHERE parent.user_id = user_category_projection.user_id
                          AND parent.kind = user_category_projection.kind
                          AND parent.sync_id = user_category_projection.parent_sync_id
+                         AND parent.sync_id <> user_category_projection.sync_id
                          AND COALESCE(parent.level, 1) = 1)`
       ).run();
     } catch { /* 表结构异常时跳过数据修复，不影响初始化主流程 */ }

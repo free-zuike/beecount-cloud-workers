@@ -21,6 +21,20 @@ interface AuditLogParams {
   logger?: string;
 }
 
+/** 直接写原版 audit_logs shapes（metadata_json 即业务 metadata，无本地包装字段）。 */
+export async function insertAuditRecord(
+  db: D1Database,
+  params: { userId: string | null; ledgerId?: string | null; action: string; metadata: Record<string, unknown> },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO audit_logs (user_id, ledger_id, action, metadata_json)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .bind(params.userId, params.ledgerId ?? null, params.action, JSON.stringify(params.metadata))
+    .run();
+}
+
 export async function insertAuditLog(params: AuditLogParams): Promise<void> {
   const { db, userId, ledgerId, action, entityType, entityId, details, logBuffer, level, logger } = params;
   try {

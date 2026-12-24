@@ -24,9 +24,11 @@ import { randomUUID } from 'crypto';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { sweepDuplicateAttachments } from '../lib/attachment-dedup';
 import { detectSafeImageMime } from '../lib/image-mime';
+import { pngToThumbnailJpeg } from '../lib/image-thumbnail';
 import { httpError, validationError } from '../lib/http-error';
 import { apiValidator } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
+import { toPydanticUtcIso } from '../lib/datetime';
 
 /** 对齐上游 attachments._safe_file_name：取 basename、trim，空则 attachment.bin，截断 255。 */
 function safeAttachmentFileName(raw: string | null | undefined, fallback = 'attachment.bin'): string {
@@ -143,7 +145,7 @@ const handleUpload = async (c: any) => {
                 type: 'missing', loc: ['body', 'file'], msg: 'Field required', input: null,
             }]);
         }
-        if (!ledgerExternalId || !String(ledgerExternalId).trim()) {
+        if (ledgerExternalId === null || ledgerExternalId === undefined) {
             return validationError(c, [{
                 type: 'missing', loc: ['body', 'ledger_id'], msg: 'Field required', input: null,
             }]);
@@ -250,7 +252,7 @@ const handleUpload = async (c: any) => {
                 size: existing.size_bytes,
                 mime_type: existing.mime_type,
                 file_name: existing.file_name,
-                created_at: existing.created_at,
+                created_at: toPydanticUtcIso(existing.created_at) ?? existing.created_at,
             });
         }
         return c.json({
@@ -260,7 +262,7 @@ const handleUpload = async (c: any) => {
             size,
             mime_type: mimeType,
             file_name: actualFileName,
-            created_at: now
+            created_at: toPydanticUtcIso(now) ?? now,
         });
     } catch (error) {
         serverLogger.error('src.routers.attachments', '[ATTACHMENT] Upload error:', error);
@@ -276,7 +278,7 @@ attachmentsRouter.post('/upload', async (c) => {
 // POST /attachments/batch-exists - 批量检查附件是否存在
 const AttachmentBatchExistsSchema = z.object({
     ledger_id: z.string(),
-    sha256_list: z.array(z.string()),
+    sha256_list: z.array(z.string()).default([]),
 });
 
 attachmentsRouter.post('/batch-exists', apiValidator('json', AttachmentBatchExistsSchema), async (c) => {
@@ -511,9 +513,18 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
         return httpError(c, 415, 'Attachment format cannot be previewed');
     }
 
-    return new Response(bytes.slice().buffer as ArrayBuffer, {
+    let thumbBytes: Uint8Array = bytes;
+    let thumbMime = detectedMime;
+    if (detectedMime === 'image/png') {
+        const jpeg = await pngToThumbnailJpeg(bytes);
+        if (!jpeg) return httpError(c, 415, 'Attachment format cannot be previewed');
+        thumbBytes = jpeg;
+        thumbMime = 'image/jpeg';
+    }
+
+    return new Response(thumbBytes.slice().buffer as ArrayBuffer, {
         headers: {
-            'Content-Type': detectedMime,
+            'Content-Type': thumbMime,
             'Cache-Control': 'private, no-store',
         },
     });

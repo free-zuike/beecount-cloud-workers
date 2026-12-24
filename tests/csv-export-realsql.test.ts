@@ -83,7 +83,7 @@ async function fetchCsv(params: Record<string, string | string[]> = {}) {
 }
 
 function dataLines(body: string): string[] {
-  return body.replace(/^\ufeff/, '').split('\r\n').filter((l) => l.length > 0);
+  return body.replace(/^\ufeff/, '').split('\n').filter((l) => l.length > 0);
 }
 
 describe('CSV 导出(移植上游 test_workspace_csv_export.py)', () => {
@@ -96,23 +96,23 @@ describe('CSV 导出(移植上游 test_workspace_csv_export.py)', () => {
     const enBuf = new Uint8Array(await en.arrayBuffer());
     expect([enBuf[0], enBuf[1], enBuf[2]]).toEqual([0xef, 0xbb, 0xbf]);
     const enBody = new TextDecoder().decode(enBuf);
-    const enHeader = enBody.replace(/^\ufeff/, '').split('\r\n')[0];
+    const enHeader = enBody.replace(/^\ufeff/, '').split('\n')[0];
     expect(enHeader).toBe('Type,Category,Subcategory,Amount,Currency,Account,From Account,To Account,Note,Time,Tags,Attachments');
 
     const zh = await fetchCsv({ ledger_id: LEDGER_ID, lang: 'zh-CN' });
     const zhBody = await zh.text();
-    expect(zhBody.replace(/^\ufeff/, '').split('\r\n')[0]).toBe('类型,分类,二级分类,金额,币种,账户,转出账户,转入账户,备注,时间,标签,附件');
+    expect(zhBody.replace(/^\ufeff/, '').split('\n')[0]).toBe('类型,分类,二级分类,金额,币种,账户,转出账户,转入账户,备注,时间,标签,附件');
 
     const tw = await fetchCsv({ ledger_id: LEDGER_ID, lang: 'zh-TW' });
     const twBody = await tw.text();
-    expect(twBody.replace(/^\ufeff/, '').split('\r\n')[0]).toBe('類型,分類,二級分類,金額,幣種,帳戶,轉出帳戶,轉入帳戶,備註,時間,標籤,附件');
+    expect(twBody.replace(/^\ufeff/, '').split('\n')[0]).toBe('類型,分類,二級分類,金額,幣種,帳戶,轉出帳戶,轉入帳戶,備註,時間,標籤,附件');
   });
 
   it('Type 列本地化:zh-CN 收入/支出/转账,不再出现英文枚举;en 为 Income/Expense/Transfer', async () => {
     seedBasic();
     const zh = await fetchCsv({ ledger_id: LEDGER_ID, lang: 'zh-CN' });
     const zhBody = await zh.text();
-    const zhData = zhBody.replace(/^\ufeff/, '').split('\r\n').slice(1).join('\n');
+    const zhData = zhBody.replace(/^\ufeff/, '').split('\n').slice(1).join('\n');
     expect(zhData).toContain('收入');
     expect(zhData).toContain('支出');
     expect(zhData).toContain('转账');
@@ -121,7 +121,7 @@ describe('CSV 导出(移植上游 test_workspace_csv_export.py)', () => {
     expect(zhData).not.toContain('transfer,');
 
     const en = await fetchCsv({ ledger_id: LEDGER_ID, lang: 'en' });
-    const enData = (await en.text()).replace(/^\ufeff/, '').split('\r\n').slice(1).join('\n');
+    const enData = (await en.text()).replace(/^\ufeff/, '').split('\n').slice(1).join('\n');
     for (const prefix of ['Income,', 'Expense,', 'Transfer,']) {
       expect(enData).toContain(prefix);
     }

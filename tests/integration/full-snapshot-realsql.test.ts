@@ -36,8 +36,16 @@ beforeEach(async () => {
       currency_code TEXT, native_amount REAL,
       PRIMARY KEY (ledger_id, sync_id)
     );
-    CREATE TABLE user_account_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, billing_day_rule TEXT);
-    CREATE TABLE user_category_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, kind TEXT, level INTEGER);
+    CREATE TABLE user_account_projection (
+      sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT,
+      initial_balance REAL, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER,
+      billing_day_rule TEXT, bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0
+    );
+    CREATE TABLE user_category_projection (
+      sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, kind TEXT, level INTEGER, sort_order INTEGER,
+      icon TEXT, icon_type TEXT, custom_icon_path TEXT, icon_cloud_file_id TEXT, icon_cloud_sha256 TEXT,
+      parent_name TEXT, parent_sync_id TEXT
+    );
     CREATE TABLE user_tag_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, color TEXT, source_change_id INTEGER);
     CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0);
     CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, action TEXT, metadata_json TEXT, created_at TEXT);
@@ -88,6 +96,9 @@ beforeEach(async () => {
     .bind('cat-1', 'user-1', '餐饮', 'expense', 1).run();
   await db.prepare('INSERT INTO user_tag_projection (sync_id, user_id, name) VALUES (?, ?, ?)')
     .bind('tag-1', 'user-1', '旅行').run();
+  await db.prepare(
+    "INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind('user-1', 'ledger-1', 'ledger', 'ledger-1', 'upsert', '{}', '2025-01-01T00:00:00Z', 'ledger').run();
 
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
@@ -133,10 +144,12 @@ describe('full snapshot items 契约（真实 SQLite，对齐上游 07c4093）',
     };
 
     expect(content.count).toBe(2);
-    const [a, b] = content.items;
+    // 上游 snapshot_builder 按 happened_at DESC, tx_index DESC 排序
+    expect(content.items.map(i => i.syncId)).toEqual(['tx-b', 'tx-a']);
+    const a = content.items.find(i => i.syncId === 'tx-a')!;
+    const b = content.items.find(i => i.syncId === 'tx-b')!;
 
     // camelCase 同步实体契约（App 端读取的键名）
-    expect(a.syncId).toBe('tx-a');
     expect(a).toMatchObject({
       type: 'expense', amount: 88.5, note: '午餐',
       categoryId: 'cat-1', categoryName: '餐饮', categoryKind: 'expense',
@@ -148,6 +161,7 @@ describe('full snapshot items 契约（真实 SQLite，对齐上游 07c4093）',
     // 不含 snake_case 投影键（契约纯净）
     expect(a).not.toHaveProperty('sync_id');
     expect(a).not.toHaveProperty('exclude_from_stats');
+    expect(a.happenedAt).toBe('2025-01-15T10:00:00+00:00');
 
     // 07c4093 语义：标记随全量快照保留，两行各自独立
     expect(b.excludeFromStats).toBe(false);

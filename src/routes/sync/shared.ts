@@ -144,7 +144,7 @@ export async function enrichTxPayloadsWithUserIds(
     try {
       const payload = JSON.parse(rows[idx].payload_json);
       if (!payload.createdByUserId && entry.cb) payload.createdByUserId = entry.cb;
-      if (!payload.updatedByUserId) payload.updatedByUserId = entry.eb || entry.cb;
+      if (!payload.updatedByUserId && entry.eb) payload.updatedByUserId = entry.eb;
       rows[idx] = { ...rows[idx], payload_json: JSON.stringify(payload) };
     } catch { /* skip */ }
   }

@@ -354,7 +354,7 @@ function zoneLocalIso(utcMs: number, tz: string): string {
   const parts = Object.fromEntries(fmt.formatToParts(new Date(utcMs)).map(p => [p.type, p.value]));
   const name = parts.timeZoneName ?? '';
   const m = name.match(/([+-])(\d{2}):(\d{2})/);
-  const off = m ? m[0] : 'Z';
+  const off = m ? m[0] : '+00:00';
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${off}`;
 }
 
@@ -770,7 +770,7 @@ export async function changeRecurringRule(
       if (args.migration && (await sourceRules(db, ledger.id, args.local_transactions ?? [])).size > 0) {
         throw new Error('REVISION_CONFLICT: another device adopted this schedule');
       }
-      if (args.migration && !args.distinct && args.local_transactions && args.local_transactions.length > 0) {
+      if (args.migration && !args.distinct) {
         const origin = migrationSignature((payload.rule as Record<string, unknown>));
         const candidates = await db
           .prepare(
@@ -780,12 +780,16 @@ export async function changeRecurringRule(
           .bind(ledger.id)
           .all<{ data_json: string }>();
         for (const candidate of candidates.results ?? []) {
-          let rule: Record<string, unknown> = {};
+          let dataObj: Record<string, unknown> = {};
           try {
-            rule = (JSON.parse(candidate.data_json) as Record<string, unknown>).rule as Record<string, unknown> ?? {};
+            dataObj = (JSON.parse(candidate.data_json) as Record<string, unknown>) ?? {};
           } catch { continue; }
+          const rule = (dataObj.rule && typeof dataObj.rule === 'object')
+            ? dataObj.rule as Record<string, unknown> : {};
           const other = migrationSignature(rule);
-          const migrationOrigin = (rule.migration_origin as Record<string, unknown> | undefined) ?? other;
+          const topOrigin = dataObj.migration_origin;
+          const migrationOrigin = (topOrigin && typeof topOrigin === 'object')
+            ? topOrigin as Record<string, unknown> : other;
           if (similarSchedule(origin, other) || similarSchedule(origin, migrationOrigin)) {
             throw new Error('SIMILAR_RULE: review existing rules before creating another');
           }

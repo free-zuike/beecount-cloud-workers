@@ -19,6 +19,8 @@ export interface AttachmentReferenceOptions {
   scope: { ledgerId?: string; userId?: string };
   kind?: string;
   checkCategoryIcon?: boolean;
+  /** 正在删除/替换的 projection 行本身，检查引用时排除（写入尚未 flush 时等价上游 commit 后 GC）。 */
+  exclude?: { ledgerId: string; syncId: string };
 }
 
 export async function isAttachmentStillReferenced(
@@ -30,27 +32,33 @@ export async function isAttachmentStillReferenced(
     sha256,
     scope,
     kind = 'transaction',
-    checkCategoryIcon = false,
+    checkCategoryIcon,
+    exclude,
   } = opts;
   const scopeVal = scope.ledgerId ?? scope.userId;
   if (!scopeVal) return false;
   const scopeCol = scope.ledgerId ? 'ledger_id' : 'user_id';
+  const checkIcon = Boolean(checkCategoryIcon);
+  const excludeSql = exclude ? ' AND NOT (ledger_id = ? AND sync_id = ?)' : '';
+  const excludeBind = exclude ? [exclude.ledgerId, exclude.syncId] : [];
 
   const patNoSpace = `"cloudFileId":"${fileId}"`;
   const patWithSpace = `"cloudFileId": "${fileId}"`;
 
   // 1. cloudFileId 精确引用（主判据，上游语义）
+  const pendingPat = `"${fileId}":`;
   const cfHit = await db
     .prepare(
       `SELECT COUNT(*) as cnt FROM read_tx_projection
-       WHERE ${scopeCol} = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0)`
+       WHERE ${scopeCol} = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
+         OR INSTR(pending_attachment_gc_json, ?) > 0)${excludeSql}`
     )
-    .bind(scopeVal, patNoSpace, patWithSpace)
+    .bind(scopeVal, patNoSpace, patWithSpace, pendingPat, ...excludeBind)
     .first<{ cnt: number }>();
   if (cfHit && cfHit.cnt > 0) return true;
 
-  // category icon（仅 admin B1 用，对齐上游 _fileid_still_referenced）
-  if (checkCategoryIcon && scope.userId) {
+  // category icon（user-scope GC 恒检查，对齐上游 _fileid_still_referenced）
+  if (checkIcon && scope.userId) {
     const catHit = await db
       .prepare(
         `SELECT COUNT(*) as cnt FROM user_category_projection WHERE user_id = ? AND icon_cloud_file_id = ?`
@@ -80,9 +88,9 @@ export async function isAttachmentStillReferenced(
     const shaHit = await db
       .prepare(
         `SELECT COUNT(*) as cnt FROM read_tx_projection
-         WHERE ${scopeCol} = ? AND INSTR(attachments_json, ?) > 0`
+         WHERE ${scopeCol} = ? AND INSTR(attachments_json, ?) > 0${excludeSql}`
       )
-      .bind(scopeVal, shaPat)
+      .bind(scopeVal, shaPat, ...excludeBind)
       .first<{ cnt: number }>();
     return (shaHit?.cnt ?? 0) > 0;
   }
@@ -91,9 +99,9 @@ export async function isAttachmentStillReferenced(
   const shaOnlyRef = await db
     .prepare(
       `SELECT COUNT(*) as cnt FROM read_tx_projection
-       WHERE ${scopeCol} = ? AND INSTR(attachments_json, ?) > 0 AND INSTR(attachments_json, 'cloudFileId') = 0`
+       WHERE ${scopeCol} = ? AND INSTR(attachments_json, ?) > 0 AND INSTR(attachments_json, 'cloudFileId') = 0${excludeSql}`
     )
-    .bind(scopeVal, shaPat)
+    .bind(scopeVal, shaPat, ...excludeBind)
     .first<{ cnt: number }>();
   return (shaOnlyRef?.cnt ?? 0) > 0;
 }

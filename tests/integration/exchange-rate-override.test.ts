@@ -23,7 +23,7 @@ describe('exchange_rate_overrides → user_exchange_rate_projection 对齐', () 
     const put = await env.app.request('/api/v1/write/exchange-rate-overrides', {
       method: 'PUT',
       headers: authHeaders(token),
-      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: 150 }),
+      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: '150' }),
     });
     expect(put.status).toBe(200);
     const putBody = await put.json() as any;
@@ -50,11 +50,11 @@ describe('exchange_rate_overrides → user_exchange_rate_projection 对齐', () 
   it('重复 PUT 复用同一 sync_id（upsert 不产生新行）', async () => {
     const first = await (await env.app.request('/api/v1/write/exchange-rate-overrides', {
       method: 'PUT', headers: authHeaders(token),
-      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: 150 }),
+      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: '150' }),
     })).json() as any;
     const second = await (await env.app.request('/api/v1/write/exchange-rate-overrides', {
       method: 'PUT', headers: authHeaders(token),
-      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: 152 }),
+      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: '152' }),
     })).json() as any;
 
     expect(second.sync_id).toBe(first.sync_id);
@@ -66,7 +66,7 @@ describe('exchange_rate_overrides → user_exchange_rate_projection 对齐', () 
   it('DELETE 删除覆盖并写 delete 同步记录', async () => {
     await env.app.request('/api/v1/write/exchange-rate-overrides', {
       method: 'PUT', headers: authHeaders(token),
-      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: 150 }),
+      body: JSON.stringify({ base_currency: 'USD', quote_currency: 'JPY', rate: '150' }),
     });
     const del = await env.app.request('/api/v1/write/exchange-rate-overrides?base_currency=USD&quote_currency=JPY', {
       method: 'DELETE', headers: authHeaders(token),

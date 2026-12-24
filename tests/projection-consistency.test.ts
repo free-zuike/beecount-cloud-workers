@@ -63,6 +63,11 @@ beforeEach(() => {
       created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
       UNIQUE(user_id, device_id, idempotency_key)
     );
+    CREATE TABLE sync_operation_receipts (
+      device_id TEXT NOT NULL, operation_id TEXT NOT NULL, change_id INTEGER NOT NULL,
+      ledger_id TEXT, entity_type TEXT NOT NULL, entity_sync_id TEXT NOT NULL, action TEXT NOT NULL,
+      PRIMARY KEY (device_id, operation_id)
+    );
     CREATE TABLE sync_cursors (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, device_id TEXT NOT NULL,
       ledger_external_id TEXT NOT NULL, last_cursor INTEGER DEFAULT 0 NOT NULL,
@@ -315,6 +320,182 @@ describe('mobile push 投影一致性(移植上游 test_projection_consistency.p
     expect(a!.amount).toBe(1);
     expect(b!.tx_type).toBe('income');
     expect(b!.amount).toBe(2);
+  });
+
+  function seedLedger(ext: string, internalId = `lg_${ext}`): string {
+    sqlite.prepare(
+      "INSERT OR IGNORE INTO ledgers (id, user_id, external_id, name, currency, created_at) VALUES (?, ?, ?, ?, 'CNY', '2025-01-01T00:00:00Z')",
+    ).run(internalId, USER, ext, ext);
+    sqlite.prepare(
+      "INSERT OR IGNORE INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES (?, ?, 'owner', '2025-01-01T00:00:00Z')",
+    ).run(internalId, USER);
+    return internalId;
+  }
+
+  it('optional tx fields preserve omissions and propagate explicit clears', async () => {
+    const lid = seedLedger('fields');
+    const start = Date.now();
+    const edit = async (step: number, fields: Record<string, unknown>) => {
+      await push('fields', [{
+        ledger_id: 'fields', entity_type: 'transaction', entity_sync_id: 'bill',
+        action: 'upsert', updated_at: new Date(start + step * 1000).toISOString(),
+        payload: { syncId: 'bill', ...fields },
+      }]);
+    };
+    const values = () => {
+      const row = txRow(lid, 'bill')!;
+      return [row.note ?? null, row.tags_csv ?? null, JSON.parse(String(row.tag_sync_ids_json || '[]'))];
+    };
+
+    await edit(0, {
+      type: 'expense', amount: 2, happenedAt: iso(), note: 'original',
+      tags: 'Original', tagIds: ['tag-1'],
+    });
+    await edit(1, { amount: 3 });
+    expect(values()).toEqual(['original', 'Original', ['tag-1']]);
+    await edit(2, { tags: 'Only name' });
+    expect(values()).toEqual(['original', 'Only name', []]);
+    await edit(3, { tagIds: ['tag-2'] });
+    expect(values()).toEqual(['original', null, ['tag-2']]);
+    await edit(4, { note: null, tags: null });
+    expect(values()).toEqual([null, null, []]);
+    await edit(5, { note: 'replaced', tags: 'Replacement', tagIds: ['tag-3'] });
+    await edit(6, { tagIds: [] });
+    expect(values()).toEqual(['replaced', null, []]);
+    await edit(7, { tags: 'Restored', tagIds: ['tag-4'] });
+
+    // Web PATCH produces a complete item whose event carries explicit clears.
+    const patch = await app.request('/api/v1/write/ledgers/fields/transactions/bill', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'd1' },
+      body: JSON.stringify({ note: null, tags: [], base_change_id: 0 }),
+    }, { DB: db } as any);
+    expect(patch.status).toBe(200);
+    expect(values()).toEqual([null, null, []]);
+    const pullRes = await app.request('/api/v1/sync/pull?since=0', {
+      headers: { 'X-Device-ID': 'd1' },
+    }, { DB: db } as any);
+    expect(pullRes.status).toBe(200);
+    const pull = await pullRes.json() as any;
+    const events = pull.changes.filter((e: any) => e.entity_sync_id === 'bill');
+    const payload = events[events.length - 1].payload;
+    expect(payload.note).toBeNull();
+    expect(payload.tags).toBe('');
+    expect(payload.tagIds).toEqual([]);
+  });
+
+  it('tx type switch clears stale transfer accounts', async () => {
+    const lid = seedLedger('switch');
+    await push('switch', [{
+      ledger_id: 'switch', entity_type: 'transaction', entity_sync_id: 't-switch',
+      action: 'upsert', updated_at: iso(),
+      payload: {
+        syncId: 't-switch', type: 'transfer', amount: 5.25, happenedAt: iso(),
+        fromAccountId: 'a-rich', fromAccountName: '活期富',
+        toAccountId: 'a-salary', toAccountName: '工资卡',
+      },
+    }]);
+    await push('switch', [{
+      ledger_id: 'switch', entity_type: 'transaction', entity_sync_id: 't-switch',
+      action: 'upsert', updated_at: iso(1000),
+      payload: {
+        syncId: 't-switch', type: 'expense', amount: 5.25, happenedAt: iso(),
+        accountId: 'a-salary', accountName: '工资卡',
+      },
+    }]);
+    const tx = txRow(lid, 't-switch')!;
+    expect(tx.tx_type).toBe('expense');
+    expect(tx.account_sync_id).toBe('a-salary');
+    expect(tx.from_account_sync_id).toBeNull();
+    expect(tx.from_account_name).toBeNull();
+    expect(tx.to_account_sync_id).toBeNull();
+    expect(tx.to_account_name).toBeNull();
+  });
+
+  it('mobile partial push receipt keeps transaction instant', async () => {
+    seedLedger('clock');
+    const instant = '2026-10-28T12:00:00+00:00';
+    const tx = {
+      ledger_id: 'clock-ledger', entity_type: 'transaction', entity_sync_id: 'breakfast',
+      action: 'upsert', updated_at: iso(),
+      payload: { type: 'expense', amount: 28.5, happenedAt: instant },
+    };
+    await push('clock-ledger', [tx]);
+    const patch = {
+      ...tx, updated_at: iso(1000), changed_fields: ['note'],
+      operation_id: 'receipt-note', payload: { note: 'revised' },
+    };
+    const res = await app.request('/api/v1/sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'd1', 'CF-Connecting-IP': '127.0.0.1' },
+      body: JSON.stringify({ device_id: 'd1', changes: [patch], return_results: true }),
+    }, { DB: db } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    const receipt = body.results[0];
+    expect(receipt.status).toBe('accepted');
+    expect(new Date(receipt.winner.payload.happenedAt).getTime()).toBe(new Date(instant).getTime());
+  });
+
+  it('mobile tag delete detaches only its own references across owner ledgers', async () => {
+    seedLedger('first', 'lg_first');
+    seedLedger('second', 'lg_second');
+    const event = (ledger: string | null, kind: string, key: string, payload: Record<string, unknown>, action = 'upsert') => ({
+      ledger_id: ledger, entity_type: kind, entity_sync_id: key,
+      action, updated_at: iso(), payload,
+    });
+    const txEvt = (ledger: string, key: string, names: string, ids: string[] | null) => {
+      const payload: Record<string, unknown> = { type: 'expense', amount: 28.5, happenedAt: iso(), tags: names };
+      if (ids !== null) payload.tagIds = ids;
+      return event(ledger, 'transaction', key, payload);
+    };
+    await push('first', [
+      event(null, 'tag', 'retire', { name: 'Travel' }),
+      event(null, 'tag', 'keep', { name: 'TravelPlus' }),
+      txEvt('first', 'multiple', 'Travel,TravelPlus', ['retire', 'keep']),
+      txEvt('second', 'last', 'Travel', ['retire']),
+      txEvt('second', 'legacy', 'Travel,TravelPlus', null),
+      txEvt('second', 'unrelated', 'TravelPlus', ['keep']),
+    ]);
+    // Another owner's data with same tag sync id must remain untouched.
+    const OTHER = 'user-2';
+    sqlite.prepare("INSERT OR IGNORE INTO users (id, email, password_hash) VALUES (?, 'other@x.com', 'x')").run(OTHER);
+    sqlite.prepare(
+      "INSERT INTO ledgers (id, user_id, external_id, name, currency, created_at) VALUES ('lg_other', ?, 'private', 'private', 'CNY', '2025-01-01T00:00:00Z')",
+    ).run(OTHER);
+    sqlite.prepare(
+      "INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('lg_other', ?, 'owner', '2025-01-01T00:00:00Z')",
+    ).run(OTHER);
+    // Separate tag table row for other owner requires distinct sync_id since mock schema uses PK(sync_id);
+    // duplicate the upstream test's intent by using a distinct row id that is still present in its tx tagIds.
+    sqlite.prepare(
+      "INSERT INTO user_tag_projection (sync_id, user_id, name, color) VALUES ('retire-other', ?, 'Travel', NULL)",
+    ).run(OTHER);
+    sqlite.prepare(
+      `INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, tags_csv, tag_sync_ids_json)
+       VALUES ('lg_other', 'other-transaction', ?, 'expense', 28.5, ?, 'Travel', '["retire-other"]')`,
+    ).run(OTHER, iso());
+
+    await push('first', [event(null, 'tag', 'retire', {}, 'delete')]);
+    const seen: Record<string, [unknown, unknown]> = {};
+    for (const [ext, lid] of [['first', 'lg_first'], ['second', 'lg_second']] as const) {
+      const tags = sqlite.prepare('SELECT sync_id FROM user_tag_projection WHERE user_id = ?').all(USER) as Array<{ sync_id: string }>;
+      expect(new Set(tags.map((t) => t.sync_id))).toEqual(new Set(['keep']));
+      const rows = sqlite.prepare('SELECT * FROM read_tx_projection WHERE ledger_id = ?').all(lid) as Array<Record<string, any>>;
+      for (const row of rows) {
+        seen[row.sync_id] = [row.tags_csv ?? null, JSON.parse(row.tag_sync_ids_json || '[]')];
+      }
+      void ext;
+    }
+    expect(seen).toEqual({
+      multiple: ['TravelPlus', ['keep']],
+      last: [null, []],
+      legacy: ['TravelPlus', []],
+      unrelated: ['TravelPlus', ['keep']],
+    });
+    const foreign = sqlite.prepare("SELECT * FROM read_tx_projection WHERE ledger_id = 'lg_other'").get() as Record<string, any>;
+    expect(JSON.parse(foreign.tag_sync_ids_json)).toEqual(['retire-other']);
+    expect((sqlite.prepare("SELECT name FROM user_tag_projection WHERE sync_id = 'retire-other'").get() as any).name).toBe('Travel');
   });
 });
 

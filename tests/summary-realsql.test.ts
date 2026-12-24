@@ -18,6 +18,11 @@ const TABLES = `
   CREATE TABLE ledger_members (
     ledger_id TEXT, user_id TEXT, role TEXT, PRIMARY KEY (ledger_id, user_id)
   );
+  CREATE TABLE sync_changes (
+    change_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, entity_type TEXT,
+    entity_sync_id TEXT, action TEXT, payload_json TEXT, updated_at TEXT,
+    updated_by_user_id TEXT, updated_by_device_id TEXT, scope TEXT
+  );
   CREATE TABLE read_tx_projection (
       pending_attachment_gc_json TEXT, attachment_gc_after TEXT,
     ledger_id TEXT, sync_id TEXT, user_id TEXT, tx_type TEXT, amount REAL DEFAULT 0,

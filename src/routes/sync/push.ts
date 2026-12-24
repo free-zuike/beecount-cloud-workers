@@ -21,6 +21,7 @@ import {
 } from './winner';
 import { preloadPushApplyContext } from './preload';
 import { applyChangeToProjection, applyUserChangeToProjection } from './apply';
+import { toPydanticUtcIso, toPythonUtcIso } from '../../lib/datetime';
 import {
   CategoryIntegrityError,
   categoryRowFromMerged,
@@ -116,6 +117,8 @@ pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) 
     }
     
     const serverNow = nowUtc();
+    const serverTimestampPydantic = toPydanticUtcIso(serverNow) as string;
+    const serverTimestampIso = toPythonUtcIso(serverNow) as string;
 
     // 处理 device_id - 如果未提供，尝试从 header 获取或使用默认值
     const deviceId = req.device_id || c.req.header('X-Device-ID') || 'unknown';
@@ -176,7 +179,7 @@ pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) 
         conflict_count: 0,
         conflict_samples: [],
         server_cursor: maxCursor,
-        server_timestamp: serverNow,
+        server_timestamp: serverTimestampPydantic,
       });
     }
 
@@ -816,7 +819,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(...bindParams),
           change,
-          ledgerRow: isUserGlobal ? null : { id: ledgerRowId as string, user_id: userId, external_id: '' },
+          ledgerRow: isUserGlobal ? null : { id: ledgerRowId as string, user_id: changeUserId, external_id: ledgerMap[change.ledger_id as string]?.external_id ?? '' },
           lwwKey: key,
           lwwTs: clampedUpdatedAt.toISOString(),
           lwwDevice: deviceId ?? null,
@@ -940,7 +943,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
                 payload: appliedPayload,
               }, c.env.R2, applyCtx);
             } else if (ledgerRow) {
-              await applyChangeToProjection(db, ledgerRow.id, userId, {
+              await applyChangeToProjection(db, ledgerRow.id, ledgerRow.user_id ?? userId, {
                 change_id: newChangeId,
                 entity_type: change.entity_type,
                 entity_sync_id: change.entity_sync_id,
@@ -1008,7 +1011,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
       conflict_count: conflictCount,
       conflict_samples: conflictSamples,
       server_cursor: maxCursor,
-      server_timestamp: serverNow,
+      server_timestamp: serverTimestampPydantic,
       projection_errors: projectionErrors.length > 0 ? projectionErrors : undefined,
       // #150：仅请求方要求时返回逐项回执（避免影响既有 golden 差分）
       results: returnResults ? itemReceipts : undefined,
@@ -1043,7 +1046,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
               type: 'sync_change',
               ledgerId: extId,
               serverCursor: maxCursor,
-              serverTimestamp: serverNow,
+              serverTimestamp: serverTimestampIso,
             };
             recordRelayFrame(uid, frame);
             try {
@@ -1075,7 +1078,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
               type: 'sync_change',
               ledgerId: extId,
               serverCursor: maxCursor,
-              serverTimestamp: serverNow,
+              serverTimestamp: serverTimestampIso,
             });
           }
         }
@@ -1088,7 +1091,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
         type: 'sync_change',
         ledgerId: '__user_global__',
         serverCursor: maxCursor,
-        serverTimestamp: serverNow,
+        serverTimestamp: serverTimestampIso,
       };
       recordRelayFrame(userId, userGlobalPayload);
       try {

@@ -15,7 +15,8 @@
  */
 
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
+import { apiValidator } from '../lib/api-validator';
+import { httpError, validationError } from '../lib/http-error';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 
@@ -23,6 +24,7 @@ import { serverLogger } from '../lib/logger';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { hashRequest } from '../lib/idempotency';
 import { TX_PROJECTION_COLS, type TxProjectionRow } from '../lib/tx-upsert-payload';
+import { toPydanticUtcIso } from '../lib/datetime';
 
 // ===========================
 // 辅助
@@ -56,7 +58,7 @@ async function loadLedger(db: D1Database, userId: string, externalId: string): P
       `SELECT l.id, l.user_id, l.external_id, l.currency
        FROM ledgers l
        JOIN ledger_members lm ON l.id = lm.ledger_id
-       WHERE l.external_id = ? AND lm.user_id = ?
+       WHERE l.external_id = ? AND lm.user_id = ? AND lm.role = 'owner'
          AND NOT EXISTS (
            SELECT 1 FROM sync_changes sc
            WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -225,6 +227,40 @@ async function loadSourceAttachment(
   return row;
 }
 
+/** 移动后 GC 源账本附件（仍被源账本其它交易引用则保留；对齐 gc_orphan_attachments_for_ledger） */
+async function gcMovedSourceAttachments(
+  db: D1Database,
+  env: { R2?: R2Bucket },
+  sourceLedgerId: string,
+  fileIds: string[],
+): Promise<void> {
+  for (const rawId of fileIds) {
+    const fileId = String(rawId ?? '').trim();
+    if (!fileId) continue;
+    try {
+      const ref = await db.prepare(
+        `SELECT COUNT(*) AS cnt FROM read_tx_projection
+         WHERE ledger_id = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
+           OR INSTR(pending_attachment_gc_json, ?) > 0)`
+      ).bind(
+        sourceLedgerId,
+        `"cloudFileId":"${fileId}"`,
+        `"cloudFileId": "${fileId}"`,
+        `"${fileId}":`,
+      ).first<{ cnt: number }>();
+      if (ref?.cnt) continue;
+      const att = await db.prepare(
+        "SELECT id, storage_path FROM attachment_files WHERE id = ? AND ledger_id = ? AND attachment_kind = 'transaction'"
+      ).bind(fileId, sourceLedgerId).first<{ id: string; storage_path: string }>();
+      if (!att) continue;
+      if (att.storage_path) {
+        try { await deleteFromStorage(db, env, att.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+      }
+      await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+    } catch { /* best-effort */ }
+  }
+}
+
 // ===========================
 // Schema
 // ===========================
@@ -305,7 +341,7 @@ async function broadcastLedgerChange(
 
 moveRouter.post(
   '/ledgers/:ledgerId/transactions/batch/move/prepare',
-  zValidator('json', PrepareMoveSchema),
+  apiValidator('json', PrepareMoveSchema),
   async (c) => {
     const userId = c.get('userId');
     const db = c.env.DB;
@@ -313,15 +349,15 @@ moveRouter.post(
     const req = c.req.valid('json');
 
     const ledgers = await validateLedgers(db, userId, sourceExternalId, req.target_ledger_id);
-    if ('status' in ledgers) return c.json({ detail: ledgers.detail }, ledgers.status);
+    if ('status' in ledgers) return httpError(c, ledgers.status as any, ledgers.detail);
 
     if (new Set(req.transaction_ids).size !== req.transaction_ids.length) {
-      return c.json({ detail: 'MOVE_DUPLICATE_SELECTION' }, 422);
+      return httpError(c, 422, 'MOVE_DUPLICATE_SELECTION');
     }
 
     const rows = await loadTransactions(db, ledgers.source.id, req.transaction_ids);
     if (rows.size !== req.transaction_ids.length) {
-      return c.json({ detail: 'MOVE_SOURCE_CHANGED' }, 409);
+      return httpError(c, 409, 'MOVE_SOURCE_CHANGED');
     }
 
     const result: Array<{ sync_id: string; revision: number; transaction: Record<string, unknown> }> = [];
@@ -329,6 +365,9 @@ moveRouter.post(
     for (const syncId of req.transaction_ids) {
       const row = rows.get(syncId)!;
       const payload = txDict(row);
+      if (row.attachments_json && !(Array.isArray(payload.attachments) && payload.attachments.length > 0)) {
+        return httpError(c, 409, 'MOVE_ATTACHMENT_MISSING');
+      }
       const attachments = payload.attachments;
       if (Array.isArray(attachments)) {
         for (const item of attachments) {
@@ -336,7 +375,7 @@ moveRouter.post(
             item && typeof item === 'object' ? (item as Record<string, unknown>).cloudFileId : null;
           if (typeof fileId !== 'string' || !checkedFiles.has(fileId)) {
             const attachment = await loadSourceAttachment(db, ledgers.source.id, item);
-            if ('status' in attachment) return c.json({ detail: attachment.detail }, attachment.status);
+            if ('status' in attachment) return httpError(c, attachment.status as any, attachment.detail);
             checkedFiles.add(attachment.id);
           }
         }
@@ -353,7 +392,7 @@ moveRouter.post(
 
 moveRouter.post(
   '/ledgers/:ledgerId/transactions/batch/move',
-  zValidator('json', MoveSchema),
+  apiValidator('json', MoveSchema),
   async (c) => {
     const userId = c.get('userId');
     const db = c.env.DB;
@@ -361,19 +400,29 @@ moveRouter.post(
     const req = c.req.valid('json');
     const serverNow = nowUtc();
 
-    const operationId = c.req.header('Idempotency-Key');
+    const rawOperationId = c.req.header('Idempotency-Key');
     const deviceId = c.req.header('X-Device-ID');
-    if (!operationId || !deviceId) {
-      return c.json({ detail: 'Idempotency-Key and X-Device-ID headers required' }, 422);
+    const headerIssues: Array<{ type: string; loc: string[]; msg: string; input?: unknown }> = [];
+    if (!rawOperationId) {
+      headerIssues.push({ type: 'missing', loc: ['header', 'idempotency-key'], msg: 'Field required' });
+    } else if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(rawOperationId)
+      && !/^[0-9a-fA-F]{32}$/.test(rawOperationId)) {
+      headerIssues.push({
+        type: 'uuid_parsing', loc: ['header', 'idempotency-key'],
+        msg: 'Input should be a valid UUID', input: rawOperationId,
+      });
     }
-    if (!/^[0-9a-fA-F-]{36}$/.test(operationId)) {
-      return c.json({ detail: 'Invalid Idempotency-Key' }, 422);
+    if (!deviceId) {
+      headerIssues.push({ type: 'missing', loc: ['header', 'x-device-id'], msg: 'Field required' });
     }
+    if (headerIssues.length) return validationError(c, headerIssues);
+    const hex = rawOperationId!.replace(/-/g, '').toLowerCase();
+    const operationId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 
     // 设备身份校验（pull 协议同样用它跳过本设备事件）
     const device = await db
       .prepare('SELECT id FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
-      .bind(deviceId, userId)
+      .bind(deviceId!, userId)
       .first();
     if (!device) return c.json({ detail: 'Invalid device' }, 401);
 
@@ -388,24 +437,27 @@ moveRouter.post(
       .first<{ request_hash: string; result_json: string }>();
     if (replayRow) {
       if (replayRow.request_hash !== requestHash) {
-        return c.json({ detail: 'MOVE_OPERATION_REUSED' }, 409);
+        return httpError(c, 409, 'MOVE_OPERATION_REUSED');
       }
       return c.json(JSON.parse(replayRow.result_json));
     }
 
     const ledgers = await validateLedgers(db, userId, sourceExternalId, req.target_ledger_id);
-    if ('status' in ledgers) return c.json({ detail: ledgers.detail }, ledgers.status);
+    if ('status' in ledgers) return httpError(c, ledgers.status as any, ledgers.detail);
     const { source, target } = ledgers;
 
     const requestedIds = req.items.map((item) => item.sync_id);
+    if (new Set(requestedIds).size !== requestedIds.length) {
+      return httpError(c, 422, 'MOVE_DUPLICATE_SELECTION');
+    }
     const rows = await loadTransactions(db, source.id, requestedIds);
     if (rows.size !== requestedIds.length) {
-      return c.json({ detail: 'MOVE_SOURCE_CHANGED' }, 409);
+      return httpError(c, 409, 'MOVE_SOURCE_CHANGED');
     }
     for (const item of req.items) {
       const row = rows.get(item.sync_id)!;
       if (Number(row.source_change_id ?? 0) !== item.revision) {
-        return c.json({ detail: 'MOVE_SOURCE_CHANGED' }, 409);
+        return httpError(c, 409, 'MOVE_SOURCE_CHANGED');
       }
     }
 
@@ -418,6 +470,9 @@ moveRouter.post(
       for (const item of req.items) {
         const row = rows.get(item.sync_id)!;
         const payload = txDict(row);
+        if (row.attachments_json && !(Array.isArray(payload.attachments) && payload.attachments.length > 0)) {
+          return httpError(c, 409, 'MOVE_ATTACHMENT_MISSING');
+        }
         const attachments = payload.attachments;
         if (Array.isArray(attachments)) {
           for (const att of attachments) {
@@ -430,7 +485,7 @@ moveRouter.post(
               continue;
             }
             const original = await loadSourceAttachment(db, source.id, att);
-            if ('status' in original) return c.json({ detail: original.detail }, original.status);
+            if ('status' in original) return httpError(c, original.status as any, original.detail);
 
             // 同币种/同账本内按 sha256 去重（对齐上游 _copy_attachment）
             let copyId: string | null = null;
@@ -448,16 +503,16 @@ moveRouter.post(
 
             if (!copyId) {
               const bytes = await downloadFromStorage(db, c.env, original.storage_path);
-              if (!bytes) return c.json({ detail: 'MOVE_ATTACHMENT_MISSING' }, 409);
+              if (!bytes) return httpError(c, 409, 'MOVE_ATTACHMENT_MISSING');
               const digest = await sha256Hex(bytes);
               if (original.sha256 && digest !== original.sha256) {
-                return c.json({ detail: 'MOVE_ATTACHMENT_MISSING' }, 409);
+                return httpError(c, 409, 'MOVE_ATTACHMENT_MISSING');
               }
               copyId = randomUUID();
               const storageKey = `attachments/${target.external_id}/${copyId}_${original.file_name ?? 'file'}`;
               const uploaded = await uploadToStorage(db, c.env, storageKey, bytes, original.mime_type ?? 'application/octet-stream');
               if (!uploaded.ok) {
-                return c.json({ detail: 'MOVE_ATTACHMENT_MISSING' }, 409);
+                return httpError(c, 409, 'MOVE_ATTACHMENT_MISSING');
               }
               createdStorageKeys.push(storageKey);
               await db
@@ -487,7 +542,7 @@ moveRouter.post(
       }
     } catch (error) {
       serverLogger.error('src.routers.transactions_move', '[MOVE] attachment staging failed:', error);
-      return c.json({ detail: 'MOVE_ATTACHMENT_MISSING' }, 409);
+      return httpError(c, 409, 'MOVE_ATTACHMENT_MISSING');
     }
 
     // ---------- 目标账本 txIndex 起点 ----------
@@ -635,7 +690,7 @@ moveRouter.post(
       operation_id: operationId,
       items: moved,
       attachment_ids: attachmentIds,
-      server_timestamp: serverNow,
+      server_timestamp: toPydanticUtcIso(serverNow) as string,
     };
 
     // 7) 幂等回执
@@ -662,7 +717,7 @@ moveRouter.post(
           await deleteFromStorage(db, c.env, key);
         } catch { /* best-effort */ }
       }
-      return c.json({ detail: 'MOVE_FAILED' }, 500);
+      return httpError(c, 500, 'MOVE_FAILED');
     }
 
     // ---------- 广播（每个账本用该账本最后一条 change_id） ----------
@@ -670,6 +725,10 @@ moveRouter.post(
     const sourceChangeId = batchResults[sourceChangeSlot]?.meta.last_row_id ?? 0;
     if (targetChangeId) await broadcastLedgerChange(c, target.id, targetChangeId);
     if (sourceChangeId) await broadcastLedgerChange(c, source.id, sourceChangeId);
+
+    if (Object.keys(attachmentIds).length) {
+      await gcMovedSourceAttachments(db, c.env, source.id, Object.keys(attachmentIds));
+    }
 
     serverLogger.info(
       'src.routers.transactions_move',

@@ -25,6 +25,7 @@ beforeEach(() => {
   sqlite.exec(ATTACHMENT_TABLE);
   sqlite.prepare("INSERT INTO users (id, email, password_hash) VALUES ('user-1', 'b@x.com', 'x')").run();
   sqlite.prepare("INSERT INTO ledgers (id, user_id, external_id, name, currency) VALUES ('ledger-1', 'user-1', 'ledger-1', 'B', 'CNY')").run();
+  sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('ledger-1', 'user-1', 'owner', '2025-01-01T00:00:00Z')").run();
   sqlite.prepare("INSERT INTO devices (id, user_id, name, platform, created_at) VALUES ('dev-1', 'user-1', 't', 't', '2025-01-01T00:00:00Z')").run();
   sqlite.prepare(
     `INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at)

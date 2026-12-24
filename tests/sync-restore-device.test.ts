@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import syncRouter from '../src/routes/sync';
+import adminRouter from '../src/routes/admin';
 
 // 移植上游 tests/test_restore_device_history.py（#124 / e2a1ed4）：
 // - 冷恢复（since=0 或 restore_device_id）返回本设备自己的历史（可跨分页续传）
@@ -31,6 +32,7 @@ beforeEach(() => {
     CREATE TABLE user_tag_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, color TEXT, source_change_id INTEGER);
     CREATE TABLE user_exchange_rate_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, base_currency TEXT, quote_currency TEXT, rate REAL);
     CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, action TEXT, metadata_json TEXT, created_at TEXT);
+    CREATE TABLE backup_snapshots (id TEXT PRIMARY KEY, user_id TEXT, ledger_id TEXT, snapshot_json TEXT NOT NULL, note TEXT, created_at TEXT);
     CREATE TABLE sync_cursors (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, device_id TEXT NOT NULL,
       ledger_external_id TEXT NOT NULL, last_cursor INTEGER DEFAULT 0 NOT NULL,
@@ -59,6 +61,7 @@ beforeEach(() => {
   app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => { c.set('userId', 'user-1'); (c as any).set('scopes', ['app_write', 'web_read', 'web_write', 'ops_write']); await next(); });
   app.route('/api/v1/sync', syncRouter);
+  app.route('/api/v1/admin', adminRouter as any);
 });
 
 afterEach(() => sqlite.close());
@@ -114,5 +117,59 @@ describe('设备冷恢复（移植上游 test_restore_device_history.py）', () 
     // 他人设备 → 401；两个参数同时传 → 400
     expect((await pull('since=0&restore_device_id=dev-foreign')).status).toBe(401);
     expect((await pull('since=0&device_id=dev-1&restore_device_id=dev-1')).status).toBe(400);
+  });
+
+  it('backups/create + restore 发布的 SyncChange 无 device，增量拉取能拉到（上游 test_restore_device_history）', async () => {
+    const ledger = 'recover-without-publisher-device';
+    const pushRes = await app.request('/api/v1/sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        device_id: 'dev-1',
+        changes: [{
+          ledger_id: ledger,
+          entity_type: 'ledger_snapshot',
+          entity_sync_id: ledger,
+          action: 'upsert',
+          payload: {
+            content: JSON.stringify({
+              ledgerName: ledger, currency: 'CNY', count: 0,
+              items: [], accounts: [], categories: [], tags: [],
+            }),
+          },
+          updated_at: new Date().toISOString(),
+        }],
+      }),
+    }, { DB: db, JWT_SECRET: 'x' });
+    expect(pushRes.status).toBe(200);
+
+    const baselineRes = await app.request('/api/v1/sync/pull', {}, { DB: db, JWT_SECRET: 'x' });
+    const baselineBody = await baselineRes.json() as any;
+    expect(baselineBody.server_cursor).toBeGreaterThan(0);
+    const baseline = baselineBody.server_cursor as number;
+
+    const createRes = await app.request('/api/v1/admin/backups/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ledger_id: ledger }),
+    }, { DB: db, JWT_SECRET: 'x' });
+    expect(createRes.status).toBe(200);
+    const backup = await createRes.json() as any;
+
+    const restoreRes = await app.request('/api/v1/admin/backups/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot_id: backup.snapshot_id }),
+    }, { DB: db, JWT_SECRET: 'x' });
+    expect(restoreRes.status).toBe(200);
+    const restored = await restoreRes.json() as any;
+
+    const pullRes = await app.request(
+      `/api/v1/sync/pull?since=${baseline}&device_id=dev-1`, {}, { DB: db, JWT_SECRET: 'x' },
+    );
+    expect(pullRes.status).toBe(200);
+    const pullBody = await pullRes.json() as any;
+    expect(pullBody.changes.map((r: any) => r.change_id)).toEqual([restored.change_id]);
+    expect(pullBody.changes[0].updated_by_device_id).toBeNull();
   });
 });

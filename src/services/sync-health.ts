@@ -7,6 +7,7 @@
  * - 服务端 5xx/异常：计 server_error（HTTP <500 的业务错误不计数）。
  * 连续 ≥3 次失败会出现在个人通知中心（device_sync_failure）。
  */
+import { toPydanticUtcIso } from '../lib/datetime';
 
 export type SyncDirection = 'push' | 'pull';
 export type SyncFailureReason = 'changes_rejected' | 'server_error';
@@ -110,7 +111,7 @@ export async function listSyncFailures(
     direction: row.direction as SyncDirection,
     count: row.failure_count,
     reason: row.reason as SyncFailureReason,
-    first_failed_at: row.first_failed_at,
-    last_failed_at: row.last_failed_at,
+    first_failed_at: toPydanticUtcIso(row.first_failed_at) as string,
+    last_failed_at: toPydanticUtcIso(row.last_failed_at) as string,
   }));
 }

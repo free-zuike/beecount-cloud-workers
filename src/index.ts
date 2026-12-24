@@ -300,13 +300,6 @@ app.get('/api/v1/profile/avatar/:userId', async (c) => {
   const db = c.env.DB;
   const r2 = c.env.R2;
 
-  // 速率限制
-  const { isRateLimitedDistributed } = await import('./lib/rate-limit');
-  const clientIp = c.req.header('CF-Connecting-IP') || c.req.header('x-real-ip') || 'unknown';
-  if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, 'avatar-download', clientIp, 60, 60)) {
-    return httpError(c, 429, 'Rate limit exceeded');
-  }
-
   const profile = await db.prepare('SELECT avatar_file_id, avatar_version FROM user_profiles WHERE user_id = ?').bind(userId).first<{ avatar_file_id: string; avatar_version: number }>();
   if (!profile?.avatar_file_id) return httpError(c, 404, 'Profile avatar not found');
 
@@ -317,12 +310,14 @@ app.get('/api/v1/profile/avatar/:userId', async (c) => {
   // 纯文件名（原版恢复导入）或已带前缀（beecount/avatars/...）的存量。
   const data = await downloadFromStorage(db, c.env, key.replace(/^beecount\//, ''));
   if (!data) return httpError(c, 404, 'Profile avatar not found');
-  const imgType = detectSafeImageMime(data);
-  if (!imgType) return httpError(c, 415, 'Avatar content is not a supported image');
+  const imgType = detectSafeImageMime(data) || 'application/octet-stream';
+  const fileName = String(key).split('/').pop() || String(key);
+  const vParam = (c.req.query('v') || '').trim();
   return new Response(data, {
     headers: {
       'Content-Type': imgType,
-      'Cache-Control': c.req.query('v') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'Cache-Control': vParam ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'Content-Disposition': `attachment; filename="${fileName.replace(/"/g, '')}"`,
       'X-Content-Type-Options': 'nosniff',
     },
   });

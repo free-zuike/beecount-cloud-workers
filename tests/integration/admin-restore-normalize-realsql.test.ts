@@ -4,23 +4,20 @@ import { Hono } from 'hono';
 import adminRouter from '../../src/routes/admin';
 import { createRealDb, WRITE_PATH_TABLES } from '../helpers/realsql-db';
 
-// 真实 SQLite 验证 admin 恢复（backup restore 快照回填投影）同样应用账户字段规范化。
+// 真实 SQLite 验证 admin 恢复（backup restore 通过 payload.content 重建投影）
+// 同样应用账户字段规范化，并写入 ledger_snapshot_restore SyncChange。
 let sqlite: DatabaseSync;
 let db: D1Database;
 let app: Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>;
 
-function txRecord(syncId: string, over: Record<string, unknown>) {
+function txItem(syncId: string, over: Record<string, unknown>) {
   return {
-    sync_id: syncId, tx_type: 'expense', amount: 10, happened_at: '2025-01-15T10:00:00.000Z',
-    note: null, category_sync_id: null, category_name: null, category_kind: null,
-    account_sync_id: null, account_name: null,
-    from_account_sync_id: null, from_account_name: null,
-    to_account_sync_id: null, to_account_name: null,
-    tags_csv: null, tag_sync_ids_json: null, attachments_json: null,
-    tx_index: 0, source_change_id: 0,
-    exclude_from_stats: 0, exclude_from_budget: 0,
-    created_by_user_id: 'user-1', last_edited_by_user_id: 'user-1',
-    currency_code: null, native_amount: null,
+    syncId, type: 'expense', amount: 10, happenedAt: '2025-01-15T10:00:00Z',
+    note: null, categoryId: null, categoryName: null, categoryKind: null,
+    accountId: null, accountName: null,
+    fromAccountId: null, fromAccountName: null,
+    toAccountId: null, toAccountName: null,
+    excludeFromStats: false, excludeFromBudget: false,
     ...over,
   };
 }
@@ -34,27 +31,25 @@ beforeEach(() => {
     id TEXT PRIMARY KEY, user_id TEXT, ledger_id TEXT, snapshot_json TEXT NOT NULL,
     note TEXT, created_at TEXT DEFAULT (datetime('now')) NOT NULL
   )`);
-  // read_budget_projection 已由 WRITE_PATH_TABLES 建好（还原会整体回写预算投影表）
   sqlite.prepare("INSERT INTO users (id, email, password_hash, is_admin) VALUES ('user-1', 'a@x.com', 'x', 1)").run();
   sqlite.prepare("INSERT INTO ledgers (id, user_id, external_id, name, currency) VALUES ('ledger-1', 'user-1', 'ledger-1', 'A', 'CNY')").run();
 
   const snapshot = {
-    ledger_external_id: 'ledger-1',
-    transactions: [
-      txRecord('tx-transfer', {
-        tx_type: 'transfer', amount: 1000,
-        account_sync_id: 'acc-cash', account_name: '现金',
-        from_account_sync_id: 'f1', from_account_name: 'A 户',
-        to_account_sync_id: 't1', to_account_name: 'B 户',
+    items: [
+      txItem('tx-transfer', {
+        type: 'transfer', amount: 1000,
+        accountId: 'acc-cash', accountName: '现金',
+        fromAccountId: 'f1', fromAccountName: 'A 户',
+        toAccountId: 't1', toAccountName: 'B 户',
       }),
-      txRecord('tx-expense', {
-        from_account_sync_id: 'f1', from_account_name: '旧A',
-        to_account_sync_id: 't1', to_account_name: '旧B',
+      txItem('tx-expense', {
+        fromAccountId: 'f1', fromAccountName: '旧A',
+        toAccountId: 't1', toAccountName: '旧B',
       }),
     ],
   };
   sqlite.prepare("INSERT INTO backup_snapshots (id, user_id, ledger_id, snapshot_json) VALUES ('snap-1', 'user-1', 'ledger-1', ?)")
-    .run(JSON.stringify(snapshot));
+    .run(JSON.stringify({ content: JSON.stringify(snapshot), metadata: {} }));
 
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
@@ -75,13 +70,17 @@ describe('admin 恢复投影账户字段规范化（真实 SQLite）', () => {
       body: JSON.stringify({ snapshot_id: 'snap-1', device_id: 'dev-1' }),
     }, { DB: db });
     expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    const changeId = body.change_id as number;
 
-    const t = sqlite.prepare('SELECT tx_type, account_sync_id, account_name, from_account_sync_id, to_account_sync_id FROM read_tx_projection WHERE sync_id = ?').get('tx-transfer') as Record<string, unknown>;
+    const t = sqlite.prepare('SELECT tx_type, amount, account_sync_id, account_name, from_account_sync_id, to_account_sync_id, source_change_id FROM read_tx_projection WHERE sync_id = ?').get('tx-transfer') as Record<string, unknown>;
     expect(t.tx_type).toBe('transfer');
+    expect(t.amount).toBe(1000);
     expect(t.account_sync_id).toBeNull();
     expect(t.account_name).toBeNull();
     expect(t.from_account_sync_id).toBe('f1');
     expect(t.to_account_sync_id).toBe('t1');
+    expect(t.source_change_id).toBe(changeId);
 
     const e = sqlite.prepare('SELECT tx_type, from_account_sync_id, from_account_name, to_account_sync_id, to_account_name FROM read_tx_projection WHERE sync_id = ?').get('tx-expense') as Record<string, unknown>;
     expect(e.tx_type).toBe('expense');
@@ -89,5 +88,13 @@ describe('admin 恢复投影账户字段规范化（真实 SQLite）', () => {
     expect(e.from_account_name).toBeNull();
     expect(e.to_account_sync_id).toBeNull();
     expect(e.to_account_name).toBeNull();
+
+    const change = sqlite.prepare('SELECT entity_type, entity_sync_id, action, updated_by_device_id FROM sync_changes WHERE change_id = ?').get(changeId) as Record<string, unknown>;
+    expect(change).toEqual({
+      entity_type: 'ledger_snapshot',
+      entity_sync_id: 'ledger_snapshot_restore',
+      action: 'upsert',
+      updated_by_device_id: 'dev-1',
+    });
   });
 });

@@ -51,6 +51,7 @@ function makeD1(s: DatabaseSync): D1Database {
 const DDL = `
   CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL);
   CREATE TABLE ledgers (id TEXT PRIMARY KEY, user_id TEXT, external_id TEXT, name TEXT, currency TEXT, month_start_day INTEGER DEFAULT 1, created_at TEXT);
+  CREATE TABLE ledger_members (ledger_id TEXT, user_id TEXT, role TEXT, joined_at TEXT);
   CREATE TABLE sync_changes (
     change_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, entity_type TEXT,
     entity_sync_id TEXT, action TEXT, payload_json TEXT, updated_at TEXT,
@@ -102,6 +103,7 @@ beforeEach(() => {
   db = makeD1(sqlite);
   sqlite.prepare("INSERT INTO users (id, email, password_hash) VALUES (?, 'b@x.com', 'x')").run(USER);
   sqlite.prepare("INSERT INTO ledgers (id, user_id, external_id, name, currency, created_at) VALUES ('lg1', ?, 'L1', 'imp', 'CNY', '2025-01-01T00:00:00Z')").run(USER);
+  sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('lg1', ?, 'owner', '2025-01-01T00:00:00Z')").run(USER);
 
   app = new Hono<{ Bindings: { DB: D1Database; R2?: unknown }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => { c.set('userId', USER); await next(); });

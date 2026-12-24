@@ -96,7 +96,7 @@ export function httpError(
 //  "detail": "Request validation failed", "validation": [pydantic 错误数组]}
 export function validationError(
   c: Context,
-  issues: Array<{ type: string; loc: string[]; msg: string; input?: unknown }>,
+  issues: Array<{ type: string; loc: Array<string | number>; msg: string; input?: unknown; ctx?: Record<string, unknown>; url?: string }>,
 ) {
   const requestId = c.req.header('cf-ray') || '';
   return c.json({

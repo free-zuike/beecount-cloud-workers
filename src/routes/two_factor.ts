@@ -17,6 +17,7 @@
  * @module routes/two_factor
  */
 
+import { toNaiveUtcIso } from '../lib/datetime';
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
@@ -361,7 +362,7 @@ twoFactorRouter.get('/status', async (c) => {
 
   return c.json({
     enabled: Boolean(user.totp_enabled),
-    enabled_at: user.totp_enabled_at,
+    enabled_at: toNaiveUtcIso(user.totp_enabled_at) ?? null,
   });
 });
 
@@ -473,7 +474,7 @@ twoFactorRouter.post('/verify', twoFAJsonValidator(TwoFAVerifySchema), async (c)
   // 验证 challenge_token 签名 + 类型必须是 totp_challenge
   // （不能用 validateAccessToken——它只认 type=access，#16 加固后会误拒 challenge token）
   const challengeResult = await validateSignedToken(challenge_token, jwtSecret, 'totp_challenge');
-  if (!challengeResult || 'expired' in challengeResult) {
+  if (!challengeResult || 'expired' in challengeResult || !('userId' in challengeResult)) {
     return httpError(c, 401, 'Invalid or expired challenge token.');
   }
   const userId = challengeResult.userId;
@@ -538,7 +539,7 @@ twoFactorRouter.post('/verify', twoFAJsonValidator(TwoFAVerifySchema), async (c)
 
   // 使用与 login 相同的 upsertDevice 逻辑，避免重复创建设备记录
   const resolvedDeviceId = await upsertDevice(
-    db, user.id, device_id || randomUUID(), device_name || 'Unknown Device', platform || 'unknown',
+    db, user.id, device_id || randomUUID(), device_name, platform,
     app_version ?? undefined, os_version ?? undefined, device_model ?? undefined, c.req.header('CF-Connecting-IP')
   );
 

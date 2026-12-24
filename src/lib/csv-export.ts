@@ -29,9 +29,14 @@ export function attachmentNames(raw: string | null): string[] {
   try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.map((item: Record<string, unknown>) =>
-      String(item.fileName ?? item.file_name ?? item.name ?? '')
-    ).filter(Boolean);
+    const out: string[] = [];
+    for (const raw of parsed) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const item = raw as Record<string, unknown>;
+      const name = item.fileName || item.file_name || item.name || '';
+      if (name) out.push(String(name));
+    }
+    return out;
   } catch {
     return [];
   }

@@ -77,7 +77,9 @@ export async function preloadPushApplyContext(
     const list = txByLedger.get(e.ledgerId) ?? [];
     list.push(e.change.entity_sync_id);
     txByLedger.set(e.ledgerId, list);
-    const tags = typeof p.tags === 'string' ? p.tags.split(',').map((t: string) => t.trim()) : [];
+    const tags = typeof p.tags === 'string'
+      ? p.tags.split(',').map((t: string) => t.trim())
+      : (Array.isArray(p.tags) ? p.tags.map((t: unknown) => String(t).trim()) : []);
     for (const t of tags) if (UUID_RE.test(t)) tagIdSet.add(t);
     if (Array.isArray(p.tagIds)) {
       for (const id of p.tagIds) if (typeof id === 'string' && UUID_RE.test(id)) tagIdSet.add(id);

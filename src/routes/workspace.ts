@@ -41,6 +41,7 @@ import { httpError, validationError } from '../lib/http-error';
 import { apiValidator } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
 import { roundCurrencyAmount } from '../lib/money';
+import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 import { serverLogger } from '../lib/logger';
 import { incLabeledMetric, incMetric } from '../lib/metrics';
 import {
@@ -114,6 +115,111 @@ function safeJsonParse<T = Record<string, unknown>>(jsonStr: string | null): T |
 function parseTagsList(csv: string | null): string[] {
   if (!csv) return [];
   return csv.split(',').filter((t) => t.trim().length > 0);
+}
+
+function parseQueryFloat(c: any, name: string, min?: number, max?: number): number | null | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  const parsed = Number(trimmed);
+  if (!trimmed || !Number.isFinite(parsed)) {
+    return validationError(c, [{
+      type: 'float_parsing', loc: ['query', name],
+      msg: 'Input should be a valid number, unable to parse string as a number',
+      input: raw,
+    }]);
+  }
+  if (min !== undefined && parsed < min) {
+    return validationError(c, [{
+      type: 'greater_than_equal', loc: ['query', name],
+      msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
+    }]);
+  }
+  if (max !== undefined && parsed > max) {
+    return validationError(c, [{
+      type: 'less_than_equal', loc: ['query', name],
+      msg: `Input should be less than or equal to ${max}`, input: String(parsed),
+    }]);
+  }
+  return parsed;
+}
+
+function parseQueryDateTimeRaw(c: any, name: string): string | null | Response {
+  const raw = c.req.query(name);
+  if (raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  let text = trimmed;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
+  const ok = /^\d{4}-\d{2}-\d{2}/.test(trimmed) && !Number.isNaN(new Date(text).getTime());
+  if (!ok) {
+    return validationError(c, [{
+      type: 'datetime_parsing', loc: ['query', name],
+      msg: 'Input should be a valid datetime, input is too short',
+      input: raw,
+    }]);
+  }
+  return trimmed;
+}
+
+/** Python datetime.isoformat() 风格 UTC（+00:00，毫秒非 0 补 6 位） */
+function toUtcIsoWorkspace(value: string | number | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const iso = d.toISOString();
+  return iso.replace(/\.(\d{3})Z$/, (_m, ms: string) =>
+    ms === '000' ? '+00:00' : `.${ms}000+00:00`,
+  );
+}
+
+/** 对齐上游 _resolve_ledger_name（workspace 读路径需要 ledger_name 兜底） */
+async function resolveReadLedgerName(
+  db: D1Database,
+  ledger: { id: string; external_id: string; name?: string | null },
+): Promise<string> {
+  const current = typeof ledger.name === 'string' ? ledger.name.trim() : '';
+  if (current) return current;
+  try {
+    const recentLedger = await db.prepare(
+      `SELECT payload_json FROM sync_changes
+       WHERE ledger_id = ? AND entity_type = 'ledger' AND action = 'upsert'
+       ORDER BY change_id DESC LIMIT 1`
+    ).bind(ledger.id).first<{ payload_json: unknown }>();
+    if (recentLedger?.payload_json) {
+      let payload: any = recentLedger.payload_json;
+      if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
+      const name = payload && typeof payload === 'object' ? String(payload.ledgerName ?? '').trim() : '';
+      if (name) return name;
+    }
+  } catch { /* ignore */ }
+  try {
+    const recentSnap = await db.prepare(
+      `SELECT payload_json FROM sync_changes
+       WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'upsert'
+       ORDER BY change_id DESC LIMIT 1`
+    ).bind(ledger.id).first<{ payload_json: unknown }>();
+    if (recentSnap?.payload_json) {
+      let payload: any = recentSnap.payload_json;
+      if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch { payload = null; } }
+      const content = payload && typeof payload === 'object' ? payload.content : null;
+      if (typeof content === 'string' && content.trim()) {
+        const snap = JSON.parse(content);
+        const name = snap && typeof snap === 'object' ? String(snap.ledgerName ?? '').trim() : '';
+        if (name) return name;
+      }
+    }
+  } catch { /* ignore */ }
+  return ledger.external_id;
+}
+
+/** 把各种 happened_at 字符串按 UTC 解析为毫秒（naive 值按 UTC，对齐 _to_utc） */
+function parseUtcMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  let text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
+  const ms = new Date(text).getTime();
+  return Number.isNaN(ms) ? null : ms;
 }
 
 const ANOMALY_MIN_MONTHS = 3;
@@ -193,7 +299,8 @@ export function bucketKey(
   tzOffsetMinutes: number,
   monthStartDay: number,
 ): string {
-  const localDate = new Date(new Date(iso).getTime() + tzOffsetMinutes * 60000);
+  const baseMs = parseUtcMs(iso) ?? new Date(iso).getTime();
+  const localDate = new Date(baseMs + tzOffsetMinutes * 60000);
   if (scope === 'month') {
     return `${localDate.getUTCFullYear()}-${String(localDate.getUTCMonth() + 1).padStart(2, '0')}-${String(localDate.getUTCDate()).padStart(2, '0')}`;
   }
@@ -480,6 +587,8 @@ type Variables = {
   userId: string;
 };
 
+const pyStrCmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 const workspaceRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 // 共享账本管理端点（/api/v1/ledgers/:id/...、/api/v1/invites/:code/...，对齐上游路径）。
 // 与上面的跨账本聚合端点分开挂载，避免聚合端点被暴露到 /api/v1 根路径下。
@@ -539,15 +648,46 @@ workspaceRouter.get('/transactions.csv', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
 
-  // ledger_id 可选(对齐上游 Query(default=None)):缺省时导出当前用户可见的全部账本
   const ledgerId = c.req.query('ledger_id');
   const langKey = normalizeLang(c.req.query('lang') ?? null);
   const headers = CSV_HEADERS[langKey];
   const typeLabels = TX_TYPE_LABELS[langKey];
 
-  // 账本可见性:owner / member(含共享账本),排除软删(对齐上游 _visible_workspace_ledgers)
-  // 上游 _is_admin() 恒返回 False(read 路由不给 admin 开看所有用户数据的后门),
-  // 故 is_admin + user_id 跨用户分支是死代码:始终按 current_user 过滤,忽略 user_id。
+  // Pydantic/FastAPI 查询参数校验（先于任何业务/权限逻辑）
+  const tzParsed = parseQueryInt(c, 'tz_offset_minutes', 0);
+  if (tzParsed instanceof Response) return tzParsed;
+  const tzOffset = tzParsed;
+  const includeChildrenParsed = parseBoolQuery(c.req.query('include_children'), true);
+  if (includeChildrenParsed === null) {
+    return validationError(c, [{
+      type: 'bool_parsing', loc: ['query', 'include_children'],
+      msg: 'Input should be a valid boolean, unable to interpret input',
+      input: c.req.query('include_children'),
+    }]);
+  }
+  const includeChildren = includeChildrenParsed;
+  const directOnlyParsed = parseBoolQuery(c.req.query('direct_only'), false);
+  if (directOnlyParsed === null) {
+    return validationError(c, [{
+      type: 'bool_parsing', loc: ['query', 'direct_only'],
+      msg: 'Input should be a valid boolean, unable to interpret input',
+      input: c.req.query('direct_only'),
+    }]);
+  }
+  const directOnly = directOnlyParsed;
+  const dateFromParsed = parseQueryDateTimeRaw(c, 'date_from');
+  if (dateFromParsed instanceof Response) return dateFromParsed;
+  const dateFrom = dateFromParsed;
+  const dateToParsed = parseQueryDateTimeRaw(c, 'date_to');
+  if (dateToParsed instanceof Response) return dateToParsed;
+  const dateTo = dateToParsed;
+  const amountMinParsed = parseQueryFloat(c, 'amount_min');
+  if (amountMinParsed instanceof Response) return amountMinParsed;
+  const amountMin = amountMinParsed;
+  const amountMaxParsed = parseQueryFloat(c, 'amount_max');
+  if (amountMaxParsed instanceof Response) return amountMaxParsed;
+  const amountMax = amountMaxParsed;
+
   const softDeleteCond = `NOT EXISTS (
     SELECT 1 FROM sync_changes sc
     WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -566,32 +706,12 @@ workspaceRouter.get('/transactions.csv', async (c) => {
   const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams)
     .all<{ id: string; external_id: string; name: string | null; currency: string | null; user_id: string }>();
 
-  // 上游:无可访问账本(含 ledger_id 指向无权 / 不存在的账本)走 false_literal(),
-  // 返回 200 + BOM + 表头、无数据行,并非 404。与 src/routes/csv.ts 口径一致。
-  if (ledgers.results.length === 0) {
-    const emptyCsv = '\uFEFF' + headers.join(',') + '\r\n';
-    return new Response(emptyCsv, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': 'attachment; filename="beecount-empty.csv"',
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
   const ledgerInternalIds = ledgers.results.map((l) => l.id);
-  const primaryName = sanitizeFilename(ledgers.results[0]?.name ?? ledgers.results[0]?.external_id ?? null);
+  const primaryName = ledgers.results.length > 0
+    ? sanitizeFilename(await resolveReadLedgerName(db, ledgers.results[0]))
+    : 'ledger';
   const ledgerCurrencyMap = new Map(ledgers.results.map((l) => [l.id, l.currency || 'CNY']));
 
-  const tzOffset = parseInt(c.req.query('tz_offset_minutes') ?? '0', 10) || 0;
-  const dateFrom = c.req.query('date_from');
-  const dateTo = c.req.query('date_to');
-  // #157：分类过滤默认展开二级子分类；direct_only 只看直属交易
-  const includeChildren = !['false', '0'].includes((c.req.query('include_children') ?? 'true').toLowerCase());
-  const directOnly = ['true', '1'].includes((c.req.query('direct_only') ?? 'false').toLowerCase());
-
-  // #157：分类过滤/父子列都按账本 owner 的分类树解析（共享账本看 owner 字典）
   const ownerByLedger = new Map(ledgers.results.map((l) => [l.id, l.user_id]));
   const ledgerIdsByOwner = new Map<string, string[]>();
   for (const l of ledgers.results) {
@@ -599,91 +719,92 @@ workspaceRouter.get('/transactions.csv', async (c) => {
     list.push(l.id);
     ledgerIdsByOwner.set(l.user_id, list);
   }
-  const hierarchies = await loadOwnerHierarchies(db, ledgerIdsByOwner.keys());
+  const hierarchies = ledgerIdsByOwner.size > 0
+    ? await loadOwnerHierarchies(db, ledgerIdsByOwner.keys())
+    : new Map();
 
-  // 查询(可见账本集合;分类层级由 owner 分类树提供,对齐上游 CSV 12 列)
-  const ledgerPlaceholders = ledgerInternalIds.map(() => '?').join(',');
-  let txQuery = `SELECT tx.* FROM read_tx_projection tx
-    WHERE tx.ledger_id IN (${ledgerPlaceholders})`;
-  const params: (string | number)[] = [...ledgerInternalIds];
+  const hasTxIds = new URL(c.req.url).searchParams.has('tx_ids');
+  const txIdsRaw = c.req.queries('tx_ids') ?? [];
+  const cleanedTxIds = txIdsRaw.map(v => String(v).trim()).filter(Boolean);
 
-  const txType = c.req.query('tx_type');
-  if (txType) { txQuery += ' AND tx.tx_type = ?'; params.push(txType); }
-  const accountName = c.req.query('account_name');
-  if (accountName) {
-    txQuery += ' AND (tx.account_name LIKE ? OR tx.from_account_name LIKE ? OR tx.to_account_name LIKE ?)';
-    params.push(`%${accountName}%`, `%${accountName}%`, `%${accountName}%`);
+  let txRows: Array<Record<string, any>> = [];
+  if (ledgerInternalIds.length > 0) {
+    const ledgerPlaceholders = ledgerInternalIds.map(() => '?').join(',');
+    let txQuery = `SELECT tx.* FROM read_tx_projection tx
+      WHERE tx.ledger_id IN (${ledgerPlaceholders})`;
+    const params: (string | number)[] = [...ledgerInternalIds];
+
+    if (hasTxIds) {
+      // tx_ids 模式：忽略其它所有过滤参数；空列表直接空结果
+      if (cleanedTxIds.length === 0) {
+        txQuery += ' AND 1 = 0';
+      } else {
+        const placeholders = cleanedTxIds.map(() => '?').join(',');
+        txQuery += ` AND tx.sync_id IN (${placeholders})`;
+        params.push(...cleanedTxIds);
+      }
+    } else {
+      const txType = c.req.query('tx_type');
+      if (txType) { txQuery += ' AND tx.tx_type = ?'; params.push(txType); }
+      const accountName = c.req.query('account_name');
+      if (accountName) {
+        txQuery += ' AND (tx.account_name LIKE ? OR tx.from_account_name LIKE ? OR tx.to_account_name LIKE ?)';
+        params.push(`%${accountName}%`, `%${accountName}%`, `%${accountName}%`);
+      }
+      const q = c.req.query('q');
+      if (q) {
+        txQuery += ' AND (tx.note LIKE ? OR tx.category_name LIKE ? OR tx.account_name LIKE ? OR tx.from_account_name LIKE ? OR tx.to_account_name LIKE ? OR tx.tags_csv LIKE ?)';
+        params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+      }
+      const tagSyncId = c.req.query('tag_sync_id');
+      if (tagSyncId) { txQuery += ' AND tx.tag_sync_ids_json LIKE ?'; params.push(`%"${tagSyncId}"%`); }
+      const categorySyncId = c.req.query('category_sync_id');
+      if (categorySyncId) {
+        const catFilter = workspaceCategoryFilterSql({
+          categorySyncId,
+          ledgerIdsByOwner,
+          hierarchies,
+          includeChildren,
+          directOnly,
+          ledgerIdCol: 'tx.ledger_id',
+          syncIdCol: 'tx.category_sync_id',
+          nameCol: 'tx.category_name',
+          kindCol: 'COALESCE(tx.category_kind, tx.tx_type)',
+        });
+        txQuery += ` AND ${catFilter.sql}`;
+        params.push(...(catFilter.params as (string | number)[]));
+      }
+      const accountSyncId = c.req.query('account_sync_id');
+      if (accountSyncId) {
+        txQuery += ' AND (tx.account_sync_id = ? OR tx.from_account_sync_id = ? OR tx.to_account_sync_id = ?)';
+        params.push(accountSyncId, accountSyncId, accountSyncId);
+      }
+      const txSyncId = c.req.query('tx_sync_id');
+      if (txSyncId) { txQuery += ' AND tx.sync_id = ?'; params.push(txSyncId); }
+      if (amountMin !== null) { txQuery += ' AND tx.amount >= ?'; params.push(amountMin); }
+      if (amountMax !== null) { txQuery += ' AND tx.amount <= ?'; params.push(amountMax); }
+      if (dateFrom) { txQuery += ' AND datetime(tx.happened_at) >= datetime(?)'; params.push(dateFrom); }
+      if (dateTo) { txQuery += ' AND datetime(tx.happened_at) < datetime(?)'; params.push(dateTo); }
+    }
+
+    txQuery += ' ORDER BY tx.happened_at DESC, tx.tx_index DESC';
+    const queried = await db.prepare(txQuery).bind(...params).all<Record<string, any>>();
+    txRows = queried.results;
   }
-  const q = c.req.query('q');
-  const txIds = c.req.queries('tx_ids');
-  // tx_ids 优先:按 sync_id 精确过滤并忽略其它过滤器(对齐上游 workspace.py export_workspace_transactions_csv)
-  if (txIds && txIds.length > 0) {
-    const placeholders = txIds.map(() => '?').join(',');
-    txQuery += ` AND tx.sync_id IN (${placeholders})`;
-    params.push(...txIds);
-  } else {
-    if (q) {
-      txQuery += ' AND (tx.note LIKE ? OR tx.category_name LIKE ? OR tx.account_name LIKE ? OR tx.from_account_name LIKE ? OR tx.to_account_name LIKE ? OR tx.tags_csv LIKE ?)';
-      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
-    }
-    const tagSyncId = c.req.query('tag_sync_id');
-    if (tagSyncId) { txQuery += ' AND tx.tag_sync_ids_json LIKE ?'; params.push(`%"${tagSyncId}"%`); }
-    const categorySyncId = c.req.query('category_sync_id');
-    if (categorySyncId) {
-      const catFilter = workspaceCategoryFilterSql({
-        categorySyncId,
-        ledgerIdsByOwner,
-        hierarchies,
-        includeChildren,
-        directOnly,
-        ledgerIdCol: 'tx.ledger_id',
-        syncIdCol: 'tx.category_sync_id',
-        nameCol: 'tx.category_name',
-        kindCol: 'COALESCE(tx.category_kind, tx.tx_type)',
-      });
-      txQuery += ` AND ${catFilter.sql}`;
-      params.push(...(catFilter.params as (string | number)[]));
-    }
-    const accountSyncId = c.req.query('account_sync_id');
-    if (accountSyncId) {
-      txQuery += ' AND (tx.account_sync_id = ? OR tx.from_account_sync_id = ? OR tx.to_account_sync_id = ?)';
-      params.push(accountSyncId, accountSyncId, accountSyncId);
-    }
-    const txSyncId = c.req.query('tx_sync_id');
-    if (txSyncId) { txQuery += ' AND tx.sync_id = ?'; params.push(txSyncId); }
-    const amountMin = c.req.query('amount_min');
-    if (amountMin !== undefined && amountMin !== null && amountMin !== '') {
-      const v = Number(amountMin);
-      if (Number.isFinite(v)) { txQuery += ' AND tx.amount >= ?'; params.push(v); }
-    }
-    const amountMax = c.req.query('amount_max');
-    if (amountMax !== undefined && amountMax !== null && amountMax !== '') {
-      const v = Number(amountMax);
-      if (Number.isFinite(v)) { txQuery += ' AND tx.amount <= ?'; params.push(v); }
-    }
-    if (dateFrom) { txQuery += ' AND tx.happened_at >= ?'; params.push(dateFrom); }
-    if (dateTo) { txQuery += ' AND tx.happened_at < ?'; params.push(dateTo); }
-  }
 
-  txQuery += ' ORDER BY tx.happened_at DESC, tx.tx_index DESC';
-  const txRows = await db.prepare(txQuery).bind(...params).all<Record<string, unknown>>();
-
-  // 生成 12 列行(对齐原版 workspace.py export_workspace_transactions_csv)
   const rows: string[] = [];
-  for (const tx of txRows.results) {
+  for (const tx of txRows) {
     const isTransfer = tx.tx_type === 'transfer';
-    // #157：父/子分类列由 owner 分类树解析（L2 时父类名进 Category、自身进 SubCategory；
-    // L1 直属或无父时只写 Category）；历史行 category_name 缺省时从字典补全。
     let categoryCol = '';
     let subCategoryCol = '';
     if (!isTransfer) {
-      const hierarchy = hierarchies.get(ownerByLedger.get(String(tx.ledger_id)) ?? '');
+      const hierarchy = (hierarchies as Map<string, any>).get(ownerByLedger.get(String(tx.ledger_id)) ?? '');
       const { category, parent } = resolveTxCategory(hierarchy, {
         categorySyncId: tx.category_sync_id as string | null,
         categoryName: tx.category_name as string | null,
         categoryKind: (tx.category_kind || tx.tx_type) as string | null,
       });
-      const name = String(tx.category_name ?? category?.name ?? '');
+      const name = String((tx.category_name as string | null) || category?.name || '');
       let parentName: string | null = parent?.name ?? null;
       if (!parentName && category && category.level === 2) parentName = category.parent_name;
       if (parentName) {
@@ -696,18 +817,14 @@ workspaceRouter.get('/transactions.csv', async (c) => {
     const typeLabel = typeLabels[String(tx.tx_type ?? '')] ?? String(tx.tx_type ?? '');
     const amount = tx.amount != null ? Number(tx.amount).toFixed(2) : '';
     const currency = String(
-      (tx.currency_code as string | null) ?? ledgerCurrencyMap.get(String(tx.ledger_id)) ?? 'CNY',
+      (tx.currency_code as string | null) || ledgerCurrencyMap.get(String(tx.ledger_id)) || 'CNY',
     ).toUpperCase();
-    const happenedAt = tx.happened_at as string | null;
+    const happenedMs = parseUtcMs(tx.happened_at as string | null);
     let timeStr = '';
-    if (happenedAt) {
-      const d = new Date(happenedAt);
-      if (!isNaN(d.getTime())) {
-        const local = new Date(d.getTime() + tzOffset * 60000);
-        const pad = (n: number) => String(n).padStart(2, '0');
-        // 纯算术偏移后取 UTC 字段(对齐上游 datetime+timedelta 语义,避免依赖运行时区)
-        timeStr = `  ${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())} ${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())}  `;
-      }
+    if (happenedMs !== null) {
+      const local = new Date(happenedMs + tzOffset * 60000);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      timeStr = `  ${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())} ${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}:${pad(local.getUTCSeconds())}  `;
     }
     const row = [
       csvField(typeLabel),
@@ -726,16 +843,22 @@ workspaceRouter.get('/transactions.csv', async (c) => {
     rows.push(row);
   }
 
-  const csvContent = '\uFEFF' + headers.join(',') + '\r\n' + rows.join('\r\n');
+  const csvContent = '\uFEFF' + headers.join(',') + '\n' + rows.map(r => r + '\n').join('');
   const now = new Date();
-  const periodFrom = dateFrom ? dateFrom.slice(0, 10) : 'all';
-  const periodTo = dateTo ? dateTo.slice(0, 10) : 'all';
-  const periodSegment = !dateFrom && !dateTo
-    ? `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`
-    : `${periodFrom}_${periodTo}`;
+  let periodSegment: string;
+  if (!dateFrom && !dateTo) {
+    const localNow = new Date(now.getTime() + tzOffset * 60000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    periodSegment = `${localNow.getUTCFullYear()}${pad(localNow.getUTCMonth() + 1)}${pad(localNow.getUTCDate())}-${pad(localNow.getUTCHours())}${pad(localNow.getUTCMinutes())}${pad(localNow.getUTCSeconds())}`;
+  } else {
+    const periodFrom = dateFrom ? String(dateFrom).slice(0, 10) : 'all';
+    const periodTo = dateTo ? String(dateTo).slice(0, 10) : 'all';
+    periodSegment = `${periodFrom}_${periodTo}`;
+  }
   const filename = `beecount-${primaryName}-${periodSegment}.csv`;
-  const asciiFilename = filename.replace(/[^\x20-\x7e]/g, '_');
-  const encodedFilename = encodeURIComponent(filename);
+  const asciiFilename = filename.replace(/[^\x00-\x7F]/g, '?');
+  const encodedFilename = encodeURIComponent(filename)
+    .replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
 
   return new Response(csvContent, {
     status: 200,
@@ -794,25 +917,14 @@ workspaceRouter.get('/accounts', async (c) => {
     ledgerMeta[l.id] = { external_id: l.external_id, name: l.name };
   });
 
-  let acctQuery = `SELECT * FROM user_account_projection WHERE 1=1`;
-  const acctParams: string[] = [];
-
-  // 默认按当前用户过滤，防止看到其他用户的数据
-  if (filterUserId) {
-    acctQuery += ' AND user_id = ?';
-    acctParams.push(filterUserId);
-  } else {
-    acctQuery += ' AND user_id = ?';
-    acctParams.push(userId);
-  }
+  // 对齐上游 _is_admin 恒 false：user_id query 参数不生效，永远只看 caller 自己的账户
+  let acctQuery = `SELECT * FROM user_account_projection WHERE user_id = ?`;
+  const acctParams: string[] = [userId];
 
   if (q) {
     acctQuery += ' AND name LIKE ?';
     acctParams.push(`%${q}%`);
   }
-
-  acctQuery += ' ORDER BY LOWER(name) ASC LIMIT ? OFFSET ?';
-  acctParams.push(String(limit), String(offset));
 
   const acctRows = await db.prepare(acctQuery).bind(...acctParams).all<Record<string, unknown>>();
 
@@ -820,7 +932,7 @@ workspaceRouter.get('/accounts', async (c) => {
   const currentUser = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(userId).first<{ id: string; email: string }>();
 
   // 用户级 account 变更 max change_id(前端缓存失效 key,对齐原版 workspace.py:633-640)
-  const targetUserId = filterUserId ?? userId;
+  const targetUserId = userId;
   const accountLastChange = await db.prepare(
     "SELECT COALESCE(MAX(change_id), 0) as last FROM sync_changes WHERE user_id = ? AND scope = 'user' AND entity_type = 'account'"
   ).bind(targetUserId).first<{ last: number }>();
@@ -898,7 +1010,7 @@ workspaceRouter.get('/accounts', async (c) => {
       initial_balance: initialBalance,
       last_change_id: accountLastChangeId, // 用户级 max change_id(原版缓存失效 key)
       ledger_id: ledExtId,
-      ledger_name: null,
+      ledger_name: '',
       created_by_user_id: currentUser?.id ?? null,
       created_by_email: currentUser?.email ?? null,
       note: row.note,
@@ -916,7 +1028,8 @@ workspaceRouter.get('/accounts', async (c) => {
     });
   }
 
-  return c.json(items);
+  items.sort((a, b) => pyStrCmp(String(a.name).toLowerCase(), String(b.name).toLowerCase()));
+  return c.json(items.slice(offset, offset + limit));
 });
 
 // ===========================================================================
@@ -966,24 +1079,13 @@ workspaceRouter.get('/categories', async (c) => {
     ledgerMeta[l.id] = { external_id: l.external_id, name: l.name };
   });
 
-  let catQuery = `SELECT * FROM user_category_projection WHERE 1=1`;
-  const catParams: string[] = [];
-
-  if (filterUserId) {
-    catQuery += ' AND user_id = ?';
-    catParams.push(filterUserId);
-  } else {
-    catQuery += ' AND user_id = ?';
-    catParams.push(userId);
-  }
+  let catQuery = `SELECT * FROM user_category_projection WHERE user_id = ?`;
+  const catParams: string[] = [userId];
 
   if (q) {
     catQuery += ' AND name LIKE ?';
     catParams.push(`%${q}%`);
   }
-
-  catQuery += ' ORDER BY kind, sort_order, LOWER(name) ASC LIMIT ? OFFSET ?';
-  catParams.push(String(limit), String(offset));
 
   const catRows = await db.prepare(catQuery).bind(...catParams).all<Record<string, unknown>>();
 
@@ -1000,7 +1102,7 @@ workspaceRouter.get('/categories', async (c) => {
   // 用户级 category 变更 max change_id(前端缓存失效 key,对齐上游)
   const catLastChange = await db.prepare(
     "SELECT COALESCE(MAX(change_id), 0) as last FROM sync_changes WHERE user_id = ? AND scope = 'user' AND entity_type = 'category'"
-  ).bind(filterUserId ?? userId).first<{ last: number }>();
+  ).bind(userId).first<{ last: number }>();
   const catLastChangeId = catLastChange?.last ?? 0;
 
   const items = catRows.results.map((row) => {
@@ -1020,16 +1122,20 @@ workspaceRouter.get('/categories', async (c) => {
       icon_cloud_file_id: row.icon_cloud_file_id,
       icon_cloud_sha256: row.icon_cloud_sha256,
       parent_name: row.parent_name,
+      parent_sync_id: row.parent_sync_id,
       last_change_id: catLastChangeId,
       ledger_id: ledExtId,
-      ledger_name: null,
+      ledger_name: '',
       created_by_user_id: currentUser?.id ?? null,
       created_by_email: currentUser?.email ?? null,
       tx_count: txCountMap[row.sync_id as string] ?? 0,
     };
   }).filter((x): x is NonNullable<typeof x> => x !== null);
+  items.sort((a, b) => pyStrCmp(String(a.kind ?? ''), String(b.kind ?? ''))
+    || Number(a.sort_order) - Number(b.sort_order)
+    || pyStrCmp(String(a.name).toLowerCase(), String(b.name).toLowerCase()));
 
-  return c.json(items);
+  return c.json(items.slice(offset, offset + limit));
 });
 
 // ===========================================================================
@@ -1076,24 +1182,13 @@ workspaceRouter.get('/tags', async (c) => {
     ledgerMeta[l.id] = { external_id: l.external_id, name: l.name };
   });
 
-  let tagQuery = `SELECT * FROM user_tag_projection WHERE 1=1`;
-  const tagParams: string[] = [];
-
-  if (filterUserId) {
-    tagQuery += ' AND user_id = ?';
-    tagParams.push(filterUserId);
-  } else {
-    tagQuery += ' AND user_id = ?';
-    tagParams.push(userId);
-  }
+  let tagQuery = `SELECT * FROM user_tag_projection WHERE user_id = ?`;
+  const tagParams: string[] = [userId];
 
   if (q) {
     tagQuery += ' AND name LIKE ?';
     tagParams.push(`%${q}%`);
   }
-
-  tagQuery += ' ORDER BY LOWER(name) ASC LIMIT ? OFFSET ?';
-  tagParams.push(String(limit), String(offset));
 
   const tagRows = await db.prepare(tagQuery).bind(...tagParams).all<Record<string, unknown>>();
 
@@ -1116,26 +1211,35 @@ workspaceRouter.get('/tags', async (c) => {
       tagStats[tagId] = { tx_count: 0, expense_total: 0, income_total: 0 };
     }
 
-    // 遍历交易匹配 tag(主匹配:tag_sync_ids_json,回退:tags_csv 名称不区分大小写)
+    const nameToTagId = new Map<string, string>();
+    for (const tagRow of tagRowsForStats.results) {
+      if (tagRow.name) nameToTagId.set(String(tagRow.name).trim().toLowerCase(), tagRow.sync_id);
+    }
+    // 遍历交易匹配 tag(主匹配 JSON tag ids；无 id 命中时才回退 tags_csv 名称)
     for (const tx of allTxRows.results) {
-      for (const tagRow of tagRowsForStats.results) {
-        let matched = false;
-        // 主匹配:tag_sync_ids_json 包含该 tag sync_id
-        if (tx.tag_sync_ids_json && tx.tag_sync_ids_json.includes(`"${tagRow.sync_id}"`)) {
-          matched = true;
-        }
-        // 回退匹配:tags_csv 包含该 tag name(对齐上游 lower)
-        if (!matched && tx.tags_csv && tagRow.name) {
-          const tagNames = tx.tags_csv.split(',').map((s: string) => s.trim().toLowerCase());
-          if (tagNames.includes(tagRow.name.toLowerCase())) {
-            matched = true;
+      const matchedIds = new Set<string>();
+      if (tx.tag_sync_ids_json) {
+        try {
+          const ids = JSON.parse(String(tx.tag_sync_ids_json));
+          if (Array.isArray(ids)) {
+            for (const tid of ids) {
+              const s = String(tid).trim();
+              if (s && tagStats[s]) matchedIds.add(s);
+            }
           }
+        } catch { /* ignore */ }
+      }
+      if (matchedIds.size === 0 && tx.tags_csv) {
+        for (const part of String(tx.tags_csv).split(',')) {
+          const key = part.trim().toLowerCase();
+          const tid = key ? nameToTagId.get(key) : undefined;
+          if (tid) matchedIds.add(tid);
         }
-        if (matched) {
-          tagStats[tagRow.sync_id].tx_count++;
-          if (tx.tx_type === 'expense') tagStats[tagRow.sync_id].expense_total += tx.effective_amount;
-          else if (tx.tx_type === 'income') tagStats[tagRow.sync_id].income_total += tx.effective_amount;
-        }
+      }
+      for (const tid of matchedIds) {
+        tagStats[tid].tx_count++;
+        if (tx.tx_type === 'expense') tagStats[tid].expense_total += tx.effective_amount;
+        else if (tx.tx_type === 'income') tagStats[tid].income_total += tx.effective_amount;
       }
     }
   }
@@ -1145,7 +1249,7 @@ workspaceRouter.get('/tags', async (c) => {
   // 用户级 tag 变更 max change_id(前端缓存失效 key,对齐上游)
   const tagLastChange = await db.prepare(
     "SELECT COALESCE(MAX(change_id), 0) as last FROM sync_changes WHERE user_id = ? AND scope = 'user' AND entity_type = 'tag'"
-  ).bind(filterUserId ?? userId).first<{ last: number }>();
+  ).bind(userId).first<{ last: number }>();
   const tagLastChangeId = tagLastChange?.last ?? 0;
 
   const items = tagRows.results.map((row) => {
@@ -1160,7 +1264,7 @@ workspaceRouter.get('/tags', async (c) => {
       color: row.color,
       last_change_id: tagLastChangeId,
       ledger_id: ledExtId,
-      ledger_name: null,
+      ledger_name: '',
       created_by_user_id: currentUser?.id ?? null,
       created_by_email: currentUser?.email ?? null,
       tx_count: stats.tx_count,
@@ -1168,8 +1272,9 @@ workspaceRouter.get('/tags', async (c) => {
       income_total: stats.income_total,
     };
   }).filter((x): x is NonNullable<typeof x> => x !== null);
+  items.sort((a, b) => pyStrCmp(String(a.name).toLowerCase(), String(b.name).toLowerCase()));
 
-  return c.json(items);
+  return c.json(items.slice(offset, offset + limit));
 });
 
 // ===========================================================================
@@ -1214,24 +1319,33 @@ workspaceRouter.get('/ledger-counts', async (c) => {
   const ledgerInternalIds = ledgers.results.map((l) => l.id);
 
   const txCountRow = await db
-    .prepare(`SELECT COUNT(*) as cnt, MIN(happened_at) as first_at FROM read_tx_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')})`)
+    .prepare(`SELECT COUNT(*) as cnt FROM read_tx_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')})`)
     .bind(...ledgerInternalIds)
-    .first<{ cnt: number; first_at: string | null }>();
+    .first<{ cnt: number }>();
 
   const txCount = txCountRow?.cnt ?? 0;
-  const firstAt = txCountRow?.first_at ?? null;
-
-  // 计算实际的 distinct_days（与原版对齐）
-  const distinctDaysRows = await db
-    .prepare(`SELECT DISTINCT substr(happened_at, 1, 10) as day FROM read_tx_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')})`)
-    .bind(...ledgerInternalIds)
-    .all<{ day: string }>();
-  const distinctDays = distinctDaysRows.results.length;
+  const daySet = new Set<string>();
+  let firstMs: number | null = null;
+  if (txCount > 0) {
+    const tsRows = await db
+      .prepare(`SELECT happened_at FROM read_tx_projection WHERE ledger_id IN (${ledgerInternalIds.map(() => '?').join(',')})`)
+      .bind(...ledgerInternalIds)
+      .all<{ happened_at: string | null }>();
+    for (const row of tsRows.results) {
+      if (!row.happened_at) continue;
+      const ms = parseUtcMs(row.happened_at);
+      if (ms === null) continue;
+      daySet.add(new Date(ms).toISOString().slice(0, 10));
+      if (firstMs === null || ms < firstMs) firstMs = ms;
+    }
+  }
+  const distinctDays = daySet.size;
+  const first_at = firstMs !== null ? toPydanticUtcIso(new Date(firstMs)) as string : null;
 
   let daysSinceFirstTx = 0;
-  if (firstAt) {
-    // 对齐上游 workspace.py:956-959:按 UTC 日历日差(非 24h 整除)
-    const firstDate = new Date(firstAt);
+  if (firstMs !== null) {
+    // 对齐上游 workspace.py:按 UTC 日历日差(非 24h 整除)
+    const firstDate = new Date(firstMs);
     const now = new Date();
     const firstDayUtc = Date.UTC(firstDate.getUTCFullYear(), firstDate.getUTCMonth(), firstDate.getUTCDate());
     const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -1242,7 +1356,7 @@ workspaceRouter.get('/ledger-counts', async (c) => {
     tx_count: txCount,
     days_since_first_tx: daysSinceFirstTx,
     distinct_days: distinctDays,
-    first_tx_at: firstAt,
+    first_tx_at: first_at,
   });
 });
 
@@ -1331,7 +1445,11 @@ workspaceRouter.get('/analytics', async (c) => {
       series: [],
       category_ranks: [],
       anomaly_months: [],
-      range: { scope, metric, period: normalizedPeriod, start_at: startAt, end_at: endAt },
+      range: {
+        scope, metric, period: normalizedPeriod,
+        start_at: startAt ? toPydanticUtcIso(startAt) : null,
+        end_at: endAt ? toPydanticUtcIso(new Date(new Date(endAt).getTime() - 1000)) : null,
+      },
     });
   }
 
@@ -1346,7 +1464,7 @@ workspaceRouter.get('/analytics', async (c) => {
   const hierarchies = await loadOwnerHierarchies(db, ledgerOwnerById.values());
 
   if (startAt && endAt) {
-    txQuery += ' AND happened_at >= ? AND happened_at < ?';
+    txQuery += ' AND datetime(happened_at) >= datetime(?) AND datetime(happened_at) < datetime(?)';
     txParams.push(startAt, endAt);
   }
 
@@ -1382,13 +1500,15 @@ workspaceRouter.get('/analytics', async (c) => {
   const categoryBuckets = new Map<string, CategoryBucket>();
   const categoryByBucket: Record<string, Record<string, number>> = {};
   const distinctDays = new Set<string>();
-  let firstTxAt: string | null = null;
-  let lastTxAt: string | null = null;
+  let firstTxMs: number | null = null;
+  let lastTxMs: number | null = null;
 
   for (const tx of txRows.results) {
     const amt = Number(tx.effective_amount ?? tx.amount ?? 0);
+    const happenedMs = parseUtcMs(tx.happened_at);
+    if (happenedMs === null) continue;
 
-    const localDate = new Date(new Date(tx.happened_at).getTime() + tzOffsetMinutes * 60000);
+    const localDate = new Date(happenedMs + tzOffsetMinutes * 60000);
     // 分桶（移植原版 _bucket_key：month 日粒度/year+all 月粒度按 msd 切桶）
     const bucket = bucketKey(scope, tx.happened_at, tzOffsetMinutes, monthStartDay);
 
@@ -1396,8 +1516,8 @@ workspaceRouter.get('/analytics', async (c) => {
     distinctDays.add(localDate.toISOString().slice(0, 10));
 
     // 记录首尾交易时间
-    if (!firstTxAt || tx.happened_at < firstTxAt) firstTxAt = tx.happened_at;
-    if (!lastTxAt || tx.happened_at > lastTxAt) lastTxAt = tx.happened_at;
+    if (firstTxMs === null || happenedMs < firstTxMs) firstTxMs = happenedMs;
+    if (lastTxMs === null || happenedMs > lastTxMs) lastTxMs = happenedMs;
 
     if (!seriesMap[bucket]) {
       seriesMap[bucket] = { expense: 0, income: 0 };
@@ -1491,11 +1611,11 @@ workspaceRouter.get('/analytics', async (c) => {
     }));
 
   // 异常月份检测（与原版 _compute_anomaly_months 对齐）
-  const anomalyMonths = computeAnomalyMonths(series, categoryByBucket);
+  const anomalyMonths = scope === 'year' ? computeAnomalyMonths(series, categoryByBucket) : [];
 
   const metricKey = metric === 'income' ? 'income' : 'expense';
   const codePointCompare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const categoryRanks = [...categoryBuckets.values()]
+  const categoryRanks = metric === 'balance' ? [] : [...categoryBuckets.values()]
     .filter((b) => b.kind === metricKey && b.total > 0)
     .map((b) => ({
       category_id: b.category_id,
@@ -1517,17 +1637,17 @@ workspaceRouter.get('/analytics', async (c) => {
       expense_total: expenseTotal,
       balance: incomeTotal - expenseTotal,
       distinct_days: distinctDays.size,
-      first_tx_at: firstTxAt,
-      last_tx_at: lastTxAt,
+      first_tx_at: firstTxMs !== null ? toPydanticUtcIso(new Date(firstTxMs)) : null,
+      last_tx_at: lastTxMs !== null ? toPydanticUtcIso(new Date(lastTxMs)) : null,
     },
     series,
     category_ranks: categoryRanks,
     anomaly_months: anomalyMonths,
     range: {
-      scope, metric, period,
+      scope, metric, period: normalizedPeriod,
       // 对齐原版 WorkspaceAnalyticsRangeOut:end_at 取上一秒(含首尾 -1s)
-      start_at: startAt,
-      end_at: endAt ? new Date(new Date(endAt).getTime() - 1000).toISOString() : null,
+      start_at: startAt ? toPydanticUtcIso(startAt) : null,
+      end_at: endAt ? toPydanticUtcIso(new Date(new Date(endAt).getTime() - 1000)) : null,
     },
   });
 });
@@ -1629,8 +1749,8 @@ workspaceLedgerRouter.post('/ledgers/:id/invites', apiValidator('json', InviteSc
   return c.json({
     code: inviteCode,
     formatted_code: formatInviteCode(inviteCode),
-    expires_at: expiresAt,
-    created_at: now,
+    expires_at: toPythonUtcIso(expiresAt),
+    created_at: toPythonUtcIso(now),
     target_role: req.role,
     share_url: shareUrl,
   }, 201);
@@ -1684,8 +1804,8 @@ workspaceLedgerRouter.get('/ledgers/:id/invites', async (c) => {
       formatted_code: formatInviteCode(inv.code),
       target_role: inv.target_role,
       invited_by_user_id: inv.invited_by,
-      expires_at: inv.expires_at,
-      created_at: inv.created_at,
+      expires_at: toPythonUtcIso(inv.expires_at),
+      created_at: toPythonUtcIso(inv.created_at),
       share_url: `${shareOrigin.replace(/\/+$/, '')}/invite/${inv.code}`,
     }));
 
@@ -1800,7 +1920,7 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
     invited_by_display: invite.inviter_display_name
       || (invite.inviter_email ? invite.inviter_email.split('@')[0] : '')
       || 'Unknown',
-    expires_at: invite.expires_at,
+    expires_at: toPythonUtcIso(invite.expires_at),
   });
 });
 
@@ -1877,22 +1997,35 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
     return httpError(c, 409, `Unsupported invite role: ${invite.target_role}`);
   }
 
-  // 并发保护：try-catch 捕获 UNIQUE 约束冲突
+  // 消费邀请 + 写入成员同一批原子执行；先条件更新邀请行，再用 used_at/used_by
+  // 守卫插入成员（对齐上游 with_for_update + 单 commit 的原子语义）。
+  const acceptedAt = nowUtc();
+  // 条件更新作为消费守卫：并发接受时只有一个请求能拿到 changes=1。
+  const consumeResult = await db
+    .prepare('UPDATE ledger_invites SET used_at = ?, used_by = ? WHERE code = ? AND used_at IS NULL')
+    .bind(acceptedAt, userId, invite.code)
+    .run();
+  const inviteUpdated = Number((consumeResult as any)?.meta?.changes ?? 0);
+  if (inviteUpdated === 0) {
+    await recordInviteFailure(c, userId, 'accept');
+    return httpError(c, 404, 'Invalid or expired invite');
+  }
   try {
     await db
       .prepare('INSERT INTO ledger_members (ledger_id, user_id, role, invited_by, joined_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(invite.ledger_id, userId, invite.target_role, invite.invited_by, nowUtc())
+      .bind(invite.ledger_id, userId, invite.target_role, invite.invited_by, acceptedAt)
       .run();
   } catch (err) {
     if ((err as Error).message?.includes('UNIQUE')) {
+      // 恢复邀请码，避免成员写入失败时把一次性邀请白白消耗
+      try {
+        await db.prepare('UPDATE ledger_invites SET used_at = NULL, used_by = NULL WHERE code = ? AND used_by = ?')
+          .bind(invite.code, userId).run();
+      } catch { /* best-effort */ }
       return httpError(c, 409, 'Already a member of this ledger');
     }
     throw err;
   }
-
-  await db.prepare('UPDATE ledger_invites SET used_at = ?, used_by = ? WHERE code = ?')
-    .bind(nowUtc(), userId, invite.code)
-    .run();
 
   const updatedCount = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
   const ledgerInfo = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
@@ -1908,16 +2041,26 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
       || (selfInfo?.email ? selfInfo.email.split('@')[0] : '')
       || 'Unknown';
     const members = await db.prepare('SELECT user_id FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).all<{ user_id: string }>();
+    const memberPayload = {
+      type: 'member_change',
+      ledgerId: invite.external_id,
+      changeType: 'joined',
+      userId,
+      displayName,
+      role: invite.target_role,
+    };
     const { getWsManager } = await import('../lib/ws-manager');
     for (const m of members.results) {
-      await getWsManager().broadcastToUser(m.user_id, {
-        type: 'member_change',
-        ledgerId: invite.external_id,
-        changeType: 'joined',
-        userId,
-        displayName,
-        role: invite.target_role,
-      });
+      await getWsManager().broadcastToUser(m.user_id, memberPayload);
+      try {
+        const doId = c.env.BEECOUNT_DO.idFromName(`ws-${m.user_id}`);
+        const doStub = c.env.BEECOUNT_DO.get(doId);
+        await doStub.fetch(new Request('https://dummy/broadcast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: JSON.stringify(memberPayload) }),
+        }));
+      } catch { /* DO best-effort */ }
     }
   } catch {}
 
@@ -1982,15 +2125,11 @@ workspaceLedgerRouter.get('/ledgers/:id/members', async (c) => {
   })));
 });
 
-/** 对齐上游 _utc_iso：naive 时间按 UTC 解释，输出 +00:00（无毫秒）。 */
+/** 对齐上游 _utc_iso：naive 时间按 UTC 解释，输出 +00:00（微秒非 0 保留 6 位）。 */
 function formatJoinedAt(value: string | null | undefined): string | null {
   if (!value) return null;
-  let text = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
-  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
-  const date = new Date(text);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return `${date.toISOString().slice(0, 19)}+00:00`;
+  const converted = toPythonUtcIso(String(value));
+  return converted === undefined ? null : converted;
 }
 
 /** 取单个成员并水合成上游 MemberOut（9 字段），用于 change-role / transfer 响应对齐。 */
@@ -2220,7 +2359,7 @@ workspaceLedgerRouter.get('/ledgers/:id/member-stats', apiValidator('query', Mem
   let dateFilter = '';
   const dateParams: string[] = [];
   if (startAt && endAt) {
-    dateFilter = 'AND happened_at >= ? AND happened_at < ?';
+    dateFilter = 'AND datetime(happened_at) >= datetime(?) AND datetime(happened_at) < datetime(?)';
     dateParams.push(startAt, endAt);
   }
   const txRows = await db
@@ -2282,15 +2421,15 @@ workspaceLedgerRouter.get('/ledgers/:id/member-stats', apiValidator('query', Mem
   });
 
   // 排序：支出降序、收入降序、笔数降序、user_id 兜底
-  items.sort((a, b) => b.expense_total - a.expense_total || b.income_total - a.income_total || b.tx_count - a.tx_count || a.user_id.localeCompare(b.user_id));
+  items.sort((a, b) => b.expense_total - a.expense_total || b.income_total - a.income_total || b.tx_count - a.tx_count || pyStrCmp(a.user_id, b.user_id));
 
   return c.json({
     ledger_id: ledgerExternalId,
     ledger_currency: ledger.currency || 'CNY',
     scope,
     period: normalizedPeriod,
-    start_at: startAt,
-    end_at: endAt,
+    start_at: startAt ? toPydanticUtcIso(startAt) : null,
+    end_at: endAt ? toPydanticUtcIso(endAt) : null,
     items,
   });
 });
@@ -2488,12 +2627,10 @@ workspaceRouter.get('/net-worth-history', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const ledgerId = c.req.query('ledger_id') ?? null;
-  const filterUserId = c.req.query('user_id') ?? null;
   const tzParsed = parseQueryInt(c, 'tz_offset_minutes', 0, -720, 840);
   if (tzParsed instanceof Response) return tzParsed;
   const tzOffsetMinutes = tzParsed;
 
-  // 含共享账本
   const ledgers = await db
     .prepare(`SELECT DISTINCT l.id, l.external_id, l.currency FROM ledgers l
       LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
@@ -2508,148 +2645,156 @@ workspaceRouter.get('/net-worth-history', async (c) => {
     .bind(userId, userId, userId, ...(ledgerId ? [ledgerId, ledgerId] : []))
     .all<{ id: string; external_id: string; currency: string }>();
 
-  if (ledgers.results.length === 0) {
+  const ledgerInternalIds = ledgers.results.map(l => l.id);
+  if (ledgerInternalIds.length === 0) {
     return c.json({ series: [], multi_currency: false });
   }
 
-  const ledgerInternalIds = ledgers.results.map(l => l.id);
-  const placeholders = ledgerInternalIds.map(() => '?').join(',');
-
-  // 获取所有账户（含 hidden 和 account_type）
-  const targetUserId = filterUserId || userId;
   const accounts = await db
-    .prepare(`SELECT sync_id, initial_balance, currency, account_type, hidden FROM user_account_projection WHERE user_id = ?`)
-    .bind(targetUserId)
-    .all<{ sync_id: string; initial_balance: number; currency: string | null; account_type: string | null; hidden: number | null }>();
+    .prepare(`SELECT sync_id, initial_balance, currency, account_type FROM user_account_projection WHERE user_id = ?`)
+    .bind(userId)
+    .all<{ sync_id: string; initial_balance: number | null; currency: string | null; account_type: string | null }>();
 
-  // 获取所有交易（按 happened_at 排序，与原版对齐）
-  const txs = await db
-    .prepare(`SELECT happened_at, tx_type, amount, COALESCE(native_amount, amount) as effective_amount, account_sync_id, from_account_sync_id, to_account_sync_id FROM read_tx_projection WHERE ledger_id IN (${placeholders}) ORDER BY happened_at ASC`)
-    .bind(...ledgerInternalIds)
-    .all<{ happened_at: string; tx_type: string; amount: number; effective_amount: number; account_sync_id: string | null; from_account_sync_id: string | null; to_account_sync_id: string | null }>();
-
-  // 获取 primary_currency
-  const profile = await db.prepare('SELECT primary_currency FROM user_profiles WHERE user_id = ?').bind(userId).first<{ primary_currency: string | null }>();
-  let baseCurrency = (profile?.primary_currency || '').toUpperCase();
-
-  // 检查是否多币种
-  const currencies = new Set(accounts.results.map(a => (a.currency || 'CNY').toUpperCase()).filter(Boolean));
+  const initByAcc: Record<string, number> = {};
+  const isCredit: Record<string, boolean> = {};
+  const isLiab: Record<string, boolean> = {};
+  const accCurrency: Record<string, string> = {};
+  for (const a of accounts.results) {
+    initByAcc[a.sync_id] = Number(a.initial_balance ?? 0);
+    isCredit[a.sync_id] = a.account_type === 'credit_card';
+    isLiab[a.sync_id] = a.account_type === 'credit_card' || a.account_type === 'loan';
+    accCurrency[a.sync_id] = (a.currency || 'CNY').toUpperCase();
+  }
+  const currencies = new Set(Object.values(accCurrency));
   const multiCurrency = currencies.size > 1;
 
-  if (!baseCurrency && currencies.size === 1) {
-    baseCurrency = [...currencies][0];
-  }
+  const profile = await db.prepare('SELECT primary_currency FROM user_profiles WHERE user_id = ?')
+    .bind(userId).first<{ primary_currency: string | null }>();
+  let base = String(profile?.primary_currency || '').trim().toUpperCase();
+  if (!base && currencies.size === 1) base = [...currencies][0];
 
-  // 构建汇率折算表（与原版一致：base 自身 1.0；自动缓存取倒数；手动 override 覆盖自动）
   const ratesToBase: Record<string, number> = {};
-  if (baseCurrency) {
-    ratesToBase[baseCurrency] = 1.0;
-    // 自动汇率缓存（1 base = x quote，取倒数得 1 quote = x base）
-    const cache = await db.prepare('SELECT payload_json FROM exchange_rate_cache WHERE base_currency = ?').bind(baseCurrency).first<{ payload_json: string }>();
-    if (cache) {
+  if (base) {
+    ratesToBase[base] = 1.0;
+    const cache = await db.prepare('SELECT payload_json FROM exchange_rate_cache WHERE base_currency = ?')
+      .bind(base).first<{ payload_json: unknown }>();
+    if (cache?.payload_json) {
       try {
-        const payload = JSON.parse(cache.payload_json) as Record<string, string>;
-        for (const [q, x] of Object.entries(payload)) {
-          const xf = parseFloat(x);
-          if (xf > 0) ratesToBase[q.toUpperCase()] = 1.0 / xf;
+        let payload: any = cache.payload_json;
+        if (typeof payload === 'string') payload = JSON.parse(payload);
+        if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          for (const [q, x] of Object.entries(payload)) {
+            const xf = Number(x);
+            if (Number.isFinite(xf) && xf > 0) ratesToBase[String(q).toUpperCase()] = 1.0 / xf;
+          }
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
-    // 手动汇率覆盖
-    const overrides = await db.prepare('SELECT quote_currency, rate FROM user_exchange_rate_projection WHERE user_id = ? AND base_currency = ?').bind(userId, baseCurrency).all<{ quote_currency: string; rate: string }>();
+    const overrides = await db.prepare(
+      'SELECT quote_currency, rate FROM user_exchange_rate_projection WHERE user_id = ? AND base_currency = ?'
+    ).bind(userId, base).all<{ quote_currency: string | null; rate: string | null }>();
     for (const ov of overrides.results) {
-      const r = parseFloat(ov.rate);
-      if (r > 0) ratesToBase[(ov.quote_currency || '').toUpperCase()] = r;
-    }
-  }
-
-  // 区分负债账户（credit_card, loan）— 与原版对齐
-  const LIABILITY_TYPES = new Set(['credit_card', 'loan', 'liability']);
-  const accountBalances: Record<string, number> = {};
-  const accountCurrency: Record<string, string> = {};
-  let totalAssets = 0;
-  let totalLiabilities = 0;
-
-  for (const acc of accounts.results) {
-    const cur = (acc.currency || 'CNY').toUpperCase();
-    const rate = ratesToBase[cur];
-    // 缺汇率的币种整条剔除（与原版一致）
-    if (baseCurrency && !rate) continue;
-    accountCurrency[acc.sync_id] = cur;
-    const bal = (acc.initial_balance ?? 0) * (rate ?? 1);
-    accountBalances[acc.sync_id] = bal;
-    if (LIABILITY_TYPES.has(acc.account_type || '')) {
-      // 信用卡余额为正（溢缴款）→ 计资产而非负债（对齐上游 #128）
-      if (acc.account_type === 'credit_card' && bal > 0) {
-        totalAssets += bal;
-      } else {
-        // 带符号累加（负债余额为负）——与上游 liabilities 负值口径一致
-        totalLiabilities += bal;
+      const r = Number.parseFloat(String(ov.rate ?? ''));
+      if (Number.isFinite(r) && r > 0) {
+        ratesToBase[String(ov.quote_currency || '').toUpperCase()] = r;
       }
-    } else {
-      totalAssets += bal;
     }
   }
 
-  // 按时间顺序逐笔处理交易，追踪账户余额变化
-  const monthlyChanges: Record<string, { assets: number; liabilities: number }> = {};
+  const placeholders = ledgerInternalIds.map(() => '?').join(',');
+  const txs = await db.prepare(
+    `SELECT tx_type, amount, happened_at, account_sync_id, from_account_sync_id, to_account_sync_id
+     FROM read_tx_projection WHERE ledger_id IN (${placeholders})
+     ORDER BY happened_at ASC`
+  ).bind(...ledgerInternalIds).all<{
+    tx_type: string; amount: number | null; happened_at: string | null;
+    account_sync_id: string | null; from_account_sync_id: string | null; to_account_sync_id: string | null;
+  }>();
 
+  const bal: Record<string, number> = { ...initByAcc };
+  const applyTx = (
+    txType: string, amt: number, acc: string | null, fromAcc: string | null, toAcc: string | null,
+  ): void => {
+    if (txType === 'income' && acc && acc in bal) bal[acc] += amt;
+    else if (txType === 'expense' && acc && acc in bal) bal[acc] -= amt;
+    else if (txType === 'transfer') {
+      const fa = fromAcc || acc;
+      if (fa && fa in bal) bal[fa] -= amt;
+      if (toAcc && toAcc in bal) bal[toAcc] += amt;
+    }
+  };
+  const netValues = (): { assets: number; liabilities: number } => {
+    let assets = 0;
+    let liabilities = 0;
+    for (const [k, v] of Object.entries(bal)) {
+      const rate = ratesToBase[accCurrency[k] ?? base];
+      if (rate === undefined) continue;
+      const vb = v * rate;
+      if (isLiab[k] && !(isCredit[k] && vb > 0)) liabilities += vb;
+      else assets += vb;
+    }
+    return { assets, liabilities };
+  };
+
+  const series: Array<{ bucket: string; net_worth: number; assets: number; liabilities: number }> = [];
+  let lastBucket: string | null = null;
+  const bucketFor = (ms: number): string => {
+    const d = new Date(ms + tzOffsetMinutes * 60000);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  };
   for (const tx of txs.results) {
-    const month = tx.happened_at.slice(0, 7); // YYYY-MM
-    const amt = tx.amount; // 使用 amount（与原版对齐）
-
-    if (tx.tx_type === 'income' && tx.account_sync_id) {
-      const acc = accountCurrency[tx.account_sync_id] ? accounts.results.find(a => a.sync_id === tx.account_sync_id) : null;
-      if (acc && !LIABILITY_TYPES.has(acc.account_type || '')) {
-        const rate = ratesToBase[accountCurrency[tx.account_sync_id]] ?? 1;
-        const convertedAmt = amt * rate;
-        if (!monthlyChanges[month]) monthlyChanges[month] = { assets: 0, liabilities: 0 };
-        monthlyChanges[month].assets += convertedAmt;
-        accountBalances[tx.account_sync_id] = (accountBalances[tx.account_sync_id] ?? 0) + convertedAmt;
-      }
-    } else if (tx.tx_type === 'expense' && tx.account_sync_id) {
-      const acc = accountCurrency[tx.account_sync_id] ? accounts.results.find(a => a.sync_id === tx.account_sync_id) : null;
-      if (acc && !LIABILITY_TYPES.has(acc.account_type || '')) {
-        const rate = ratesToBase[accountCurrency[tx.account_sync_id]] ?? 1;
-        const convertedAmt = amt * rate;
-        if (!monthlyChanges[month]) monthlyChanges[month] = { assets: 0, liabilities: 0 };
-        monthlyChanges[month].assets -= convertedAmt;
-        accountBalances[tx.account_sync_id] = (accountBalances[tx.account_sync_id] ?? 0) - convertedAmt;
-      }
-    } else if (tx.tx_type === 'transfer') {
-      // 转账：from_account 减少，to_account 增加 — 总净值不变但影响账户余额
-      // 不影响 assets/liabilities 聚合（与原版一致）
+    if (tx.happened_at === null || tx.happened_at === undefined) continue;
+    const ms = parseUtcMs(tx.happened_at);
+    if (ms === null) continue;
+    const bucket = bucketFor(ms);
+    if (lastBucket !== null && bucket !== lastBucket) {
+      const { assets, liabilities } = netValues();
+      series.push({ bucket: lastBucket, net_worth: assets + liabilities, assets, liabilities });
     }
+    applyTx(tx.tx_type, Number(tx.amount ?? 0), tx.account_sync_id, tx.from_account_sync_id, tx.to_account_sync_id);
+    lastBucket = bucket;
+  }
+  if (lastBucket !== null) {
+    const { assets, liabilities } = netValues();
+    series.push({ bucket: lastBucket, net_worth: assets + liabilities, assets, liabilities });
+  }
+  if (series.length === 0 && Object.keys(initByAcc).length > 0) {
+    const now = new Date();
+    const bucket = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const { assets, liabilities } = netValues();
+    series.push({ bucket, net_worth: assets + liabilities, assets, liabilities });
   }
 
-  // 稀疏到稠密填充（缺失月份用上月值）
-  const allMonths: string[] = [];
-  if (txs.results.length > 0) {
-    const firstMonth = txs.results[0].happened_at.slice(0, 7);
-    const lastMonth = txs.results[txs.results.length - 1].happened_at.slice(0, 7);
-    let [y, m] = firstMonth.split('-').map(Number);
-    const [endY, endM] = lastMonth.split('-').map(Number);
-    while (y < endY || (y === endY && m <= endM)) {
-      allMonths.push(`${y}-${String(m).padStart(2, '0')}`);
+  // 稀疏序列补全为连续月序列（存量口径：缺月沿用上月末值）
+  if (series.length > 0) {
+    const sparse = new Map(series.map(x => [x.bucket, x]));
+    const filled: typeof series = [];
+    const firstYm = series[0].bucket;
+    const nowLocal = new Date(Date.now() + tzOffsetMinutes * 60000);
+    const nowYm = `${nowLocal.getUTCFullYear()}-${String(nowLocal.getUTCMonth() + 1).padStart(2, '0')}`;
+    const endYm = series[series.length - 1].bucket > nowYm ? series[series.length - 1].bucket : nowYm;
+    const [sy, sm] = firstYm.split('-').map(Number);
+    const [ey, em] = endYm.split('-').map(Number);
+    let y = sy;
+    let m = sm;
+    let prev: typeof series[number] | null = null;
+    while (y < ey || (y === ey && m <= em)) {
+      const ym = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`;
+      const hit = sparse.get(ym);
+      if (hit) {
+        prev = hit;
+        filled.push(hit);
+      } else if (prev) {
+        filled.push({
+          bucket: ym, net_worth: prev.net_worth,
+          assets: prev.assets, liabilities: prev.liabilities,
+        });
+      }
       m++;
       if (m > 12) { m = 1; y++; }
     }
+    series.splice(0, series.length, ...filled);
   }
-
-  // 构建 series
-  let runningAssets = totalAssets;
-  let runningLiabilities = totalLiabilities;
-  const series = allMonths.map(month => {
-    const change = monthlyChanges[month] ?? { assets: 0, liabilities: 0 };
-    runningAssets += change.assets;
-    runningLiabilities += change.liabilities;
-    return {
-      bucket: month,
-      net_worth: runningAssets + runningLiabilities,
-      assets: runningAssets,
-      liabilities: runningLiabilities,
-    };
-  });
 
   return c.json({ series, multi_currency: multiCurrency });
 });
