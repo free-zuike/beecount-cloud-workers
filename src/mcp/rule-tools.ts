@@ -816,7 +816,9 @@ export async function changeRecurringRule(
           args.local_transactions ?? [], { commit: true }
         );
         const admission = await handoffUploadState(db, ledger.id, accepted);
-        if (JSON.stringify(Object.keys(accepted).sort()) !== JSON.stringify(Object.keys(mapping).sort())) {
+        const canonical = (m: Record<string, string>) => Object.keys(m).sort()
+          .map((k) => [k, m[k]]);
+        if (JSON.stringify(canonical(accepted)) !== JSON.stringify(canonical(mapping))) {
           throw new Error('REVISION_CONFLICT: another device handed off this period');
         }
         await db.prepare(

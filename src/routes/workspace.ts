@@ -1500,6 +1500,7 @@ workspaceRouter.get('/analytics', async (c) => {
   const categoryBuckets = new Map<string, CategoryBucket>();
   const categoryByBucket: Record<string, Record<string, number>> = {};
   const distinctDays = new Set<string>();
+  let transactionCount = 0;
   let firstTxMs: number | null = null;
   let lastTxMs: number | null = null;
 
@@ -1507,6 +1508,7 @@ workspaceRouter.get('/analytics', async (c) => {
     const amt = Number(tx.effective_amount ?? tx.amount ?? 0);
     const happenedMs = parseUtcMs(tx.happened_at);
     if (happenedMs === null) continue;
+    transactionCount += 1;
 
     const localDate = new Date(happenedMs + tzOffsetMinutes * 60000);
     // 分桶（移植原版 _bucket_key：month 日粒度/year+all 月粒度按 msd 切桶）
@@ -1632,7 +1634,7 @@ workspaceRouter.get('/analytics', async (c) => {
 
   return c.json({
     summary: {
-      transaction_count: txRows.results.length,
+      transaction_count: transactionCount,
       income_total: incomeTotal,
       expense_total: expenseTotal,
       balance: incomeTotal - expenseTotal,

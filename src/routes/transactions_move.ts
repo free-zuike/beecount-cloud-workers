@@ -24,7 +24,7 @@ import { serverLogger } from '../lib/logger';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { hashRequest } from '../lib/idempotency';
 import { TX_PROJECTION_COLS, type TxProjectionRow } from '../lib/tx-upsert-payload';
-import { toPydanticUtcIso } from '../lib/datetime';
+import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 
 // ===========================
 // 辅助
@@ -317,7 +317,7 @@ async function broadcastLedgerChange(
       type: 'sync_change',
       ledgerId: ledger.external_id,
       serverCursor: changeId,
-      serverTimestamp: nowUtc(),
+      serverTimestamp: toPythonUtcIso(nowUtc()) as string,
     });
     for (const member of members.results ?? []) {
       const doId = c.env.BEECOUNT_DO.idFromName(`ws-${member.user_id}`);
