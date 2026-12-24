@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { createRealDb } from './helpers/realsql-db';
 import { initializeDatabase } from '../src/db/schema';
 import { workspaceLedgerRouter } from '../src/routes/workspace';
+import { renderPrometheusMetrics } from '../src/lib/metrics';
 import {
   InviteRedeemRateLimiter,
   inviteRateLimiter,
@@ -270,5 +271,32 @@ describe('邀请码 preview/accept 端点限流与锁定（移植上游）', () 
     // 新用户用格式化邀请码仍可预览成功
     const preview = await req(LEGIT, '/api/v1/invites/abc-234/preview', { env });
     expect(preview.status).toBe(200);
+  });
+
+  it('限流/锁定事件写入 Prometheus 指标（对齐上游 /metrics 契约）', async () => {
+    await seedInvite(OWNER, 'metrics-ledger', 'ABC234');
+    const env = {
+      INVITE_RATE_LIMIT_MAX_REQUESTS: '2',
+      INVITE_IP_RATE_LIMIT_MAX_REQUESTS: '50',
+      INVITE_LOCKOUT_MAX_FAILURES: '2',
+      INVITE_IP_LOCKOUT_MAX_FAILURES: '4',
+      INVITE_LOCKOUT_DURATION_SECONDS: '300',
+    };
+    // preview 触发 user 滑动窗口限流
+    expect((await req(LEGIT, '/api/v1/invites/ABC234/preview', { env, ip: '198.51.100.88' })).status).toBe(200);
+    expect((await req(LEGIT, '/api/v1/invites/ABC234/preview', { env, ip: '198.51.100.88' })).status).toBe(200);
+    expect((await req(LEGIT, '/api/v1/invites/ABC234/preview', { env, ip: '198.51.100.88' })).status).toBe(429);
+
+    // accept 失败触发 user 锁定
+    expect((await req(ATTACKER, '/api/v1/invites/ZZZ991/accept', { env, ip: '198.51.100.89' })).status).toBe(404);
+    expect((await req(ATTACKER, '/api/v1/invites/ZZZ992/accept', { env, ip: '198.51.100.89' })).status).toBe(404);
+    expect((await req(ATTACKER, '/api/v1/invites/ABC234/accept', { env, ip: '198.51.100.89' })).status).toBe(429);
+
+    const text = renderPrometheusMetrics();
+    expect(text).toContain('# TYPE beecount_shared_ledger_invites_rate_limited_total counter');
+    expect(text).toContain('# TYPE beecount_shared_ledger_invites_lockouts_total counter');
+    expect(text).toMatch(/beecount_shared_ledger_invites_rate_limited_total\{action="preview",reason="rate_limit",scope="user"\} \d+/);
+    expect(text).toMatch(/beecount_shared_ledger_invites_rate_limited_total\{action="accept",reason="lockout",scope="user"\} \d+/);
+    expect(text).toMatch(/beecount_shared_ledger_invites_lockouts_total\{scope="user"\} \d+/);
   });
 });

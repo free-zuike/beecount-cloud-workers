@@ -42,6 +42,7 @@ import { apiValidator } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
 import { roundCurrencyAmount } from '../lib/money';
 import { serverLogger } from '../lib/logger';
+import { incLabeledMetric, incMetric } from '../lib/metrics';
 import {
   inviteRateLimiter,
   type InviteRateLimitDecision,
@@ -410,6 +411,9 @@ async function enforceInviteRateLimit(
   const reason = decision.reason ?? 'rate_limit';
   const scope = decision.scope ?? 'user';
   const retryAfter = Math.max(1, Math.floor(decision.retry_after_seconds || 0));
+  incLabeledMetric('beecount_shared_ledger_invites_rate_limited_total', {
+    action, reason, scope,
+  });
   serverLogger.warn(
     'invite.rate_limited',
     `invite.rate_limited action=${action} reason=${reason} scope=${scope} user=${userId} ip=${clientIp} retry_after=${retryAfter}`,
@@ -464,6 +468,7 @@ async function recordInviteFailure(
     });
   }
   for (const scope of triggered) {
+    incLabeledMetric('beecount_shared_ledger_invites_lockouts_total', { scope });
     serverLogger.warn(
       'invite.lockout.triggered',
       `invite.lockout.triggered action=${action} scope=${scope} user=${userId} ip=${clientIp} duration=${settings.lockoutDurationSeconds}s`,
@@ -1616,6 +1621,7 @@ workspaceLedgerRouter.post('/ledgers/:id/invites', apiValidator('json', InviteSc
     )
     .bind(inviteCode, ledger.id, req.role, userId, expiresAt, now)
     .run();
+  incMetric('beecount_shared_ledger_invites_created_total');
 
   const shareOrigin = (c.env as any).INVITE_SHARE_ORIGIN || 'https://count.beejz.com';
   const shareUrl = `${String(shareOrigin).replace(/\/+$/, '')}/invite/${inviteCode}`;
@@ -1731,6 +1737,7 @@ workspaceLedgerRouter.delete('/ledgers/:id/invites/:code', async (c) => {
     )
     .bind(nowUtc(), ledger.id, inviteCode)
     .run();
+  incMetric('beecount_shared_ledger_invites_revoked_total');
 
   return new Response(null, { status: 204 });
 });
@@ -1889,6 +1896,7 @@ workspaceLedgerRouter.post('/invites/:code/accept', async (c) => {
 
   const updatedCount = await db.prepare('SELECT COUNT(*) as cnt FROM ledger_members WHERE ledger_id = ?').bind(invite.ledger_id).first<{ cnt: number }>();
   const ledgerInfo = await db.prepare('SELECT currency FROM ledgers WHERE id = ?').bind(invite.ledger_id).first<{ currency: string }>();
+  incMetric('beecount_shared_ledger_invites_accepted_total');
 
   // WS 广播 member_change（对齐上游 joined payload）
   try {
@@ -2130,6 +2138,9 @@ workspaceLedgerRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => 
   if (result.meta.changes === 0) {
     return httpError(c, 404, 'Member not found');
   }
+  incLabeledMetric('beecount_shared_ledger_member_removed_total', {
+    self_leave: isSelf ? 'true' : 'false',
+  });
 
   // WS 广播 member_change（与原版 broadcast_to_ledger + extra_user_ids 对齐）
   try {

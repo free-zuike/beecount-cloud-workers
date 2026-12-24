@@ -1919,7 +1919,8 @@
     },
     "test_attachment_gallery.py": {
       "targets": [
-        "tests/attachment-gallery.test.ts"
+        "tests/attachment-gallery.test.ts",
+        "tests/deferred-attachment-gc.test.ts"
       ]
     },
     "test_attachment_gc.py": {
@@ -2140,7 +2141,8 @@
     },
     "test_net_worth_history.py": {
       "targets": [
-        "tests/net-worth-history.test.ts"
+        "tests/net-worth-history.test.ts",
+        "tests/integration/net-worth-history.test.ts"
       ]
     },
     "test_notifications.py": {

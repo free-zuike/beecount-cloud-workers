@@ -32,6 +32,7 @@ import { ensureMaterialCategoryIcon } from '../../services/category_icon';
 import { httpError, httpErrorPayload, validationError } from '../../lib/http-error';
 import { requireAnyScopes } from '../../middleware/scope';
 import { apiValidator } from '../../lib/api-validator';
+import { incMetric } from '../../lib/metrics';
 
 export const pushRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -91,6 +92,7 @@ pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) 
   const denied = requireAnyScopes(c, ['app_write'], []);
   if (denied) return denied;
   serverLogger.info('src.routers.sync', `[SYNC] ===== ${CODE_VERSION} START =====`);
+  incMetric('beecount_sync_push_requests_total');
   const userId = c.get('userId');
   const db = c.env.DB;
   try {
@@ -131,7 +133,8 @@ pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) 
     serverLogger.info('src.routers.sync', '[SYNC] device check result:', device);
 
     if (!device) {
-      return httpError(c, 401, 'Invalid device');
+      incMetric('beecount_sync_push_failed_total');
+    return httpError(c, 401, 'Invalid device');
     }
 
     // 更新设备最后活跃时间

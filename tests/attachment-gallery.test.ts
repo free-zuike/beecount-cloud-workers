@@ -170,4 +170,45 @@ describe('票据墙 GET /read/workspace/attachments（对齐 #129）', () => {
     expect(body.transaction_total).toBe(1);
     expect(body.items[0].transactions).toHaveLength(2);
   });
+
+  it('pending/missing/损坏 metadata 与字面量搜索（对齐上游）', async () => {
+    const { sqlite, db } = createRealDb();
+    sqlite.exec(TABLES);
+    sqlite.exec(`
+      INSERT INTO users (id, email, password_hash, is_admin, is_enabled, created_at)
+      VALUES ('u1', 'gal4@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
+      INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
+      VALUES ('lg1', 'lg1', 'u1', '票据账本', 'CNY', '2026-01-01T00:00:00Z');
+    `);
+    const badAtt = JSON.stringify([
+      { fileName: '100%_receipt.jpg' },
+      { fileName: 'lost.jpg', cloudFileId: 'not-found' },
+      'invalid',
+      42,
+    ]);
+    sqlite.prepare(
+      `INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, attachments_json)
+       VALUES ('lg1', 'tx-1', 'u1', 'expense', 10, '2026-03-01T00:00:00Z', ?)`
+    ).run(badAtt);
+    sqlite.prepare(
+      `INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, attachments_json)
+       VALUES ('lg1', 'tx-2', 'u1', 'expense', 5, '2026-03-02T00:00:00Z', 'broken JSON')`
+    ).run();
+    const token = await createAccessToken('u1', SECRET, ['app_write']);
+    const app = buildApp(db);
+    const res = await app.request('/read/workspace/attachments?ledger_id=lg1', {
+      headers: { Authorization: `Bearer ${token}` },
+    }, { DB: db, JWT_SECRET: SECRET } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.total).toBe(2);
+    expect(new Set(body.items.map((i: any) => i.status))).toEqual(new Set(['pending', 'missing']));
+
+    // 字面量搜索 %_ 只匹配 100%_receipt.jpg，不当通配符
+    const literal = await app.request('/read/workspace/attachments?ledger_id=lg1&q=%25_', {
+      headers: { Authorization: `Bearer ${token}` },
+    }, { DB: db, JWT_SECRET: SECRET } as any);
+    expect(literal.status).toBe(200);
+    expect((await literal.json() as any).total).toBe(1);
+  });
 });

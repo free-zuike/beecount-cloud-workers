@@ -12,6 +12,7 @@ import {
 import { buildWinner, isoUtcOrOriginal, normalizeWinnerAccounts } from './winner';
 import { httpError, validationError } from '../../lib/http-error';
 import { requireAnyScopes } from '../../middleware/scope';
+import { incMetric } from '../../lib/metrics';
 
 export const snapshotRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -47,6 +48,7 @@ export function snapshotCachePut(ledgerId: string, changeId: number, snapshot: u
 snapshotRouter.get('/pull', async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_read'], []);
   if (denied) return denied;
+  incMetric('beecount_sync_pull_requests_total');
   const userId = c.get('userId');
   const db = c.env.DB;
   
@@ -113,6 +115,7 @@ snapshotRouter.get('/pull', async (c) => {
         .bind(deviceId, userId)
         .first<SyncDeviceVersionRow>();
       if (!device) {
+        incMetric('beecount_sync_pull_failed_total');
         return httpError(c, 401, 'Invalid device');
       }
       await db.prepare('UPDATE devices SET last_seen_at = ? WHERE id = ? AND user_id = ?')

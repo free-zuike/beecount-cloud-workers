@@ -17,6 +17,7 @@ import { detectSafeImageMime } from './lib/image-mime';
 import { DEFAULT_API_PREFIX, resolveApiPrefix, publicApiUrl, rewriteApiPrefixRequest } from './lib/api-prefix';
 import { httpError, httpErrorPayload } from './lib/http-error';
 import { envBool } from './lib/env';
+import { renderPrometheusMetrics } from './lib/metrics';
 
 import setupRouter from './routes/setup';
 import authRouter from './routes/auth';
@@ -243,6 +244,8 @@ app.get('/metrics', (c) => {
   lines.push(`beecount_http_request_bytes_total ${_requestBytes}`);
   lines.push('# TYPE beecount_workers_uptime_seconds gauge');
   lines.push(`beecount_workers_uptime_seconds ${Math.floor((Date.now() - _startTs) / 1000)}`);
+  const registry = renderPrometheusMetrics();
+  if (registry) lines.push(registry.replace(/\n$/, ''));
   return c.text(lines.join('\n') + '\n');
 });
 

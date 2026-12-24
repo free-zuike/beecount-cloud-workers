@@ -37,7 +37,7 @@ beforeEach(() => {
       PRIMARY KEY (ledger_id, sync_id)
     );
     CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0);
-    CREATE TABLE user_account_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER, billing_day_rule TEXT, bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0);
+    CREATE TABLE user_account_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, account_type TEXT, currency TEXT, initial_balance REAL DEFAULT 0, note TEXT, credit_limit REAL, billing_day INTEGER, payment_due_day INTEGER, billing_day_rule TEXT, bank_name TEXT, card_last_four TEXT, hidden INTEGER DEFAULT 0, source_change_id INTEGER DEFAULT 0);
     CREATE TABLE user_category_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, kind TEXT, level INTEGER, sort_order INTEGER, icon TEXT, icon_type TEXT, custom_icon_path TEXT, icon_cloud_file_id TEXT, icon_cloud_sha256 TEXT, parent_name TEXT, parent_sync_id TEXT, note TEXT, source_change_id INTEGER DEFAULT 0);
     CREATE TABLE user_tag_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, color TEXT, source_change_id INTEGER);
     CREATE TABLE user_exchange_rate_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, base_currency TEXT, quote_currency TEXT, rate REAL);
@@ -214,5 +214,85 @@ describe('删 tx 清理路径(移植上游 test_shared_ledger_delete_cleanup.py)
     // 仍被 tx-keep 引用 → 保留
     const att = sqlite.prepare("SELECT COUNT(*) as cnt FROM attachment_files WHERE id = 'f-shared'").get() as { cnt: number };
     expect(att.cnt).toBe(1);
+  });
+
+  it('删除 user-global account/tag/category 同样压缩 upsert 历史（保留 delete）', async () => {
+    const pushUser = async (entityType: string, syncId: string, action: string, payload: Record<string, unknown>) => {
+      const res = await app.request('/api/v1/sync/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Test-User': 'owner', 'X-Device-ID': 'dev-owner' },
+        body: JSON.stringify({
+          device_id: 'dev-owner',
+          changes: [{ scope: 'user', entity_type: entityType, entity_sync_id: syncId, action, payload, updated_at: new Date().toISOString() }],
+        }),
+      }, { DB: db });
+      expect(res.status).toBe(200);
+    };
+    // account: 两次 upsert + delete → 只剩 delete
+    await pushUser('account', 'acc-X', 'upsert', { syncId: 'acc-X', name: 'cash', type: 'cash', currency: 'CNY', initialBalance: 0 });
+    await pushUser('account', 'acc-X', 'upsert', { syncId: 'acc-X', name: 'cash2', type: 'cash', currency: 'CNY', initialBalance: 0 });
+    await pushUser('account', 'acc-X', 'delete', {});
+    expect(changesFor('acc-X').filter(c => c.action !== 'delete').length).toBe(0);
+    expect(changesFor('acc-X').filter(c => c.action === 'delete').length).toBe(1);
+
+    // tag: upsert + delete → 只剩 delete
+    await pushUser('tag', 'tag-X', 'upsert', { syncId: 'tag-X', name: 'dinner', color: '#fff' });
+    await pushUser('tag', 'tag-X', 'delete', {});
+    expect(changesFor('tag-X').filter(c => c.action !== 'delete').length).toBe(0);
+    expect(changesFor('tag-X').filter(c => c.action === 'delete').length).toBe(1);
+
+    // category: upsert + delete → 只剩 delete
+    await pushUser('category', 'cat-X', 'upsert', { syncId: 'cat-X', name: 'food', kind: 'expense', level: 1 });
+    await pushUser('category', 'cat-X', 'delete', {});
+    expect(changesFor('cat-X').filter(c => c.action !== 'delete').length).toBe(0);
+    expect(changesFor('cat-X').filter(c => c.action === 'delete').length).toBe(1);
+  });
+
+  it('删除 budget 压缩 upsert 历史并移除投影', async () => {
+    const pushBudget = async (action: string, payload: Record<string, unknown>) => {
+      const res = await app.request('/api/v1/sync/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Test-User': 'owner', 'X-Device-ID': 'dev-owner' },
+        body: JSON.stringify({
+          device_id: 'dev-owner',
+          changes: [{ ledger_id: 'L1', entity_type: 'budget', entity_sync_id: 'bud-X', action, payload, updated_at: new Date().toISOString() }],
+        }),
+      }, { DB: db });
+      expect(res.status).toBe(200);
+    };
+    await pushBudget('upsert', { syncId: 'bud-X', type: 'total', amount: 100, period: 'monthly' });
+    await pushBudget('upsert', { syncId: 'bud-X', type: 'total', amount: 200, period: 'monthly' });
+    await pushBudget('delete', {});
+    expect(changesFor('bud-X').filter(c => c.action !== 'delete').length).toBe(0);
+    expect(changesFor('bud-X').filter(c => c.action === 'delete').length).toBe(1);
+    const row = sqlite.prepare("SELECT COUNT(*) as cnt FROM read_budget_projection WHERE sync_id = 'bud-X'").get() as { cnt: number };
+    expect(row.cnt).toBe(0);
+  });
+
+  it('附件 GC 不跨 ledger：另一账本引用同一 fileId 不影响本账本清理', async () => {
+    sqlite.prepare("INSERT INTO ledgers (id, user_id, external_id, name, currency, created_at) VALUES ('L2', 'owner', 'L2', 'L2', 'CNY', '2025-01-01T00:00:00Z')").run();
+    sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role, joined_at) VALUES ('L2', 'owner', 'owner', '2025-01-01T00:00:00Z')").run();
+    sqlite.prepare(
+      `INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at)
+       VALUES ('f-l1', 'L1', 'editor', 'f-l1', 5, 'image/png', 'a.png', 'L1/f-l1.bin', 'transaction', ?)`
+    ).run(new Date().toISOString());
+    // L2 中存在同 fileId 的引用（不应阻止 L1 清理）
+    sqlite.prepare(
+      `INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, attachments_json, tx_index, source_change_id)
+       VALUES ('L2', 'tx-L2', 'owner', 'expense', 10, '2026-05-01T00:00:00Z', ?, 0, 1)`
+    ).run(JSON.stringify([{ fileName: 'a.png', cloudFileId: 'f-l1' }]));
+
+    await pushTx('tx-del', 'L1', {
+      syncId: 'tx-del', type: 'expense', amount: 10, happenedAt: '2026-05-28T00:00:00Z',
+      attachments: [{ fileName: 'a.png', cloudFileId: 'f-l1' }],
+    });
+    const delRes = await app.request('/api/v1/write/ledgers/L1/transactions/tx-del', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'X-Test-User': 'owner', 'X-Device-ID': 'dev-owner' },
+      body: JSON.stringify({ base_change_id: 0 }),
+    }, { DB: db });
+    expect(delRes.status).toBe(200);
+    const att = sqlite.prepare("SELECT COUNT(*) as cnt FROM attachment_files WHERE id = 'f-l1'").get() as { cnt: number };
+    expect(att.cnt).toBe(0);
   });
 });

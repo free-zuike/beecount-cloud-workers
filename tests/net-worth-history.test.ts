@@ -123,4 +123,58 @@ describe('net-worth-history 口径（对齐上游 #128）', () => {
     const body = await res.json() as { series: unknown[] };
     expect(body.series).toEqual([]);
   });
+
+  it('按月累积余额并补齐空月（对齐上游 accumulates_balance）', async () => {
+    const { sqlite, db } = createRealDb();
+    sqlite.exec(TABLES);
+    sqlite.exec(`
+      INSERT INTO users (id, email, password_hash, is_admin, is_enabled, created_at)
+      VALUES ('u3', 'nwh-acc@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
+      INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
+      VALUES ('lg3', 'lg3', 'u3', '个人账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance, currency)
+      VALUES ('acc-cash', 'u3', '现金', 'cash', 1000, 'CNY');
+      INSERT INTO user_profiles (user_id, primary_currency) VALUES ('u3', 'CNY');
+      INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, account_sync_id)
+      VALUES
+        ('lg3', 'tx-1', 'u3', 'expense', 200, '2026-01-15T00:00:00Z', 'acc-cash'),
+        ('lg3', 'tx-2', 'u3', 'expense', 300, '2026-03-15T00:00:00Z', 'acc-cash');
+    `);
+    const token = await createAccessToken('u3', SECRET, ['app_write']);
+    const app = buildApp(db);
+    const res = await fetchNetWorth(app, db, token);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    const series = Object.fromEntries(body.series.map((s: any) => [s.bucket, s.net_worth]));
+    expect(series['2026-01']).toBe(800);
+    expect(series['2026-02']).toBe(800);
+    expect(series['2026-03']).toBe(500);
+  });
+
+  it('多币种按手动汇率折算到主币种（对齐上游 converts_to_base）', async () => {
+    const { sqlite, db } = createRealDb();
+    sqlite.exec(TABLES);
+    sqlite.exec(`
+      INSERT INTO users (id, email, password_hash, is_admin, is_enabled, created_at)
+      VALUES ('u4', 'nwh-cvt@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
+      INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
+      VALUES ('lg4', 'lg4', 'u4', '个人', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance, currency)
+      VALUES ('acc-cny', 'u4', '现金', 'cash', 1000, 'CNY'),
+             ('acc-usd', 'u4', '美元', 'bank_card', 100, 'USD');
+      INSERT INTO user_profiles (user_id, primary_currency) VALUES ('u4', 'CNY');
+      INSERT INTO user_exchange_rate_projection (user_id, sync_id, base_currency, quote_currency, rate)
+      VALUES ('u4', 'rate-usd', 'CNY', 'USD', '7.0');
+      INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, account_sync_id)
+      VALUES ('lg4', 'tx-1', 'u4', 'income', 0, '2026-03-15T00:00:00Z', 'acc-cny');
+    `);
+    const token = await createAccessToken('u4', SECRET, ['app_write']);
+    const app = buildApp(db);
+    const res = await fetchNetWorth(app, db, token);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    const series = Object.fromEntries(body.series.map((s: any) => [s.bucket, s.net_worth]));
+    expect(series['2026-03']).toBe(1700);
+    expect(body.multi_currency).toBe(true);
+  });
 });
