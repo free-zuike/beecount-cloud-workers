@@ -70,7 +70,7 @@ interface DateParts {
   h: number;
   min: number;
   s: number;
-  ms: number;
+  micros: number;
   tzMinutes: number | null;
 }
 
@@ -139,10 +139,10 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
   const min = num('min');
   const sec = num('s');
   const fracIdx = caps.indexOf('f');
-  let ms = 0;
+  let micros = 0;
   if (fracIdx >= 0) {
     const frac = (m[fracIdx + 1] ?? '').padEnd(6, '0').slice(0, 6);
-    ms = Math.floor(parseInt(frac || '0', 10) / 1000);
+    micros = parseInt(frac || '0', 10);
   }
   const tzIdx = caps.indexOf('tz');
   if (tzIdx >= 0) {
@@ -156,7 +156,7 @@ function parseWithFormat(s: string, fmt: string): DateParts | null {
   const dt = makeUtcDate(y, mo, d, h, min, sec, 0);
   if (isNaN(dt.getTime())) return null;
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
-  return { y, m: mo, d, h, min, s: sec, ms, tzMinutes };
+  return { y, m: mo, d, h, min, s: sec, micros, tzMinutes };
 }
 
 /** Date.UTC 会把 0-99 年映射为 1900+year；这里显式支持 Python 的 1-9999 年。 */
@@ -170,8 +170,18 @@ function makeUtcDate(y: number, mo: number, d: number, h: number, min: number, s
 // offset 为 null(老客户端)→ 当 UTC,向后兼容
 function toIso(p: DateParts, tzOffset: number | null | undefined): string {
   const tz = p.tzMinutes ?? tzOffset ?? 0;
-  const utcMsFloat = makeUtcDate(p.y, p.m, p.d, p.h, p.min, p.s, p.ms).getTime() - tz * 60000;
-  return new Date(Math.floor(utcMsFloat + 1e-7)).toISOString();
+  const offsetUs = Math.round(tz * 60 * 1_000_000);
+  const offWholeSeconds = Math.trunc(offsetUs / 1_000_000);
+  const offRemainderUs = offsetUs - offWholeSeconds * 1_000_000;
+  let micros = p.micros - offRemainderUs;
+  let extraSeconds = 0;
+  if (micros < 0) { micros += 1_000_000; extraSeconds = -1; }
+  else if (micros >= 1_000_000) { micros -= 1_000_000; extraSeconds = 1; }
+  const baseMs = makeUtcDate(p.y, p.m, p.d, p.h, p.min, p.s, 0).getTime()
+    - offWholeSeconds * 1000 + extraSeconds * 1000;
+  const iso = new Date(baseMs).toISOString();
+  const frac = micros === 0 ? '' : `.${String(micros).padStart(6, '0')}`;
+  return `${iso.slice(0, 19)}${frac}+00:00`;
 }
 
 /** 对齐上游 _parse_datetime：无法解析返回 null（不静默退化成当前时间）。 */
@@ -278,7 +288,7 @@ function parseFromIsoFormat(raw: string): DateParts | null {
     return null;
   }
 
-  let h = 0, min = 0, sec = 0, ms = 0;
+  let h = 0, min = 0, sec = 0, micros = 0;
   let tzMinutes: number | null = null;
   const rest = s.slice(pos);
   if (rest) {
@@ -294,7 +304,7 @@ function parseFromIsoFormat(raw: string): DateParts | null {
     if (h > 23 || min > 59 || sec > 59) return null;
     const frac = tm[7];
     if (frac) {
-      ms = Math.floor(parseInt(frac.padEnd(6, '0').slice(0, 6), 10) / 1000);
+      micros = parseInt(frac.padEnd(6, '0').slice(0, 6), 10);
     }
     const zone = tm[8];
     if (zone) {
@@ -304,7 +314,7 @@ function parseFromIsoFormat(raw: string): DateParts | null {
       tzMinutes = parsedTz;
     }
   }
-  return { y, m: mo, d, h, min, s: sec, ms, tzMinutes };
+  return { y, m: mo, d, h, min, s: sec, micros, tzMinutes };
 }
 
 function isLeapYear(y: number): boolean {

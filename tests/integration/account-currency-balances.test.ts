@@ -33,6 +33,7 @@ beforeEach(() => {
     CREATE TABLE user_exchange_rate_projection (user_id TEXT, base_currency TEXT, quote_currency TEXT, rate TEXT);
     INSERT INTO users VALUES ('user-1', 'currency@example.com');
     INSERT INTO ledgers (id, user_id, external_id, name, currency) VALUES ('ledger-1', 'user-1', 'cny-ledger', 'CNY ledger', 'CNY');
+    INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('ledger-1', 'user-1', 'owner');
   `);
 
   db = {
@@ -148,6 +149,7 @@ describe('Account balances use account-currency amounts', () => {
     addTransaction();
     sqlite.prepare(`INSERT INTO ledgers (id, user_id, external_id, name, currency)
       VALUES ('ledger-2', 'user-1', 'eur-ledger', 'EUR ledger', 'EUR')`).run();
+    sqlite.prepare("INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('ledger-2', 'user-1', 'owner')").run();
     addTransaction({ sync_id: 'tx-2', ledger_id: 'ledger-2', amount: 40, native_amount: 36 });
     const accounts = await get<Account[]>('/api/v1/read/workspace/accounts');
     expect(accounts[0]).toMatchObject({ balance: 860, expense_total: 140, tx_count: 2 });

@@ -206,12 +206,12 @@ describe('导入 execute 自动创建缺失实体', () => {
     ).all(LEDGER_ID) as Array<Record<string, any>>;
     expect(txRows).toHaveLength(2);
     expect(txRows[0]).toMatchObject({
-      note: '发薪', tx_type: 'income', amount: 8000, happened_at: '2026-05-05T18:00:00.000Z',
+      note: '发薪', tx_type: 'income', amount: 8000, happened_at: '2026-05-05T18:00:00+00:00',
       category_sync_id: byCatName.get('工资')?.sync_id, category_name: '工资', category_kind: 'income',
       account_sync_id: byAccName.get('招商银行')?.sync_id, account_name: '招商银行',
     });
     expect(txRows[1]).toMatchObject({
-      note: '午饭', tx_type: 'expense', amount: 35, happened_at: '2026-05-01T12:30:00.000Z',
+      note: '午饭', tx_type: 'expense', amount: 35, happened_at: '2026-05-01T12:30:00+00:00',
       category_sync_id: byCatName.get('餐饮')?.sync_id, category_name: '餐饮', category_kind: 'expense',
       account_sync_id: byAccName.get('微信')?.sync_id, account_name: '微信',
     });
@@ -277,7 +277,7 @@ describe('导入 execute 自动创建缺失实体', () => {
     const expense = payloads.get('午饭');
     expect(expense).toMatchObject({
       syncId: rows[0].entity_sync_id,
-      type: 'expense', amount: 35, happenedAt: '2026-05-01T12:30:00.000Z',
+      type: 'expense', amount: 35, happenedAt: '2026-05-01T12:30:00+00:00',
       note: '午饭', tags: '', tagIds: [],
       categoryId: category.sync_id, categoryName: '餐饮', categoryKind: 'expense',
       accountName: '招行',
@@ -291,7 +291,7 @@ describe('导入 execute 自动创建缺失实体', () => {
     const transfer = payloads.get('转账');
     expect(transfer).toMatchObject({
       syncId: rows[1].entity_sync_id,
-      type: 'transfer', amount: 500, happenedAt: '2026-05-02T10:00:00.000Z',
+      type: 'transfer', amount: 500, happenedAt: '2026-05-02T10:00:00+00:00',
       note: '转账', tags: '', tagIds: [],
       accountId: null, accountName: null,
       fromAccountName: '钱包', toAccountName: '银行',

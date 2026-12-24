@@ -89,6 +89,7 @@ describe('workspace/accounts 聚合(对齐原版 3 条 GROUP BY)', () => {
     sqlite.exec(`
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'acc@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES ('lg1', 'lg1', 'u1', '账本');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance)
       VALUES ('acc-a', 'u1', '支付宝', 'bank_card', 100),
              ('acc-b', 'u1', '银行卡', 'bank_card', 200),
@@ -139,6 +140,7 @@ describe('workspace/accounts 聚合(对齐原版 3 条 GROUP BY)', () => {
     sqlite.exec(`
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'trim@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES ('lg1', 'lg1', 'u1', '账本');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance)
       VALUES ('acc-a', 'u1', '  钱包  ', 'bank_card', 100), ('acc-b', 'u1', '', 'bank_card', 200), ('acc-c', 'u1', '  ', 'bank_card', 300);
     `);
@@ -159,6 +161,7 @@ describe('workspace/accounts 聚合(对齐原版 3 条 GROUP BY)', () => {
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'softdel@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES
         ('lg1', 'lg1', 'u1', '活跃账本'), ('lg2', 'lg2', 'u1', '已软删账本');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner'), ('lg2', 'u1', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance)
       VALUES ('acc-a', 'u1', '共用账户', 'bank_card', 100);
       INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, account_sync_id)
@@ -188,6 +191,7 @@ describe('workspace/accounts 聚合(对齐原版 3 条 GROUP BY)', () => {
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'acc2@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES
         ('lg1', 'lg1', 'u1', '账本一'), ('lg2', 'lg2', 'u1', '账本二');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner'), ('lg2', 'u1', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance)
       VALUES ('acc-a', 'u1', '共用账户', 'bank_card', 100),
              ('acc-b', 'u1', '只在一账本', 'bank_card', 200);

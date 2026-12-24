@@ -77,6 +77,7 @@ beforeEach(() => {
     CREATE TABLE user_exchange_rate_projection (user_id TEXT, base_currency TEXT, quote_currency TEXT, rate TEXT);
     INSERT INTO users VALUES ('user-1', 'rounding@example.com');
     INSERT INTO ledgers (id, user_id, external_id, name, currency) VALUES ('ledger-1', 'user-1', 'lg1', '尾差复现', 'CNY');
+    INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('ledger-1', 'user-1', 'owner');
   `);
 
   db = {

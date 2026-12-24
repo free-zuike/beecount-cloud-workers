@@ -609,13 +609,11 @@ async function findLedgerForUser(
     .prepare(
       `SELECT l.id, l.user_id, l.external_id, l.name, l.currency, l.month_start_day
        FROM ledgers l
-       WHERE l.external_id = ?
-         AND (l.user_id = ? OR EXISTS (
-           SELECT 1 FROM ledger_members lm WHERE lm.ledger_id = l.id AND lm.user_id = ?
-         ))
+       JOIN ledger_members lm ON lm.ledger_id = l.id
+       WHERE l.external_id = ? AND lm.user_id = ?
        LIMIT 1`
     )
-    .bind(ledgerExternalId, userId, userId)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string; external_id: string; name: string | null; currency: string; month_start_day: number }>();
 }
 
@@ -696,9 +694,9 @@ workspaceRouter.get('/transactions.csv', async (c) => {
                           WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
   )`;
   let ledgerQuery = `SELECT l.id, l.external_id, l.name, l.currency, l.user_id FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?) AND ${softDeleteCond}`;
-  const ledgerParams: string[] = [userId, userId, userId];
+    JOIN ledger_members lm ON l.id = lm.ledger_id
+    WHERE lm.user_id = ? AND ${softDeleteCond}`;
+  const ledgerParams: string[] = [userId];
   if (ledgerId) {
     ledgerQuery += ' AND l.external_id = ?';
     ledgerParams.push(ledgerId);
@@ -783,8 +781,16 @@ workspaceRouter.get('/transactions.csv', async (c) => {
       if (txSyncId) { txQuery += ' AND tx.sync_id = ?'; params.push(txSyncId); }
       if (amountMin !== null) { txQuery += ' AND tx.amount >= ?'; params.push(amountMin); }
       if (amountMax !== null) { txQuery += ' AND tx.amount <= ?'; params.push(amountMax); }
-      if (dateFrom) { txQuery += ' AND datetime(tx.happened_at) >= datetime(?)'; params.push(dateFrom); }
-      if (dateTo) { txQuery += ' AND datetime(tx.happened_at) < datetime(?)'; params.push(dateTo); }
+      // 对齐上游 SQLAlchemy SQLite DateTime 绑定：保留小数秒、忽略时区偏移按墙钟比较
+      const toWallClockSql = (raw: string): string => {
+        const text = raw.trim();
+        const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?(?:\.\d{1,9})?)/.exec(text);
+        if (m) return `${m[1]} ${m[2]}`;
+        const d = /^(\d{4}-\d{2}-\d{2})$/.exec(text);
+        return d ? `${d[1]} 00:00:00` : text;
+      };
+      if (dateFrom) { txQuery += ' AND julianday(tx.happened_at) >= julianday(?)'; params.push(toWallClockSql(dateFrom)); }
+      if (dateTo) { txQuery += ' AND julianday(tx.happened_at) < julianday(?)'; params.push(toWallClockSql(dateTo)); }
     }
 
     txQuery += ' ORDER BY tx.happened_at DESC, tx.tx_index DESC';
@@ -889,8 +895,8 @@ workspaceRouter.get('/accounts', async (c) => {
 
   // 含共享账本
   let ledgerQuery = `SELECT DISTINCT l.id, l.external_id, l.name FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?)
+    JOIN ledger_members lm ON l.id = lm.ledger_id
+    WHERE lm.user_id = ?
       AND NOT EXISTS (
         SELECT 1 FROM sync_changes sc
         WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -898,7 +904,7 @@ workspaceRouter.get('/accounts', async (c) => {
           AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                               WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
       )`;
-  const ledgerParams: string[] = [userId, userId, userId];
+  const ledgerParams: string[] = [userId];
 
   if (ledgerId) {
     ledgerQuery += ' AND l.external_id = ?';
@@ -1051,8 +1057,8 @@ workspaceRouter.get('/categories', async (c) => {
 
   // 含共享账本
   let ledgerQuery = `SELECT DISTINCT l.id, l.external_id, l.name FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?)
+    JOIN ledger_members lm ON l.id = lm.ledger_id
+    WHERE lm.user_id = ?
       AND NOT EXISTS (
         SELECT 1 FROM sync_changes sc
         WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -1060,7 +1066,7 @@ workspaceRouter.get('/categories', async (c) => {
           AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                               WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
       )`;
-  const ledgerParams: string[] = [userId, userId, userId];
+  const ledgerParams: string[] = [userId];
 
   if (ledgerId) {
     ledgerQuery += ' AND l.external_id = ?';
@@ -1114,7 +1120,7 @@ workspaceRouter.get('/categories', async (c) => {
       id: row.sync_id,
       name,
       kind: (row.kind as string) || 'expense',
-      level: (row.level as number) ?? 1,
+      level: Number(row.level) || 1,
       sort_order: (row.sort_order as number) ?? 0,
       icon: row.icon,
       icon_type: row.icon_type,
@@ -1157,8 +1163,8 @@ workspaceRouter.get('/tags', async (c) => {
 
   // 含共享账本
   let ledgerQuery = `SELECT DISTINCT l.id, l.external_id, l.name FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?)
+    JOIN ledger_members lm ON l.id = lm.ledger_id
+    WHERE lm.user_id = ?
       AND NOT EXISTS (
         SELECT 1 FROM sync_changes sc
         WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -1166,7 +1172,7 @@ workspaceRouter.get('/tags', async (c) => {
           AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                               WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
       )`;
-  const ledgerParams: string[] = [userId, userId, userId];
+  const ledgerParams: string[] = [userId];
 
   if (ledgerId) {
     ledgerQuery += ' AND l.external_id = ?';
@@ -1194,8 +1200,8 @@ workspaceRouter.get('/tags', async (c) => {
 
   // 预聚合每个 tag 的 tx 统计 — 单次查询代替 N+1（与原版对齐）
   const tagStats: Record<string, { tx_count: number; expense_total: number; income_total: number }> = {};
-  const tagRowsForStats = await db.prepare(`SELECT sync_id, name FROM user_tag_projection WHERE user_id = ?`).bind(userId).all<{ sync_id: string; name: string }>();
-  const tagSyncIds = tagRowsForStats.results.map(r => r.sync_id);
+  const tagRowsForStats = { results: tagRows.results as Array<{ sync_id: string; name: string | null }> };
+  const tagSyncIds = tagRowsForStats.results.map(r => String(r.sync_id));
 
   if (ledgerInternalIds.length > 0 && tagSyncIds.length > 0) {
     // 单次扫描所有交易(与原版对齐;exclude_from_stats = false 排除 NULL 行)
@@ -1294,8 +1300,8 @@ workspaceRouter.get('/ledger-counts', async (c) => {
 
   // 含共享账本
   let ledgerQuery = `SELECT DISTINCT l.id FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?)
+    JOIN ledger_members lm ON l.id = lm.ledger_id
+    WHERE lm.user_id = ?
       AND NOT EXISTS (
         SELECT 1 FROM sync_changes sc
         WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -1303,7 +1309,7 @@ workspaceRouter.get('/ledger-counts', async (c) => {
           AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                               WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
       )`;
-  const ledgerParams: string[] = [userId, userId, userId];
+  const ledgerParams: string[] = [userId];
 
   if (ledgerId) {
     ledgerQuery += ' AND l.external_id = ?';
@@ -1399,8 +1405,8 @@ workspaceRouter.get('/analytics', async (c) => {
 
   // 含共享账本
   let ledgerQuery = `SELECT DISTINCT l.id, l.user_id FROM ledgers l
-    LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-    WHERE (l.user_id = ? OR lm.user_id = ?)
+    JOIN ledger_members lm ON l.id = lm.ledger_id
+    WHERE lm.user_id = ?
       AND NOT EXISTS (
         SELECT 1 FROM sync_changes sc
         WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -1408,7 +1414,7 @@ workspaceRouter.get('/analytics', async (c) => {
           AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                               WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
       )`;
-  const ledgerParams: string[] = [userId, userId, userId];
+  const ledgerParams: string[] = [userId];
 
   if (ledgerId) {
     ledgerQuery += ' AND (external_id = ? OR l.id = ?)';
@@ -1658,8 +1664,18 @@ workspaceRouter.get('/analytics', async (c) => {
 // Shared Ledger Schemas
 // ===========================
 
+const PydanticCoercedInt = z.preprocess((value) => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) return Number(trimmed);
+    const floatMatch = /^([+-]?\d+)\.0+$/.exec(trimmed);
+    if (floatMatch) return Number(floatMatch[1]);
+  }
+  return value;
+}, z.number().int());
+
 const InviteSchema = z.object({
-  expires_in_hours: z.number().int().min(1).max(168).default(24),
+  expires_in_hours: PydanticCoercedInt.pipe(z.number().int().min(1).max(168)).default(24),
   role: z.enum(['editor']).default('editor'),
 });
 
@@ -1679,7 +1695,7 @@ const TransferSchema = z.object({
 const MemberStatsQuerySchema = z.object({
   scope: z.enum(['month', 'year', 'all']).default('month'),
   period: z.string().optional(),
-  tz_offset_minutes: z.coerce.number().int().min(-720).max(840).default(0),
+  tz_offset_minutes: PydanticCoercedInt.pipe(z.number().int().min(-720).max(840)).default(0),
 });
 
 // ===========================================================================
@@ -1695,8 +1711,12 @@ workspaceLedgerRouter.post('/ledgers/:id/invites', apiValidator('json', InviteSc
   const req = c.req.valid('json');
 
   const ledger = await db
-    .prepare('SELECT id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
+    .prepare(`SELECT l.id, l.user_id FROM ledgers l
+      WHERE l.external_id = ? AND EXISTS (
+        SELECT 1 FROM ledger_members lm
+        WHERE lm.ledger_id = l.id AND lm.user_id = ? AND lm.role = 'owner'
+      )`)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
@@ -1770,8 +1790,12 @@ workspaceLedgerRouter.get('/ledgers/:id/invites', async (c) => {
   const ledgerExternalId = c.req.param('id');
 
   const ledger = await db
-    .prepare('SELECT id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
+    .prepare(`SELECT l.id, l.user_id FROM ledgers l
+      WHERE l.external_id = ? AND EXISTS (
+        SELECT 1 FROM ledger_members lm
+        WHERE lm.ledger_id = l.id AND lm.user_id = ? AND lm.role = 'owner'
+      )`)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
@@ -1827,8 +1851,12 @@ workspaceLedgerRouter.delete('/ledgers/:id/invites/:code', async (c) => {
   const inviteCode = normalizeInviteCode(c.req.param('code'));
 
   const ledger = await db
-    .prepare('SELECT id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
+    .prepare(`SELECT l.id, l.user_id FROM ledgers l
+      WHERE l.external_id = ? AND EXISTS (
+        SELECT 1 FROM ledger_members lm
+        WHERE lm.ledger_id = l.id AND lm.user_id = ? AND lm.role = 'owner'
+      )`)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
@@ -2090,10 +2118,10 @@ workspaceLedgerRouter.get('/ledgers/:id/members', async (c) => {
   const ledger = await db
     .prepare(
       `SELECT l.id, l.user_id FROM ledgers l
-       WHERE l.external_id = ?
-         AND (l.user_id = ? OR EXISTS (SELECT 1 FROM ledger_members lm WHERE lm.ledger_id = l.id AND lm.user_id = ?))`
+       JOIN ledger_members lm ON lm.ledger_id = l.id
+       WHERE l.external_id = ? AND lm.user_id = ?`
     )
-    .bind(ledgerExternalId, userId, userId)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
@@ -2183,8 +2211,12 @@ workspaceLedgerRouter.patch('/ledgers/:id/members/:memberUserId', apiValidator('
   const req = c.req.valid('json');
 
   const ledger = await db
-    .prepare('SELECT id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
+    .prepare(`SELECT l.id, l.user_id FROM ledgers l
+      WHERE l.external_id = ? AND EXISTS (
+        SELECT 1 FROM ledger_members lm
+        WHERE lm.ledger_id = l.id AND lm.user_id = ? AND lm.role = 'owner'
+      )`)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger || ledger.user_id !== userId) {
@@ -2450,13 +2482,11 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
   const ledger = await db
     .prepare(
       `SELECT l.id, l.user_id FROM ledgers l
-       WHERE l.external_id = ?
-         AND (l.user_id = ? OR EXISTS (
-           SELECT 1 FROM ledger_members lm WHERE lm.ledger_id = l.id AND lm.user_id = ?
-         ))
+       JOIN ledger_members lm ON lm.ledger_id = l.id
+       WHERE l.external_id = ? AND lm.user_id = ?
        LIMIT 1`
     )
-    .bind(ledgerExternalId, userId, userId)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
@@ -2468,10 +2498,10 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
 
   const ownerCategories = await db
     .prepare(
-      `SELECT DISTINCT sync_id, name, kind, level, sort_order, icon, icon_type,
+      `SELECT sync_id, name, kind, level, sort_order, icon, icon_type,
               icon_cloud_file_id, icon_cloud_sha256, parent_name, parent_sync_id
        FROM user_category_projection
-       WHERE user_id = ? AND sync_id IS NOT NULL AND sync_id != ''
+       WHERE user_id = ?
        ORDER BY sort_order ASC NULLS LAST`
     )
     .bind(ownerId)
@@ -2479,19 +2509,19 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
 
   const ownerAccounts = await db
     .prepare(
-      `SELECT DISTINCT sync_id, name, account_type, currency, initial_balance, note,
+      `SELECT sync_id, name, account_type, currency, initial_balance, note,
               credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four
        FROM user_account_projection
-       WHERE user_id = ? AND sync_id IS NOT NULL AND sync_id != ''`
+       WHERE user_id = ?`
     )
     .bind(ownerId)
     .all<{ sync_id: string; name: string | null; account_type: string | null; currency: string | null; initial_balance: number | null; note: string | null; credit_limit: number | null; billing_day: number | null; payment_due_day: number | null; bank_name: string | null; card_last_four: string | null }>();
 
   const ownerTags = await db
     .prepare(
-      `SELECT DISTINCT sync_id, name, color
+      `SELECT sync_id, name, color
        FROM user_tag_projection
-       WHERE user_id = ? AND sync_id IS NOT NULL AND sync_id != ''`
+       WHERE user_id = ?`
     )
     .bind(ownerId)
     .all<{ sync_id: string; name: string | null; color: string | null }>();
@@ -2546,8 +2576,12 @@ workspaceLedgerRouter.post('/ledgers/:id/transfer', apiValidator('json', Transfe
   const req = c.req.valid('json');
 
   const ledger = await db
-    .prepare('SELECT id, user_id FROM ledgers WHERE user_id = ? AND external_id = ?')
-    .bind(userId, ledgerExternalId)
+    .prepare(`SELECT l.id, l.user_id FROM ledgers l
+      WHERE l.external_id = ? AND EXISTS (
+        SELECT 1 FROM ledger_members lm
+        WHERE lm.ledger_id = l.id AND lm.user_id = ? AND lm.role = 'owner'
+      )`)
+    .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
@@ -2577,6 +2611,14 @@ workspaceLedgerRouter.post('/ledgers/:id/transfer', apiValidator('json', Transfe
 
   // 单事务双更新（对齐上游 transfer_ownership）：原 owner(u1) → editor，目标(u2) → owner。
   // 不删除成员、不改动 ledger_members 行的存在性，仅翻转两个角色；ledger.user_id 同步为新 owner。
+  const currentOwnerRow = await db
+    .prepare("SELECT user_id FROM ledger_members WHERE ledger_id = ? AND user_id = ? AND role = 'owner'")
+    .bind(ledger.id, userId)
+    .first<{ user_id: string }>();
+  if (!currentOwnerRow) {
+    return httpError(c, 500, 'Owner row missing');
+  }
+
   await db.batch([
     db.prepare('UPDATE ledger_members SET role = ? WHERE ledger_id = ? AND user_id = ?')
       .bind('editor', ledger.id, userId),
@@ -2585,6 +2627,14 @@ workspaceLedgerRouter.post('/ledgers/:id/transfer', apiValidator('json', Transfe
     db.prepare('UPDATE ledgers SET user_id = ? WHERE id = ?')
       .bind(targetUserId, ledger.id),
   ]);
+
+  const ownerCount = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM ledger_members WHERE ledger_id = ? AND role = 'owner'")
+    .bind(ledger.id)
+    .first<{ cnt: number }>();
+  if (Number(ownerCount?.cnt ?? 0) !== 1) {
+    return httpError(c, 500, 'Invariant violated: ledger must have exactly one owner');
+  }
 
   // WS 广播双 role_changed（与原版对齐）
   try {
@@ -2635,8 +2685,8 @@ workspaceRouter.get('/net-worth-history', async (c) => {
 
   const ledgers = await db
     .prepare(`SELECT DISTINCT l.id, l.external_id, l.currency FROM ledgers l
-      LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-      WHERE (l.user_id = ? OR lm.user_id = ?)
+      JOIN ledger_members lm ON l.id = lm.ledger_id
+      WHERE lm.user_id = ?
         AND NOT EXISTS (
           SELECT 1 FROM sync_changes sc
           WHERE sc.ledger_id = l.id AND sc.entity_type = 'ledger_snapshot'
@@ -2644,7 +2694,7 @@ workspaceRouter.get('/net-worth-history', async (c) => {
             AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                                 WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
         )${ledgerId ? ' AND (l.external_id = ? OR l.id = ?)' : ''}`)
-    .bind(userId, userId, userId, ...(ledgerId ? [ledgerId, ledgerId] : []))
+    .bind(userId, ...(ledgerId ? [ledgerId, ledgerId] : []))
     .all<{ id: string; external_id: string; currency: string }>();
 
   const ledgerInternalIds = ledgers.results.map(l => l.id);

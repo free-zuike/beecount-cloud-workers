@@ -14,6 +14,7 @@ import {
   decimalToString,
   type DecimalVal,
 } from './decimal';
+import { toPythonUtcIso } from '../../lib/datetime';
 
 export interface ImportStats {
   totalRows: number;
@@ -40,24 +41,24 @@ export interface EntityDiffStats {
   tags: { newNames: string[]; matchedNames: string[] };
 }
 
-/** 对齐上游 dedup_key=(tx_type, f"{amount}", happened_at.isoformat())：
- * 金额按数值归一（避免 JS/DB REAL 尾差），时间统一成 UTC ISO。 */
+/** 对齐上游 dedup_key=(tx_type, f"{Decimal}", issue_time.isoformat())。 */
+function pyFloatString(value: unknown): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value ?? '');
+  if (Number.isInteger(n) && Math.abs(n) < 1e21) return `${n}.0`;
+  return String(n);
+}
+
 export function importDedupKey(
   txType: string,
   amount: unknown,
   happenedAt: unknown,
+  amountText?: string | null,
 ): string {
-  const numeric = Number(amount);
-  const amountKey = Number.isFinite(numeric) ? String(numeric) : String(amount ?? '');
-  const rawTime = String(happenedAt ?? '').trim();
-  let timeKey = rawTime;
-  if (rawTime) {
-    // 无时区的库内时间（如 SQLite 文本 'YYYY-MM-DD HH:mm:ss'）按 UTC 解释，
-    // 与导入 transformer 的默认 UTC 归一口径一致。
-    const naive = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(rawTime);
-    const parsed = new Date(naive ? `${rawTime.replace(' ', 'T')}Z` : rawTime);
-    if (!Number.isNaN(parsed.getTime())) timeKey = parsed.toISOString();
-  }
+  const amountKey = amountText && amountText.length > 0
+    ? amountText
+    : (typeof amount === 'number' ? pyFloatString(amount) : String(amount ?? ''));
+  const timeKey = String(happenedAt ?? '').trim();
   return `${txType}\u0000${amountKey}\u0000${timeKey}`;
 }
 
@@ -110,11 +111,21 @@ export function computeEntityDiffStats(
 export async function buildExistingSets(
   db: D1Database,
   ledgerId: string,
+  userId?: string,
 ): Promise<ExistingSets> {
-  const ledger = await db
-    .prepare('SELECT id, user_id FROM ledgers WHERE external_id = ?')
-    .bind(ledgerId)
-    .first<{ id: string; user_id: string }>();
+  const ledger = userId
+    ? await db
+      .prepare(
+        `SELECT l.id, l.user_id FROM ledgers l
+         JOIN ledger_members lm ON lm.ledger_id = l.id
+         WHERE l.external_id = ? AND lm.user_id = ?`
+      )
+      .bind(ledgerId, userId)
+      .first<{ id: string; user_id: string }>()
+    : await db
+      .prepare('SELECT id, user_id FROM ledgers WHERE external_id = ?')
+      .bind(ledgerId)
+      .first<{ id: string; user_id: string }>();
 
   if (!ledger) {
     return {
@@ -141,7 +152,10 @@ export async function buildExistingSets(
   }
 
   return {
-    txKeys: new Set(txRows.results.map(r => importDedupKey(r.tx_type, r.amount, r.happened_at))),
+    txKeys: new Set(txRows.results.map((r) => {
+      const iso = toPythonUtcIso(r.happened_at) ?? String(r.happened_at ?? '');
+      return `${r.tx_type}\u0000${pyFloatString(r.amount)}\u0000${iso}`;
+    })),
     categoryNames,
     categoryKeys,
     accountNames: new Set(acctRows.results.map(r => String(r.name ?? '').trim()).filter(Boolean)),
@@ -219,7 +233,7 @@ export function computeStats(
   const tagSet = new Set<string>();
 
   for (const tx of txs) {
-    const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
+    const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt, tx.amountText);
     if (existing.txKeys.has(key)) {
       duplicateCount++;
     } else {

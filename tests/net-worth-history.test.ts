@@ -84,6 +84,7 @@ describe('net-worth-history 口径（对齐上游 #128）', () => {
       VALUES ('u1', 'nwh@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
       INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
       VALUES ('lg1', 'lg1', 'u1', '个人账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance, currency)
       VALUES ('acc-bank', 'u1', '银行', 'bank_card', 10000, 'CNY'),
              ('acc-owed', 'u1', '欠款卡', 'credit_card', -1000, 'CNY'),
@@ -132,6 +133,7 @@ describe('net-worth-history 口径（对齐上游 #128）', () => {
       VALUES ('u3', 'nwh-acc@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
       INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
       VALUES ('lg3', 'lg3', 'u3', '个人账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg3', 'u3', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance, currency)
       VALUES ('acc-cash', 'u3', '现金', 'cash', 1000, 'CNY');
       INSERT INTO user_profiles (user_id, primary_currency) VALUES ('u3', 'CNY');
@@ -159,6 +161,7 @@ describe('net-worth-history 口径（对齐上游 #128）', () => {
       VALUES ('u4', 'nwh-cvt@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
       INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
       VALUES ('lg4', 'lg4', 'u4', '个人', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg4', 'u4', 'owner');
       INSERT INTO user_account_projection (sync_id, user_id, name, account_type, initial_balance, currency)
       VALUES ('acc-cny', 'u4', '现金', 'cash', 1000, 'CNY'),
              ('acc-usd', 'u4', '美元', 'bank_card', 100, 'USD');

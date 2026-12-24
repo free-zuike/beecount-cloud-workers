@@ -622,13 +622,13 @@ importRouter.post('/upload', async (c) => {
     accountNames: new Set<string>(), tagNames: new Set<string>(),
   };
   if (formTargetLedgerId) {
-    existing = await buildExistingSets(db, formTargetLedgerId);
+    existing = await buildExistingSets(db, formTargetLedgerId, userId);
   }
 
   for (const tx of sampleTxs) {
     // 计算匹配数
     if (formTargetLedgerId) {
-      const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
+      const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt, tx.amountText);
       if (existing.txKeys.has(key)) skippedDedup++;
     }
   }
@@ -713,7 +713,7 @@ importRouter.post('/:token/preview', importJsonValidator(ImportPreviewSchema), a
     accountNames: new Set<string>(), tagNames: new Set<string>(),
   };
   if (targetLedgerId) {
-    existing = await buildExistingSets(db, targetLedgerId);
+    existing = await buildExistingSets(db, targetLedgerId, userId);
   }
   const stats = computeStats(txs, existing, session.data.rows, mapping);
   const entityDiffs = computeEntityDiffStats(txs, existing, autoTagNames);
@@ -847,7 +847,7 @@ importRouter.post('/:token/execute', async (c) => {
   await saveSession(c.env, userId, session);
 
   // Get existing sets for dedup
-  const existing = await buildExistingSets(db, targetLedgerId);
+  const existing = await buildExistingSets(db, targetLedgerId, userId);
 
   // SSE stream for execution progress
   const encoder = new TextEncoder();
@@ -1105,7 +1105,7 @@ importRouter.post('/:token/execute', async (c) => {
           const tx = txs[i];
 
           // Check dedup
-          const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt);
+          const key = importDedupKey(tx.txType, tx.amount, tx.happenedAt, tx.amountText);
           if (dedupStrategy === 'skip_duplicates' && seenTxKeys.has(key)) {
             skipped++;
           } else {

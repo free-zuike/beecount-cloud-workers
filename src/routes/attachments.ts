@@ -362,13 +362,6 @@ attachmentsRouter.get('/:id', async (c) => {
     const db = c.env.DB;
     const fileId = c.req.param('id');
 
-    // 速率限制
-    const { isRateLimitedDistributed } = await import('../lib/rate-limit');
-    const clientIp = c.req.header('CF-Connecting-IP') || c.req.header('x-real-ip') || 'unknown';
-    if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, 'attachment-download', clientIp, 60, 60)) {
-        return httpError(c, 429, 'Rate limit exceeded');
-    }
-
     const row = await db
         .prepare(
             `SELECT a.id, a.sha256, a.size_bytes, a.mime_type, a.file_name, a.storage_path,

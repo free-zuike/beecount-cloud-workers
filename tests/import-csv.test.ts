@@ -240,7 +240,7 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     const m = { ...data.suggestedMapping, tzOffsetMinutes: 480 };
     const txs = applyMapping(data.rows, m);
     expect(txs).toHaveLength(1);
-    expect(txs[0].happenedAt).toBe('2024-08-29T15:16:00.000Z');
+    expect(txs[0].happenedAt).toBe('2024-08-29T15:16:00+00:00');
   });
 
   it('tz offset None → 保持旧行为(naive 当 UTC)', () => {
@@ -248,7 +248,7 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     const data = parseCsvText(csv);
     expect(data.suggestedMapping.tzOffsetMinutes).toBeNull();
     const txs = applyMapping(data.rows, data.suggestedMapping);
-    expect(txs[0].happenedAt).toBe('2024-08-29T23:16:00.000Z');
+    expect(txs[0].happenedAt).toBe('2024-08-29T23:16:00+00:00');
   });
 
   it('用户手填映射覆盖 generic 未识别列', () => {
@@ -266,10 +266,10 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     const data = parseCsvText(csv);
     const mUs = mapping({ txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类', datetimeFormat: 'MM/DD/YYYY' });
     const us = applyMapping(data.rows, mUs);
-    expect(us[0].happenedAt).toBe('2024-01-02T00:00:00.000Z');
+    expect(us[0].happenedAt).toBe('2024-01-02T00:00:00+00:00');
     const mEu = mapping({ txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类', datetimeFormat: 'DD/MM/YYYY' });
     const eu = applyMapping(data.rows, mEu);
-    expect(eu[0].happenedAt).toBe('2024-02-01T00:00:00.000Z');
+    expect(eu[0].happenedAt).toBe('2024-02-01T00:00:00+00:00');
   });
 
   it('自定义 datetime_format 支持 %z 与两位年份', () => {
@@ -281,7 +281,7 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     });
     const txs = applyMapping(data.rows, m);
     expect(txs).toHaveLength(1);
-    expect(txs[0].happenedAt).toBe('2024-01-02T04:30:00.000Z');
+    expect(txs[0].happenedAt).toBe('2024-01-02T04:30:00+00:00');
   });
 
   it('金额支持 Decimal 下划线；非法时分秒/公元 0024 年边界与上游一致', () => {
@@ -290,7 +290,7 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     const txs = applyMapping(data.rows, mapping({ txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类' }));
     expect(txs).toHaveLength(1);
     expect(txs[0].amount).toBe(1000);
-    expect(txs[0].happenedAt).toBe('0024-05-01T00:00:00.000Z');
+    expect(txs[0].happenedAt).toBe('0024-05-01T00:00:00+00:00');
 
     const bad = parseCsvText('类型,金额,时间,分类\n支出,10,2024-05-01 12:30:60,餐饮\n');
     const got = applyMappingDetailed(bad.rows, mapping({ txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类' }));
@@ -309,7 +309,7 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
     });
     const txs = applyMapping(data.rows, m);
     expect(txs).toHaveLength(1);
-    expect(txs[0].happenedAt).toBe('2024-05-01T04:30:00.000Z');
+    expect(txs[0].happenedAt).toBe('2024-05-01T04:30:00+00:00');
     expect(txs[0].accountName).toBe('A');
     expect(txs[0].fromAccountName).toBe('B');
     expect(txs[0].toAccountName).toBe('C');
@@ -364,14 +364,14 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
 
   it('自动时间格式：%z / fromisoformat 变体 / 时间格式消歧与上游一致', () => {
     const cases: Array<[string, string | null, number | null]> = [
-      ['2024-05-01T12:30:00+0800', '2024-05-01T04:30:00.000Z', null],
-      ['2024-05-01T12:30:00+08', '2024-05-01T04:30:00.000Z', null],
-      ['2024-05-01T12:30:00+0860', '2024-05-01T03:30:00.000Z', null],
-      ['2024-05-01T12:30:00z', '2024-05-01T12:30:00.000Z', null],
-      ['2024-05-01T12:30:00z', '2024-05-01T04:30:00.000Z', 480],
-      ['20240501 123000', '2024-05-01T12:30:00.000Z', null],
-      ['2024-05-01X12:30', '2024-05-01T12:30:00.000Z', null],
-      ['2024-05-01T12:30:00,5', '2024-05-01T12:30:00.500Z', null],
+      ['2024-05-01T12:30:00+0800', '2024-05-01T04:30:00+00:00', null],
+      ['2024-05-01T12:30:00+08', '2024-05-01T04:30:00+00:00', null],
+      ['2024-05-01T12:30:00+0860', '2024-05-01T03:30:00+00:00', null],
+      ['2024-05-01T12:30:00z', '2024-05-01T12:30:00+00:00', null],
+      ['2024-05-01T12:30:00z', '2024-05-01T04:30:00+00:00', 480],
+      ['20240501 123000', '2024-05-01T12:30:00+00:00', null],
+      ['2024-05-01X12:30', '2024-05-01T12:30:00+00:00', null],
+      ['2024-05-01T12:30:00,5', '2024-05-01T12:30:00.500000+00:00', null],
       ['2024-05-01T24:00:00', null, null],
     ];
     for (const [input, expected, tz] of cases) {
@@ -394,7 +394,7 @@ describe('parser 单元(移植上游 test_import_csv.py)', () => {
       txType: '类型', amount: '金额', happenedAt: '时间', categoryName: '分类',
       datetimeFormat: '%Y-%m-%dT%H:%M:%S%z',
     }));
-    expect(txs[0].happenedAt).toBe('2024-05-01T12:30:00.000Z');
+    expect(txs[0].happenedAt).toBe('2024-05-01T12:30:00+00:00');
     // 非法金额错误消息与上游 Decimal 异常一致
     const bad = parseCsvText('类型,金额,时间,分类\n支出,abc,2024-05-01,餐饮\n');
     const badRes = applyMappingDetailed(bad.rows, mapping({
@@ -497,7 +497,7 @@ describe('e2e:upload / preview / execute(移植上游 test_import_csv.py)', () =
     expect(body.source_format).toBe('generic');
     expect(body.sample_rows[0]['备注']).toBe('午,饭');
     expect(body.sample_rows[1]['备注']).toBe('line1\nline2');
-    expect(body.sample_transactions[1].happened_at).toBe('2024-05-02T09:15:30.000Z');
+    expect(body.sample_transactions[1].happened_at).toBe('2024-05-02T09:15:30+00:00');
     expect(body.stats.by_type.expense_total).toBe('35.5');
     expect(body.stats.by_type.income_total).toBe('8000');
     expect(body.stats.total_signed_amount).toBe('7964.5');
