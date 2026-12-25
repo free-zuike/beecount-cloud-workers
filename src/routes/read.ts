@@ -172,6 +172,29 @@ async function isLedgerDeleted(db: D1Database, ledgerId: string): Promise<boolea
   return row?.action === 'delete';
 }
 
+async function getIsAdmin(db: D1Database, userId: string): Promise<boolean> {
+  try {
+    const row = await db.prepare('SELECT is_admin FROM users WHERE id = ?').bind(userId).first<{ is_admin: number | null }>();
+    return Boolean(row?.is_admin);
+  } catch {
+    return false;
+  }
+}
+
+/** 对齐上游 LedgerMember 授权；无任何成员的遗留账本按迁移 owner 行兜底。 */
+async function hasReadAccess(db: D1Database, ledgerId: string, userId: string): Promise<boolean> {
+  if (await getIsAdmin(db, userId)) return true;
+  const member = await db.prepare('SELECT 1 AS ok FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
+    .bind(ledgerId, userId).first();
+  if (member) return true;
+  const anyMember = await db.prepare('SELECT 1 AS ok FROM ledger_members WHERE ledger_id = ? LIMIT 1')
+    .bind(ledgerId).first();
+  if (anyMember) return false;
+  const owner = await db.prepare('SELECT 1 AS ok FROM ledgers WHERE id = ? AND user_id = ?')
+    .bind(ledgerId, userId).first();
+  return Boolean(owner);
+}
+
 /** Python datetime.isoformat() 风格 UTC 时间（+00:00，毫秒非 0 补 6 位微秒） */
 function toUtcIso(value: string | number | Date): string {
   const d = value instanceof Date ? value : new Date(value);
@@ -490,26 +513,35 @@ readRouter.get('/ledgers', async (c) => {
 
   serverLogger.info('src.routers.read', '[READ] /ledgers called, userId:', userId);
 
-  // 查询用户账本（含共享账本，与原版 list_accessible_memberships 对齐）
-  const ledgers = await db
-    .prepare(
-      `SELECT DISTINCT l.id, l.external_id, l.name, l.currency, l.created_at, l.month_start_day,
-              COALESCE(lm.role, 'owner') as role
-       FROM ledgers l
-       LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-       WHERE l.user_id = ? OR lm.user_id = ?
-       ORDER BY l.created_at DESC`
-    )
-    .bind(userId, userId, userId)
-    .all<{
-      id: string;
-      external_id: string;
-      name: string | null;
-      currency: string;
-      created_at: string;
-      month_start_day: number | null;
-      role: string;
-    }>();
+  // 查询用户账本（含共享账本，与原版 list_accessible_memberships 对齐；admin 看全部）
+  const isAdmin = await getIsAdmin(db, userId);
+  const ledgers = isAdmin
+    ? await db
+      .prepare(
+        `SELECT l.id, l.external_id, l.name, l.currency, l.created_at, l.month_start_day,
+                CASE WHEN l.user_id = ? THEN 'owner' ELSE 'viewer' END as role
+         FROM ledgers l
+         ORDER BY l.created_at DESC`
+      )
+      .bind(userId)
+      .all<{
+        id: string; external_id: string; name: string | null; currency: string;
+        created_at: string; month_start_day: number | null; role: string;
+      }>()
+    : await db
+      .prepare(
+        `SELECT DISTINCT l.id, l.external_id, l.name, l.currency, l.created_at, l.month_start_day,
+                COALESCE(lm.role, 'owner') as role
+         FROM ledgers l
+         LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
+         WHERE l.user_id = ? OR lm.user_id = ?
+         ORDER BY l.created_at DESC`
+      )
+      .bind(userId, userId, userId)
+      .all<{
+        id: string; external_id: string; name: string | null; currency: string;
+        created_at: string; month_start_day: number | null; role: string;
+      }>();
 
   serverLogger.info('src.routers.read', '[READ] Found ledgers:', ledgers.results.length);
 
@@ -555,6 +587,7 @@ readRouter.get('/ledgers', async (c) => {
 
     for (const ledger of ledgers.results) {
       if (tombstoneSet.has(ledger.id)) continue;
+      if (!isAdmin && !(await hasReadAccess(db, ledger.id, userId))) continue;
 
       const totals = totalsMap.get(ledger.id);
       const memberCount = memberMap.get(ledger.id) ?? 0;
@@ -774,7 +807,7 @@ readRouter.get('/workspace/transactions', async (c) => {
         .bind(userId, ledgerId)
         .first<{ id: string; user_id: string }>();
     }
-    if (ledger) {
+    if (ledger && await hasReadAccess(db, ledger.id, userId)) {
       query += ' WHERE rt.ledger_id = ?';
       bindings.push(ledger.id);
       ledgerOwnerMap.set(ledger.id, ledger.user_id);
@@ -810,10 +843,17 @@ readRouter.get('/workspace/transactions', async (c) => {
     if (accessibleIds.results.length === 0) {
       return c.json({ items: [], total: 0, limit, offset });
     }
-    const ids = accessibleIds.results.map(r => r.id);
+    const allowed = [] as typeof accessibleIds.results;
+    for (const row of accessibleIds.results) {
+      if (await hasReadAccess(db, row.id, userId)) allowed.push(row);
+    }
+    if (allowed.length === 0) {
+      return c.json({ items: [], total: 0, limit, offset });
+    }
+    const ids = allowed.map(r => r.id);
     query += ` AND rt.ledger_id IN (${ids.map(() => '?').join(',')})`;
     bindings.push(...ids);
-    for (const row of accessibleIds.results) {
+    for (const row of allowed) {
       ledgerOwnerMap.set(row.id, row.user_id);
       const list = ledgerIdsByOwner.get(row.user_id) ?? [];
       list.push(row.id);
@@ -1229,7 +1269,7 @@ readRouter.get('/ledgers/:ledgerExternalId/stats', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
-  if (await isLedgerDeleted(db, ledger.id)) {
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
 
@@ -1409,7 +1449,7 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
     serverLogger.info('src.routers.read', '[READ] Ledger not found:', ledgerExternalId);
     return httpError(c, 404, 'Ledger not found');
   }
-  if (await isLedgerDeleted(db, ledger.id)) {
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
   const resolvedTxLedgerName = await resolveLedgerName(db, ledger);
@@ -1589,7 +1629,7 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
-  if (await isLedgerDeleted(db, ledger.id)) {
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
@@ -1684,7 +1724,7 @@ readRouter.get('/ledgers/:ledgerExternalId/categories', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
-  if (await isLedgerDeleted(db, ledger.id)) {
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
@@ -1773,7 +1813,7 @@ readRouter.get('/ledgers/:ledgerExternalId/tags', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
-  if (await isLedgerDeleted(db, ledger.id)) {
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
@@ -1847,7 +1887,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets', async (c) => {
   if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
-  if (await isLedgerDeleted(db, ledger.id)) {
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
     return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
@@ -1933,7 +1973,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       .first<{ id: string; user_id: string; external_id: string; currency: string | null }>();
   }
   if (!ledger) return httpError(c, 404, 'Ledger not found');
-  if (await isLedgerDeleted(db, ledger.id)) return httpError(c, 404, 'Ledger not found');
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) return httpError(c, 404, 'Ledger not found');
 
   // 获取 month_start_day（与原版 _current_period_range 对齐）
   const ledgerDetail = await db.prepare('SELECT month_start_day FROM ledgers WHERE id = ?').bind(ledger.id).first<{ month_start_day: number }>();
@@ -2319,7 +2359,7 @@ readRouter.get('/workspace/attachments', async (c) => {
       .bind(userId, ledgerExternalId)
       .first<{ id: string; external_id: string; user_id: string }>();
   }
-  if (!ledger) {
+  if (!ledger || !(await hasReadAccess(db, ledger.id, userId))) {
     return httpError(c, 404, 'Ledger not found');
   }
 
