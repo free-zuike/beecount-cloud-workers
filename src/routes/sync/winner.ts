@@ -1,6 +1,7 @@
 /**
  * 同步回执 winner 构造：把最新变更 + 投影物化合并成完整 payload（对齐上游 push.py _winner）。
  */
+import { toPythonUtcIso } from '../../lib/datetime';
 import { nullOr, asStr, convertBooleans, safeJsonStringify, type LatestChangeRow, type SyncChangeOutWinner } from './shared';
 import { serverLogger } from '../../lib/logger';
 import { toPydanticUtcIso } from '../../lib/datetime';
@@ -21,9 +22,8 @@ export function jsonParseSafe(value: string | null | undefined): unknown {
  */
 export function isoUtcOrOriginal(value: unknown): unknown {
   if (typeof value !== 'string' || !value) return value;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toISOString().replace(/Z$/, '+00:00');
+  const converted = toPythonUtcIso(value);
+  return typeof converted === 'string' ? converted : value;
 }
 
 /** winner payload 里的账户字段规范化（camelCase 版，对齐上游 normalize_transaction_accounts）。 */

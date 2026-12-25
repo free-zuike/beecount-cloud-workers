@@ -61,10 +61,10 @@ export async function idempotencyMiddleware(c: any, next: () => Promise<void>) {
   const path = new URL(c.req.url).pathname;
   if (!isIdempotentPath(c.req.method, path)) return next();
 
-  // 哈希用请求体（读 clone 不影响 zValidator 的正常解析）
-  const cloned = c.req.raw.clone();
+  // 哈希用请求体：用 HonoRequest.text() 与下游 zValidator 共享正文缓存，
+  // 避免全局 JSON 预检/前置中间件读取后 raw.clone() 抛 unusable。
   let bodyText = '';
-  try { bodyText = await cloned.text(); } catch { bodyText = ''; }
+  try { bodyText = await c.req.text(); } catch { bodyText = ''; }
   let payload: unknown = null;
   if (bodyText) { try { payload = JSON.parse(bodyText); } catch { payload = null; } }
   const hash = hashRequest(c.req.method, path, payload);

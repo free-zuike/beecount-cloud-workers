@@ -75,6 +75,7 @@ describe('read/ledgers/:id/budgets/usage(对齐原版 dedup + abs)', () => {
     sqlite.exec(`
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'bud@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES ('lg1', 'lg1', 'u1', '账本');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO read_budget_projection (ledger_id, sync_id, user_id, budget_type, category_sync_id, amount)
       VALUES
         ('lg1', 'bud-1', 'u1', 'category', 'cat-a', 100),  -- sync 小,被 bud-2 顶掉
@@ -106,6 +107,7 @@ describe('read/ledgers/:id/budgets/usage(对齐原版 dedup + abs)', () => {
     sqlite.exec(`
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'abs@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES ('lg1', 'lg1', 'u1', '账本');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO read_budget_projection (ledger_id, sync_id, user_id, budget_type, category_sync_id, amount)
       VALUES ('lg1', 'bud-1', 'u1', 'total', NULL, 500);
       -- 当月内 expense:一笔正 40、一笔负 -10 → SUM=30;上月那笔不在当月周期内

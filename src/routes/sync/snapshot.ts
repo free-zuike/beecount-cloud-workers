@@ -127,12 +127,10 @@ snapshotRouter.get('/pull', async (c) => {
     const versionBlocked = await syncClientVersionCheck(c, deviceVersionRow);
     if (versionBlocked) return versionBlocked;
 
-    // 获取用户可访问的所有账本 ID（自有 + 共享成员）— 与原版 list_accessible_ledgers 对齐
+    // 获取用户可访问的所有账本 ID（严格 LedgerMember）— 与原版 list_accessible_ledgers 对齐
     const accessibleLedgerRows = await db.prepare(
-      `SELECT l.id FROM ledgers l WHERE l.user_id = ?
-       UNION
-       SELECT lm.ledger_id FROM ledger_members lm WHERE lm.user_id = ?`
-    ).bind(userId, userId).all<{ id: string }>();
+      'SELECT ledger_id AS id FROM ledger_members WHERE user_id = ?'
+    ).bind(userId).all<{ id: string }>();
     const accessibleLedgerIds = accessibleLedgerRows.results.map(r => r.id);
 
     // 自愈：修复补写缺字段的坏交易变更（payload 缺 amount 的 transaction upsert）。

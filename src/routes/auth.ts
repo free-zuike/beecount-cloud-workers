@@ -105,6 +105,7 @@ import { hashPassword, verifyPassword, createAccessToken, createRefreshToken, va
 import { isRateLimitedDistributed } from '../lib/rate-limit';
 import twoFactorRouter from './two_factor';
 import { httpError } from '../lib/http-error';
+import { zodIssuesToPydantic } from '../lib/api-validator';
 import { envBool } from '../lib/env';
 
 function nowUtc(): string { return new Date().toISOString(); }
@@ -143,11 +144,7 @@ function authJsonValidator<T extends z.ZodTypeAny>(schema: T) {
         request_id: c.req.header('cf-ray') || '',
       },
       detail: 'Request validation failed',
-      validation: result.error.issues.map(i => ({
-        loc: ['body', ...i.path.map(p => String(p))],
-        msg: i.message,
-        type: i.code,
-      })),
+      validation: zodIssuesToPydantic(result.error.issues, 'body'),
     }, 422);
   });
 }
@@ -165,27 +162,11 @@ const AuthDeviceFields = {
 const authRouter = new Hono<{ Bindings: Bindings; Variables: { userId: string } }>();
 
 // Register
-authRouter.post('/register', zValidator('json', z.object({
+authRouter.post('/register', authJsonValidator(z.object({
   email: NormalizedEmailSchema,
   password: z.string().min(6),
   ...AuthDeviceFields,
-}), (result, c) => {
-  // 校验失败返回 422 + VALIDATION_ERROR 格式(对齐原版 Pydantic 空 email/弱密码 → 422)
-  if (result.success) return;
-  return c.json({
-    error: {
-      code: 'VALIDATION_ERROR',
-      message: 'Request validation failed',
-      request_id: c.req.header('cf-ray') || '',
-    },
-    detail: 'Request validation failed',
-    validation: result.error.issues.map(i => ({
-      loc: ['body', ...i.path.map(p => String(p))],
-      msg: i.message,
-      type: i.code,
-    })),
-  }, 422);
-}), async (c) => {
+})), async (c) => {
   // 检查注册是否启用（对齐上游：先判注册开关，再做 rate limit）
   // 对齐上游 config.Settings.registration_enabled：自托管默认关闭，需显式开启
   if (!envBool(c.env.REGISTRATION_ENABLED, false)) {
@@ -259,27 +240,11 @@ authRouter.post('/register', zValidator('json', z.object({
 });
 
 // Login
-authRouter.post('/login', zValidator('json', z.object({
+authRouter.post('/login', authJsonValidator(z.object({
   email: NormalizedEmailSchema,
   password: z.string(),
   ...AuthDeviceFields,
-}), (result, c) => {
-  // 校验失败返回 422 + VALIDATION_ERROR 格式(对齐原版 Pydantic 空 email → 422)
-  if (result.success) return;
-  return c.json({
-    error: {
-      code: 'VALIDATION_ERROR',
-      message: 'Request validation failed',
-      request_id: c.req.header('cf-ray') || '',
-    },
-    detail: 'Request validation failed',
-    validation: result.error.issues.map(i => ({
-      loc: ['body', ...i.path.map(p => String(p))],
-      msg: i.message,
-      type: i.code,
-    })),
-  }, 422);
-}), async (c) => {
+})), async (c) => {
   const clientIp = c.req.header('CF-Connecting-IP') || 'unknown';
   if (await isRateLimitedDistributed(c.env.BEECOUNT_DO, 'login', clientIp)) {
     return httpError(c, 429, 'Too many requests');

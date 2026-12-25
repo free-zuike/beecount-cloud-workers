@@ -35,7 +35,7 @@ import {
 import { z } from 'zod';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
-import { toPydanticUtcIso } from '../lib/datetime';
+import { isValidPydanticDatetimeString, toPydanticUtcIso } from '../lib/datetime';
 import {
   currentPeriodRange,
   parseUsageTimezone,
@@ -67,14 +67,18 @@ function parseQueryInt(c: any, name: string, def: number, min?: number, max?: nu
   const raw = c.req.query(name);
   if (raw === undefined) return def;
   const trimmed = String(raw).trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) {
+  const intMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (() => {
+    const m = /^([+-]?\d+)\.0+$/.exec(trimmed);
+    return m ? m[1] : null;
+  })();
+  if (intMatch === null) {
     return validationError(c, [{
       type: 'int_parsing', loc: ['query', name],
       msg: 'Input should be a valid integer, unable to parse string as an integer',
       input: raw,
     }]);
   }
-  const parsed = Number(trimmed);
+  const parsed = Number(intMatch);
   if (!Number.isFinite(parsed)) {
     return validationError(c, [{
       type: 'int_parsing', loc: ['query', name],
@@ -101,7 +105,8 @@ function parseQueryFloat(c: any, name: string): number | null | Response {
   const raw = c.req.query(name);
   if (raw === undefined) return null;
   const trimmed = String(raw).trim();
-  const parsed = Number(trimmed);
+  const parsed = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)
+    ? Number(trimmed) : Number.NaN;
   if (!trimmed || !Number.isFinite(parsed)) {
     return validationError(c, [{
       type: 'float_parsing', loc: ['query', name],
@@ -115,16 +120,11 @@ function parseQueryFloat(c: any, name: string): number | null | Response {
 function parseQueryDateTime(c: any, name: string): string | null | Response {
   const raw = c.req.query(name);
   if (raw === undefined) return null;
-  const trimmed = String(raw).trim();
-  let text = trimmed;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
-  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
-  const ok = /^\d{4}-\d{2}-\d{2}/.test(trimmed) && !Number.isNaN(new Date(text).getTime());
-  if (!ok) {
+  const trimmed = String(raw);
+  if (!isValidPydanticDatetimeString(trimmed)) {
     return validationError(c, [{
       type: 'datetime_parsing', loc: ['query', name],
-      msg: 'Input should be a valid datetime, input is too short',
-      input: raw,
+      msg: 'Input should be a valid datetime, invalid date or time', input: raw,
     }]);
   }
   return trimmed;
@@ -172,27 +172,12 @@ async function isLedgerDeleted(db: D1Database, ledgerId: string): Promise<boolea
   return row?.action === 'delete';
 }
 
-async function getIsAdmin(db: D1Database, userId: string): Promise<boolean> {
-  try {
-    const row = await db.prepare('SELECT is_admin FROM users WHERE id = ?').bind(userId).first<{ is_admin: number | null }>();
-    return Boolean(row?.is_admin);
-  } catch {
-    return false;
-  }
-}
-
-/** 对齐上游 LedgerMember 授权；无任何成员的遗留账本按迁移 owner 行兜底。 */
+/** 上游 read/_shared.py `_is_admin` 恒返回 False：admin 不享受读账本旁路，
+ * 权限一律走 LedgerMember（防止同 external_id 跨用户错挂 / 越权读数据）。 */
 async function hasReadAccess(db: D1Database, ledgerId: string, userId: string): Promise<boolean> {
-  if (await getIsAdmin(db, userId)) return true;
   const member = await db.prepare('SELECT 1 AS ok FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
     .bind(ledgerId, userId).first();
-  if (member) return true;
-  const anyMember = await db.prepare('SELECT 1 AS ok FROM ledger_members WHERE ledger_id = ? LIMIT 1')
-    .bind(ledgerId).first();
-  if (anyMember) return false;
-  const owner = await db.prepare('SELECT 1 AS ok FROM ledgers WHERE id = ? AND user_id = ?')
-    .bind(ledgerId, userId).first();
-  return Boolean(owner);
+  return Boolean(member);
 }
 
 /** Python datetime.isoformat() 风格 UTC 时间（+00:00，毫秒非 0 补 6 位微秒） */
@@ -513,35 +498,21 @@ readRouter.get('/ledgers', async (c) => {
 
   serverLogger.info('src.routers.read', '[READ] /ledgers called, userId:', userId);
 
-  // 查询用户账本（含共享账本，与原版 list_accessible_memberships 对齐；admin 看全部）
-  const isAdmin = await getIsAdmin(db, userId);
-  const ledgers = isAdmin
-    ? await db
-      .prepare(
-        `SELECT l.id, l.external_id, l.name, l.currency, l.created_at, l.month_start_day,
-                CASE WHEN l.user_id = ? THEN 'owner' ELSE 'viewer' END as role
-         FROM ledgers l
-         ORDER BY l.created_at DESC`
-      )
-      .bind(userId)
-      .all<{
-        id: string; external_id: string; name: string | null; currency: string;
-        created_at: string; month_start_day: number | null; role: string;
-      }>()
-    : await db
-      .prepare(
-        `SELECT DISTINCT l.id, l.external_id, l.name, l.currency, l.created_at, l.month_start_day,
-                COALESCE(lm.role, 'owner') as role
-         FROM ledgers l
-         LEFT JOIN ledger_members lm ON l.id = lm.ledger_id AND lm.user_id = ?
-         WHERE l.user_id = ? OR lm.user_id = ?
-         ORDER BY l.created_at DESC`
-      )
-      .bind(userId, userId, userId)
-      .all<{
-        id: string; external_id: string; name: string | null; currency: string;
-        created_at: string; month_start_day: number | null; role: string;
-      }>();
+  // 查询用户账本（含共享账本，严格对齐原版 list_accessible_memberships）
+  const ledgers = await db
+    .prepare(
+      `SELECT l.id, l.external_id, l.name, l.currency, l.created_at, l.month_start_day,
+              lm.role as role
+       FROM ledgers l
+       JOIN ledger_members lm ON l.id = lm.ledger_id
+       WHERE lm.user_id = ?
+       ORDER BY l.created_at DESC`
+    )
+    .bind(userId)
+    .all<{
+      id: string; external_id: string; name: string | null; currency: string;
+      created_at: string; month_start_day: number | null; role: string;
+    }>();
 
   serverLogger.info('src.routers.read', '[READ] Found ledgers:', ledgers.results.length);
 
@@ -587,7 +558,7 @@ readRouter.get('/ledgers', async (c) => {
 
     for (const ledger of ledgers.results) {
       if (tombstoneSet.has(ledger.id)) continue;
-      if (!isAdmin && !(await hasReadAccess(db, ledger.id, userId))) continue;
+      if (!(await hasReadAccess(db, ledger.id, userId))) continue;
 
       const totals = totalsMap.get(ledger.id);
       const memberCount = memberMap.get(ledger.id) ?? 0;
@@ -1089,12 +1060,13 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
   const ledgerExternalId = c.req.param('ledgerExternalId');
   const now = nowUtc();
 
-  // 查询账本（先 external_id，再内部 id，再共享账本）
-  let ledger = await db
+  // 查询账本（严格按 LedgerMember + external_id，对齐上游 _require_ledger）
+  const ledger = await db
     .prepare(
       `SELECT l.id, l.external_id, l.name, l.currency, l.month_start_day, l.user_id
        FROM ledgers l
-       WHERE l.user_id = ? AND l.external_id = ?`
+       JOIN ledger_members lm ON l.id = lm.ledger_id
+       WHERE lm.user_id = ? AND l.external_id = ?`
     )
     .bind(userId, ledgerExternalId)
     .first<{
@@ -1107,45 +1079,6 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     }>();
 
   if (!ledger) {
-    // 尝试按内部 id 查找
-    ledger = await db
-      .prepare(
-        `SELECT l.id, l.external_id, l.name, l.currency, l.month_start_day, l.user_id
-         FROM ledgers l
-         WHERE l.user_id = ? AND l.id = ?`
-      )
-      .bind(userId, ledgerExternalId)
-      .first<{
-        id: string;
-        external_id: string;
-        name: string | null;
-        currency: string;
-        month_start_day: number;
-        user_id: string;
-      }>();
-  }
-
-  if (!ledger) {
-    // 共享账本：通过 ledger_members 查找
-    ledger = await db
-      .prepare(
-        `SELECT l.id, l.external_id, l.name, l.currency, l.month_start_day, l.user_id
-         FROM ledgers l
-         JOIN ledger_members lm ON l.id = lm.ledger_id
-         WHERE lm.user_id = ? AND (l.external_id = ? OR l.id = ?)`
-      )
-      .bind(userId, ledgerExternalId, ledgerExternalId)
-      .first<{
-        id: string;
-        external_id: string;
-        name: string | null;
-        currency: string;
-        month_start_day: number;
-        user_id: string;
-      }>();
-  }
-
-  if (!ledger) {
     return httpError(c, 404, 'Ledger not found');
   }
 
@@ -1154,7 +1087,7 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     .prepare('SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
     .bind(ledger.id, userId)
     .first<{ role: string }>();
-  const userRole = ledger.user_id === userId ? 'owner' : (memberRow?.role ?? 'owner');
+  const userRole = memberRow?.role ?? (ledger.user_id === userId ? 'owner' : 'viewer');
 
   // 检查软删除(取最新 ledger_snapshot 动作;删后重建的账本不应被误判为已删)
   const tombstone = await db
@@ -1313,10 +1246,8 @@ readRouter.get('/ledgers/:ledgerExternalId/stats', async (c) => {
 
   // 全局统计 — 跨所有可访问账本（自有 + 共享成员），与原版对齐
   const accessibleLedgerIds = await db
-    .prepare(`SELECT l.id FROM ledgers l WHERE l.user_id = ?
-              UNION
-              SELECT lm.ledger_id FROM ledger_members lm WHERE lm.user_id = ?`)
-    .bind(userId, userId)
+    .prepare('SELECT ledger_id AS id FROM ledger_members WHERE user_id = ?')
+    .bind(userId)
     .all<{ id: string }>();
   const ledgerIds = accessibleLedgerIds.results.map(r => r.id);
 
@@ -1415,35 +1346,16 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
   const limit = limitParsed;
   const offset = offsetParsed;
 
-  // 查询账本（先 external_id，再内部 id，再共享账本）
-  let ledger = await db
+  // 查询账本（严格按 LedgerMember + external_id，对齐上游 _require_ledger）
+  const ledger = await db
     .prepare(
-      `SELECT l.id, l.external_id, l.name FROM ledgers l
-       WHERE l.user_id = ? AND l.external_id = ?`
+      `SELECT l.id, l.external_id, l.name
+       FROM ledgers l
+       JOIN ledger_members lm ON l.id = lm.ledger_id
+       WHERE lm.user_id = ? AND l.external_id = ?`
     )
     .bind(userId, ledgerExternalId)
     .first<{ id: string; external_id: string; name: string | null }>();
-
-  if (!ledger) {
-    ledger = await db
-      .prepare(
-        `SELECT l.id, l.external_id, l.name FROM ledgers l
-         WHERE l.user_id = ? AND l.id = ?`
-      )
-      .bind(userId, ledgerExternalId)
-      .first<{ id: string; external_id: string; name: string | null }>();
-  }
-
-  if (!ledger) {
-    ledger = await db
-      .prepare(
-        `SELECT l.id, l.external_id, l.name FROM ledgers l
-         JOIN ledger_members lm ON l.id = lm.ledger_id
-         WHERE lm.user_id = ? AND (l.external_id = ? OR l.id = ?)`
-      )
-      .bind(userId, ledgerExternalId, ledgerExternalId)
-      .first<{ id: string; external_id: string; name: string | null }>();
-  }
 
   if (!ledger) {
     serverLogger.info('src.routers.read', '[READ] Ledger not found:', ledgerExternalId);

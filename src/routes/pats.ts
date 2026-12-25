@@ -20,6 +20,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { httpError, validationError } from '../lib/http-error';
+import { coercePydanticInt, zodIssuesToPydantic } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
 import { toPythonUtcIso } from '../lib/datetime';
 
@@ -65,7 +66,10 @@ async function hashToken(token: string): Promise<string> {
 const PatCreateSchema = z.object({
   name: z.string().min(1).max(128),
   scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).default(['mcp:read']),
-  expires_in_days: z.number().int().min(1).max(3650).nullable().optional().default(90),
+  expires_in_days: z.preprocess(
+    (value) => coercePydanticInt(value),
+    z.number().int().min(1).max(3650).nullable(),
+  ).optional().default(90),
 });
 
 /** 更新 PAT 请求 */
@@ -77,11 +81,7 @@ const PatUpdateSchema = z.object({
 function patJsonValidator<T extends z.ZodTypeAny>(schema: T) {
   return zValidator('json', schema, (result, c) => {
     if (result.success) return;
-    return validationError(c, result.error.issues.map(issue => ({
-      type: 'value_error',
-      loc: ['body', ...issue.path.map(p => String(p))],
-      msg: issue.message,
-    })));
+    return validationError(c, zodIssuesToPydantic(result.error.issues, 'body') as any);
   });
 }
 

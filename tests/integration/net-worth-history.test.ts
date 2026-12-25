@@ -22,7 +22,7 @@ describe('Net worth history', () => {
     const acctRes = await env.app.request(`/api/v1/write/ledgers/${ledgerId}/accounts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '现金',
         account_type: 'debit',
         currency: 'CNY',

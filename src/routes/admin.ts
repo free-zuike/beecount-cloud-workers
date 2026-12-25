@@ -123,13 +123,17 @@ function parseAdminInt(
   const raw = c.req.query(name);
   if (raw === undefined) return def;
   const trimmed = String(raw).trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) {
+  const intMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (() => {
+    const m = /^([+-]?\d+)\.0+$/.exec(trimmed);
+    return m ? m[1] : null;
+  })();
+  if (intMatch === null) {
     return validationError(c, [{
       type: 'int_parsing', loc: ['query', name],
       msg: 'Input should be a valid integer, unable to parse string as an integer', input: raw,
     }]);
   }
-  const parsed = Number(trimmed);
+  const parsed = Number(intMatch);
   if (!Number.isFinite(parsed)) {
     return validationError(c, [{
       type: 'int_parsing', loc: ['query', name],
@@ -154,7 +158,7 @@ function parseAdminInt(
 function parseAdminBool(c: any, name: string, def: boolean): boolean | Response {
   const raw = c.req.query(name);
   if (raw === undefined) return def;
-  const value = String(raw).trim().toLowerCase();
+  const value = String(raw).toLowerCase();
   if (['true', '1', 'yes', 'on', 'y', 't'].includes(value)) return true;
   if (['false', '0', 'no', 'off', 'n', 'f'].includes(value)) return false;
   return validationError(c, [{
@@ -770,13 +774,14 @@ adminRouter.get('/logs', async (c) => {
   let limit = 200;
   if (rawLimit !== undefined) {
     const trimmed = String(rawLimit).trim();
-    if (!/^[+-]?\d+$/.test(trimmed) || !Number.isFinite(Number(trimmed))) {
+    const limitMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (/^([+-]?\d+)\.0+$/.exec(trimmed)?.[1] ?? null);
+    if (limitMatch === null || !Number.isFinite(Number(limitMatch))) {
       return validationError(c, [{
         type: 'int_parsing', loc: ['query', 'limit'],
         msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
       }]);
     }
-    const parsed = Number(trimmed);
+    const parsed = Number(limitMatch);
     if (parsed < 1) return validationError(c, [{ type: 'greater_than_equal', loc: ['query', 'limit'], msg: 'Input should be greater than or equal to 1', input: String(parsed) }]);
     if (parsed > 1000) return validationError(c, [{ type: 'less_than_equal', loc: ['query', 'limit'], msg: 'Input should be less than or equal to 1000', input: String(parsed) }]);
     limit = parsed;
@@ -788,10 +793,11 @@ adminRouter.get('/logs', async (c) => {
   let sinceSeq: number | null = null;
   if (rawSince !== undefined) {
     const trimmed = String(rawSince).trim();
-    if (!/^[+-]?\d+$/.test(trimmed) || !Number.isFinite(Number(trimmed))) {
+    const sinceMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (/^([+-]?\d+)\.0+$/.exec(trimmed)?.[1] ?? null);
+    if (sinceMatch === null || !Number.isFinite(Number(sinceMatch))) {
       return validationError(c, [{ type: 'int_parsing', loc: ['query', 'since_seq'], msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawSince }]);
     }
-    const parsed = Number(trimmed);
+    const parsed = Number(sinceMatch);
     if (parsed < 0) return validationError(c, [{ type: 'greater_than_equal', loc: ['query', 'since_seq'], msg: 'Input should be greater than or equal to 0', input: String(parsed) }]);
     sinceSeq = parsed;
   }
@@ -979,13 +985,14 @@ adminRouter.get('/backups/artifacts', async (c) => {
   let limit = 100;
   if (rawLimit !== undefined) {
     const trimmed = String(rawLimit).trim();
-    if (!/^[+-]?\d+$/.test(trimmed)) {
+    const limitMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (/^([+-]?\d+)\.0+$/.exec(trimmed)?.[1] ?? null);
+    if (limitMatch === null) {
       return validationError(c, [{
         type: 'int_parsing', loc: ['query', 'limit'],
         msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
       }]);
     }
-    const parsedLimit = Number(trimmed);
+    const parsedLimit = Number(limitMatch);
     if (!Number.isFinite(parsedLimit)) {
       return validationError(c, [{
         type: 'int_parsing', loc: ['query', 'limit'],

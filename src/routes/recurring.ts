@@ -12,6 +12,8 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { apiValidator } from '../lib/api-validator';
 import { z } from 'zod';
 import { httpError } from '../lib/http-error';
+import { ValueError } from '../lib/value-error';
+import { isValidPydanticDateString } from '../lib/datetime';
 
 import { requireAnyScopes } from '../middleware/scope';
 import { lastImportedDates } from '../services/recurring-handoff';
@@ -43,23 +45,97 @@ function mcpContext(c: { env: { DB: D1Database; JWT_SECRET: string }; get(key: s
 
 const LocalOccurrenceSchema = z.object({
   sync_id: z.string().min(1).max(255),
-  date: z.string().min(8),
+  date: z.string().refine(isValidPydanticDateString, 'Input should be a valid date'),
 });
+
+const PydanticStrictBool = z.preprocess((v) => {
+  if (v === null || v === undefined || typeof v === 'boolean') return v;
+  if (typeof v === 'number') {
+    if (v === 0) return false;
+    if (v === 1) return true;
+    return v;
+  }
+  if (typeof v === 'string') {
+    const t = v.toLowerCase();
+    if (['true', '1', 'yes', 'y', 'on', 't'].includes(t)) return true;
+    if (['false', '0', 'no', 'n', 'off', 'f'].includes(t)) return false;
+  }
+  return v;
+}, z.boolean());
+
+const PydanticFloatNumber = z.preprocess((v) => {
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) return Number(t);
+  }
+  return v;
+}, z.number().finite());
+
+const PydanticIntNumber = z.preprocess((v) => {
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (/^[+-]?\d+$/.test(t)) return Number(t);
+    const m = /^([+-]?\d+)\.0+$/.exec(t);
+    if (m) return Number(m[1]);
+  }
+  return v;
+}, z.number().int());
+
+const RecurringTxItemSchema = z.object({
+  amount: PydanticFloatNumber.refine((v) => v > 0 && !Number.isNaN(v), 'Input should be greater than 0'),
+  tx_type: z.enum(['expense', 'income', 'transfer']).default('expense'),
+  happened_at: z.string().nullable().optional(),
+  note: z.string().nullable().optional(),
+  category: z.string().nullable().optional(),
+  account: z.string().nullable().optional(),
+  tags: z.array(z.string()).nullable().optional(),
+  tag_ids: z.array(z.string()).nullable().optional(),
+  currency: z.string().nullable().optional(),
+  category_id: z.string().nullable().optional(),
+  account_id: z.string().nullable().optional(),
+  from_account_id: z.string().nullable().optional(),
+  to_account_id: z.string().nullable().optional(),
+  from_account: z.string().nullable().optional(),
+  to_account: z.string().nullable().optional(),
+  native_amount: z.union([
+    PydanticFloatNumber.refine((v) => v > 0, 'Input should be greater than 0'),
+    z.null(),
+  ]).optional(),
+  exclude_from_stats: PydanticStrictBool.default(false),
+  exclude_from_budget: PydanticStrictBool.default(false),
+  attachments: z.array(z.string()).nullable().optional(),
+}).strict();
+
+const RecurringDataSchema = z.object({
+  name: z.string().min(1).max(255),
+  transaction: RecurringTxItemSchema,
+  frequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']),
+  interval: PydanticIntNumber.refine((v) => v >= 1 && v <= 365, 'Input should be between 1 and 365').default(1),
+  starts_at: z.string(),
+  time_zone: z.string(),
+  day_of_month: PydanticIntNumber.refine((v) => v >= 1 && v <= 31, 'Input should be between 1 and 31').nullable().optional(),
+  day_of_week: PydanticIntNumber.refine((v) => v >= 1 && v <= 7, 'Input should be between 1 and 7').nullable().optional(),
+  month_of_year: PydanticIntNumber.refine((v) => v >= 1 && v <= 12, 'Input should be between 1 and 12').nullable().optional(),
+  ends_at: z.string().nullable().optional(),
+  enabled: PydanticStrictBool.default(true),
+  allow_backfill: PydanticStrictBool.default(false),
+  dst_policy: z.enum(['skip', 'first', 'second']).default('skip'),
+}).strict();
 
 const RuleChangeSchema = z.object({
   action: z.enum(['create', 'update', 'pause', 'resume', 'delete']),
-  data: z.unknown().nullable().optional(),
+  data: RecurringDataSchema.nullable().optional(),
   // 旧 MCP 写入的规则 ID 不是 UUID 格式 —— 上游 REST 路由也不校验 uuid，
   // 只要求非空；宽松为普通字符串
   record_id: z.string().uuid().nullable().optional(),
-  expected_revision: z.number().int().min(1).nullable().optional(),
+  expected_revision: PydanticIntNumber.refine((v) => v >= 1, 'Input should be greater than or equal to 1').nullable().optional(),
   client_id: z.string().uuid().nullable().optional(),
-  confirm: z.boolean().default(false),
-  migrate: z.boolean().default(false),
-  automatic: z.boolean().default(false),
-  consumed_through: z.string().nullable().optional(),
-  last_generated_date: z.string().nullable().optional(),
-  distinct: z.boolean().default(false),
+  confirm: PydanticStrictBool.default(false),
+  migrate: PydanticStrictBool.default(false),
+  automatic: PydanticStrictBool.default(false),
+  consumed_through: z.string().refine(isValidPydanticDateString, 'Input should be a valid date').nullable().optional(),
+  last_generated_date: z.string().refine(isValidPydanticDateString, 'Input should be a valid date').nullable().optional(),
+  distinct: PydanticStrictBool.default(false),
   local_transactions: z.array(LocalOccurrenceSchema).max(50000).default([]),
   reviewed_mapping: z.string().nullable().optional(),
 });
@@ -266,10 +342,14 @@ recurringRouter.post(
       }
       return c.json(result);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
       const status = (err as { status?: number }).status;
-      const resolved = status ?? errorStatus(message);
-      return httpError(c, resolved as ContentfulStatusCode, message);
+      if (status) {
+        return httpError(c, status as ContentfulStatusCode, err instanceof Error ? err.message : String(err));
+      }
+      if (err instanceof ValueError) {
+        return httpError(c, errorStatus(err.message) as ContentfulStatusCode, err.message);
+      }
+      return httpError(c, 500, 'Internal server error');
     }
   }
 );

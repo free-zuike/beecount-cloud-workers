@@ -6,6 +6,7 @@
  * - link/unlink/list_transaction_sources锛氭潵婧愬紩鐢ㄧ鐞嗭紙淇濈暀鏈熶簰鏂ワ級
  *
  * 渚濊禆 capability_tools锛坮equire_ledger/run_write/get_account_balances锛夈€? * operations锛堝啓璁″垝锛夈€乼ransaction_service锛坧repare_transaction锛夈€? */
+import { ValueError } from '../lib/value-error';
 import { uuid4, revision, parseDateBoundary } from './query-context';
 import { requireLedger, runWrite, getAccountBalances } from './capability-tools';
 import { findOperation } from './operations';
@@ -121,10 +122,10 @@ export async function loadRecord(
   opts: { kind?: string; write?: boolean } = {},
 ): Promise<[MCPStateRow, LedgerInfo]> {
   const row = await c.db.prepare('SELECT * FROM mcp_state_records WHERE id = ?').bind(recordId).first<MCPStateRow>();
-  if (!row || (opts.kind && row.kind !== opts.kind)) throw new Error('Record not found');
+  if (!row || (opts.kind && row.kind !== opts.kind)) throw new ValueError('Record not found');
   const ledger = await c.db.prepare('SELECT id, user_id, external_id, name, currency FROM ledgers WHERE id = ?')
     .bind(row.ledger_id).first<LedgerInfo>();
-  if (!ledger) throw new Error('Record not found');
+  if (!ledger) throw new ValueError('Record not found');
   await requireLedger(c, ledger.external_id, { write: opts.write });
   return [row, ledger];
 }
@@ -152,10 +153,10 @@ export async function saveRecord(
   if (opts.record_id) {
     const [row] = await loadRecord(c, opts.record_id, { kind: opts.kind, write: true });
     if (row.ledger_id !== ledger.id || opts.expected_revision === undefined || opts.expected_revision === null) {
-      throw new Error('Updates require the matching ledger and expected_revision');
+      throw new ValueError('Updates require the matching ledger and expected_revision');
     }
     if (opts.kind === 'import_plan' && (row.user_id !== userId || ['executing', 'completed', 'undone'].includes(row.status))) {
-      throw new Error('An executing/completed import plan cannot be edited; create a new preview');
+      throw new ValueError('An executing/completed import plan cannot be edited; create a new preview');
     }
     const before = recordOut(row);
     // 对齐上游：executing 状态的周期规则不能被普通更新覆盖（有 5 分钟租约保护）
@@ -165,7 +166,7 @@ export async function saveRecord(
       `UPDATE mcp_state_records SET data_json = ?, status = ?, revision = revision + 1, updated_at = ?, next_due_at = ?
        WHERE id = ? AND revision = ?${executingGuard}`
     ).bind(JSON.stringify(opts.data), opts.status ?? row.status, now, opts.next_due_at ?? null, opts.record_id, opts.expected_revision).run();
-    if (updated.meta.changes === 0) throw new Error('REVISION_CONFLICT: workflow record changed');
+    if (updated.meta.changes === 0) throw new ValueError('REVISION_CONFLICT: workflow record changed');
     const afterRow = await db.prepare('SELECT * FROM mcp_state_records WHERE id = ?').bind(opts.record_id).first<MCPStateRow>();
     await db.prepare(
       `INSERT INTO audit_logs (user_id, ledger_id, action, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)`
@@ -263,7 +264,7 @@ async function linkSource(
 ): Promise<Record<string, unknown>> {
   const tx = await db.prepare('SELECT 1 FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
     .bind(ledger.id, syncId).first();
-  if (!tx) throw new Error('Source target transaction not found');
+  if (!tx) throw new ValueError('Source target transaction not found');
   const existing = await db.prepare(
     'SELECT * FROM mcp_source_references WHERE ledger_id = ? AND source_system = ? AND source_id = ?'
   ).bind(ledger.id, source.source_system, source.source_id).first<MCPSourceRow>();
@@ -277,7 +278,7 @@ async function linkSource(
       return sourceOut({ ...existing, tx_sync_id: syncId, metadata_json: JSON.stringify(cleared) });
     }
     if (existing.tx_sync_id !== syncId) {
-      throw new Error('SOURCE_CONFLICT: external identity already belongs to another transaction');
+      throw new ValueError('SOURCE_CONFLICT: external identity already belongs to another transaction');
     }
     return sourceOut(existing);
   }
@@ -304,7 +305,7 @@ export async function linkTransactionSource(
     return await linkSource(c.db, c.userId, ledger, args.sync_id, args.source);
   } catch (err: unknown) {
     if (isUniqueViolation(err)) {
-      throw new Error('SOURCE_CONFLICT: source was linked concurrently; read it before retrying');
+      throw new ValueError('SOURCE_CONFLICT: source was linked concurrently; read it before retrying');
     }
     throw err;
   }
@@ -328,7 +329,7 @@ export async function previewImport(
   const { db, userId } = c;
   const timeZone = args.time_zone ?? null;
   if (!args.candidates || args.candidates.length < 1 || args.candidates.length > 200) {
-    throw new Error('Import previews accept 1..200 candidates; split larger source files into plans');
+    throw new ValueError('Import previews accept 1..200 candidates; split larger source files into plans');
   }
   // 对齐上游 ImportCandidate/SourceInput：action 枚举、sources ≤ 20、字段长度与 sha256 定长
   for (const [i, candidate] of args.candidates.entries()) {
@@ -436,7 +437,7 @@ export async function previewImport(
   }
 
   if (await revision(db, [ledger.id], ledger.user_id) !== baseRevision) {
-    throw new Error('REVISION_CONFLICT: data changed during preview; retry preview');
+    throw new ValueError('REVISION_CONFLICT: data changed during preview; retry preview');
   }
   const ready = errors.length === 0 && !preview.some(item => item.status === 'review_required');
   const data: Record<string, unknown> = {
@@ -468,11 +469,11 @@ export async function executeImportPlan(
   // 对齐上游 execute_import_plan：未确认时回 status + plan_id（第 22 批误删 plan_id，此处修正）
   if (!args.confirm) return { status: 'confirmation_required', plan_id: planId };
   const [row, ledger] = await loadRecord(c, planId, { kind: 'import_plan', write: true });
-  if (row.user_id !== userId) throw new Error('Only the preview creator can execute its import operation');
-  if (row.revision !== expectedRevision) throw new Error('REVISION_CONFLICT: import plan version changed');
+  if (row.user_id !== userId) throw new ValueError('Only the preview creator can execute its import operation');
+  if (row.revision !== expectedRevision) throw new ValueError('REVISION_CONFLICT: import plan version changed');
   const data = row.data_json ? JSON.parse(row.data_json) as Record<string, unknown> : {};
-  if (!data.ready) throw new Error('Import plan contains unresolved errors or similar transactions');
-  if (row.status === 'undone') throw new Error('Import plan was undone; create a new preview');
+  if (!data.ready) throw new ValueError('Import plan contains unresolved errors or similar transactions');
+  if (row.status === 'undone') throw new ValueError('Import plan was undone; create a new preview');
 
   const operation = await findOperation(db, {
     user_id: userId,
@@ -482,7 +483,7 @@ export async function executeImportPlan(
     ledger_id: ledger.id,
   });
   if (!operation && await revision(db, [ledger.id], ledger.user_id) !== data.base_revision) {
-    throw new Error('REVISION_CONFLICT: ledger changed after preview; refresh the plan');
+    throw new ValueError('REVISION_CONFLICT: ledger changed after preview; refresh the plan');
   }
   // 棰勭暀鏉ユ簮锛圲NIQUE 绾︽潫闃插苟鍙戞挒鍗曪級
   try {
@@ -498,7 +499,7 @@ export async function executeImportPlan(
           const sameReservation = metadata.import_plan_id === planId;
           const sameTarget = item.existing_sync_id === reference.tx_sync_id;
           if (!sameReservation && !sameTarget) {
-            throw new Error('SOURCE_CONFLICT: external identity changed after preview');
+            throw new ValueError('SOURCE_CONFLICT: external identity changed after preview');
           }
         } else if (item.status === 'ready') {
           const id = uuid4();
@@ -517,7 +518,7 @@ export async function executeImportPlan(
     ).bind(nowIso(), planId).run();
   } catch (err: unknown) {
     if (isUniqueViolation(err)) {
-      throw new Error('SOURCE_CONFLICT: another import reserved this source; refresh preview');
+      throw new ValueError('SOURCE_CONFLICT: another import reserved this source; refresh preview');
     }
     throw err;
   }
@@ -556,7 +557,7 @@ export async function executeImportPlan(
   const createdRevisions: Record<string, number> = {};
   const [row2] = await loadRecord(c, planId, { kind: 'import_plan', write: true });
   if (row2.revision !== expectedRevision) {
-    throw new Error('REVISION_CONFLICT: plan changed while executing; operation is retained');
+    throw new ValueError('REVISION_CONFLICT: plan changed while executing; operation is retained');
   }
   for (const item of items) {
     const createdSyncId = item.index !== undefined && createdMap.has(item.index as number)
@@ -588,9 +589,9 @@ export async function undoImportPlan(
   const expectedRevision = args.expected_revision ?? 0;
   if (!args.confirm) return { status: 'confirmation_required' };
   const [row, ledger] = await loadRecord(c, planId, { kind: 'import_plan', write: true });
-  if (row.user_id !== userId) throw new Error('Only the import creator can undo its operation');
+  if (row.user_id !== userId) throw new ValueError('Only the import creator can undo its operation');
   if (row.revision !== expectedRevision || !['completed', 'undone'].includes(row.status)) {
-    throw new Error('Plan version/status does not permit undo');
+    throw new ValueError('Plan version/status does not permit undo');
   }
   const data = row.data_json ? JSON.parse(row.data_json) as Record<string, unknown> : {};
   if (row.status === 'undone') return { status: 'undone', plan_id: planId };
@@ -634,7 +635,7 @@ export async function reconcileAccount(
   c: McpContext,
   args: { ledger_id: string; account_id: string; at: string; actual_balance: number; time_zone?: string | null },
 ): Promise<Record<string, unknown>> {
-  if (!Number.isFinite(args.actual_balance)) throw new Error('actual_balance must be finite');
+  if (!Number.isFinite(args.actual_balance)) throw new ValueError('actual_balance must be finite');
   const ledger = await requireLedger(c, args.ledger_id);
   const owner = ledger.user_id;
   const ownerLedgers = (await listLiveLedgers(c.db, c.userId)).filter(l => l.user_id === owner);
@@ -643,7 +644,7 @@ export async function reconcileAccount(
   const matches = (balances.accounts as Array<Record<string, unknown>>).filter(
     item => item.account_id === args.account_id && item.owner_user_id === owner,
   );
-  if (matches.length !== 1) throw new Error('Account not found');
+  if (matches.length !== 1) throw new ValueError('Account not found');
   const account = matches[0];
   const placeholders = ownerLedgers.map(() => '?').join(',');
   const unassigned = await c.db.prepare(
@@ -684,7 +685,7 @@ export async function saveReconciliationCheckpoint(
   if (args.coverage_from
     && parseDateBoundary(args.coverage_from, { timeZone: args.time_zone ?? undefined }).getTime()
       >= parseDateBoundary(args.at, { end: true, timeZone: args.time_zone ?? undefined }).getTime()) {
-    throw new Error('coverage_from must precede the checkpoint end');
+    throw new ValueError('coverage_from must precede the checkpoint end');
   }
   const ledger = await requireLedger(c, args.ledger_id, { write: true });
   return saveRecord(c, ledger, {
@@ -701,9 +702,9 @@ export async function unlinkTransactionSource(
   if (!args.confirm) return { status: 'confirmation_required' };
   const ledger = await requireLedger(c, args.ledger_id, { write: true });
   const reference = await c.db.prepare('SELECT * FROM mcp_source_references WHERE id = ?').bind(args.reference_id).first<MCPSourceRow>();
-  if (!reference || reference.ledger_id !== ledger.id) throw new Error('Source reference not found');
+  if (!reference || reference.ledger_id !== ledger.id) throw new ValueError('Source reference not found');
   const metadata = reference.metadata_json ? JSON.parse(reference.metadata_json) as Record<string, unknown> : {};
-  if (metadata._reserved) throw new Error('Source belongs to an unfinished import; resume that operation first');
+  if (metadata._reserved) throw new ValueError('Source belongs to an unfinished import; resume that operation first');
   await c.db.prepare(
     `INSERT INTO audit_logs (user_id, ledger_id, action, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)`
   ).bind(c.userId, ledger.id, 'mcp_source_unlink', JSON.stringify({ reference_id: args.reference_id, before: sourceOut(reference) }), nowIso()).run();

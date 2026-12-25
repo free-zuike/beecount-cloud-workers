@@ -27,6 +27,7 @@ import { insertAuditRecord } from '../lib/audit';
 import { idempotencyMiddleware } from '../lib/idempotency';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
 import { apiValidator } from '../lib/api-validator';
+import { isValidPydanticDatetimeString } from '../lib/datetime';
 import { toPydanticUtcIso } from '../lib/datetime';
 
 // ===========================
@@ -199,7 +200,7 @@ const BatchTransactionCreateSchema = z.object({
   transactions: z.array(z.object({
     tx_type: z.string().default('expense'),
     amount: z.number(),
-    happened_at: z.string().or(z.date()),
+    happened_at: z.string().refine(isValidPydanticDatetimeString, 'Input should be a valid datetime').or(z.date()),
     note: z.string().nullable().optional(),
     category_name: z.string().nullable().optional(),
     category_kind: z.string().nullable().optional(),

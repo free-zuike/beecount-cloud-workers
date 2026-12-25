@@ -37,6 +37,7 @@ import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
+import { zodIssuesToPydantic } from '../lib/api-validator';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 
@@ -129,11 +130,7 @@ const ImportExecuteSchema = z.object({
 function importJsonValidator<T extends z.ZodTypeAny>(schema: T) {
   return zValidator('json', schema, (result, c) => {
     if (result.success) return;
-    return validationError(c, result.error.issues.map(issue => ({
-      type: 'value_error',
-      loc: ['body', ...issue.path.map(p => String(p))],
-      msg: issue.message,
-    })));
+    return validationError(c, zodIssuesToPydantic(result.error.issues, 'body') as any);
   });
 }
 
@@ -187,11 +184,11 @@ async function importTargetLedgerAccessible(
   const row = await db
     .prepare(
       `SELECT l.id FROM ledgers l
-       WHERE l.external_id = ?
-         AND (l.user_id = ? OR l.id IN (SELECT ledger_id FROM ledger_members WHERE user_id = ?))
+       JOIN ledger_members lm ON l.id = lm.ledger_id
+       WHERE l.external_id = ? AND lm.user_id = ?
        LIMIT 1`
     )
-    .bind(ledgerExternalId, userId, userId)
+    .bind(ledgerExternalId, userId)
     .first();
   return Boolean(row);
 }
@@ -803,8 +800,8 @@ importRouter.post('/:token/execute', async (c) => {
 
   // Validate ledger access（支持所有者 + 共享成员）
   const ledger = await db
-    .prepare('SELECT l.id, l.external_id, l.user_id, l.currency FROM ledgers l WHERE l.external_id = ? AND (l.user_id = ? OR l.id IN (SELECT ledger_id FROM ledger_members WHERE user_id = ?))')
-    .bind(targetLedgerId, userId, userId)
+    .prepare('SELECT l.id, l.external_id, l.user_id, l.currency FROM ledgers l JOIN ledger_members lm ON l.id = lm.ledger_id WHERE l.external_id = ? AND lm.user_id = ?')
+    .bind(targetLedgerId, userId)
     .first<{ id: string; external_id: string; user_id: string; currency: string | null }>();
 
   if (!ledger) {

@@ -79,6 +79,7 @@ describe('票据墙 GET /read/workspace/attachments（对齐 #129）', () => {
       VALUES ('u1', 'gal@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
       INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
       VALUES ('lg1', 'lg1', 'u1', '票据账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at)
       VALUES ('f1', 'lg1', 'u1', 'sha1', 100, 'image/jpeg', 'receipt.jpg', 'attachments/lg1/f1_receipt.jpg', 'transaction', '2026-01-01T00:00:00Z');
       INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note, category_sync_id, category_name, account_sync_id, attachments_json)
@@ -149,6 +150,7 @@ describe('票据墙 GET /read/workspace/attachments（对齐 #129）', () => {
       VALUES ('u1', 'gal3@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
       INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
       VALUES ('lg1', 'lg1', 'u1', '票据账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
       INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at)
       VALUES ('f1', 'lg1', 'u1', 'sha1', 100, 'image/jpeg', 'receipt.jpg', 'attachments/lg1/f1_receipt.jpg', 'transaction', '2026-01-01T00:00:00Z');
       INSERT INTO read_tx_projection (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note, category_sync_id, category_name, account_sync_id, attachments_json)
@@ -179,6 +181,7 @@ describe('票据墙 GET /read/workspace/attachments（对齐 #129）', () => {
       VALUES ('u1', 'gal4@x.com', 'x', 0, 1, '2026-01-01T00:00:00Z');
       INSERT INTO ledgers (id, external_id, user_id, name, currency, created_at)
       VALUES ('lg1', 'lg1', 'u1', '票据账本', 'CNY', '2026-01-01T00:00:00Z');
+      INSERT INTO ledger_members (ledger_id, user_id, role) VALUES ('lg1', 'u1', 'owner');
     `);
     const badAtt = JSON.stringify([
       { fileName: '100%_receipt.jpg' },

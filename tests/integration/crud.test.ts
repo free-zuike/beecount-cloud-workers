@@ -20,7 +20,7 @@ describe('CRUD - Transactions', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         ledger_id: ledgerId,
         tx_type: 'expense',
         amount: 30.00,
@@ -45,7 +45,7 @@ describe('CRUD - Transactions', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         ledger_id: ledgerId,
         tx_type: 'expense',
         amount: 25.00,
@@ -62,7 +62,7 @@ describe('CRUD - Transactions', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         amount: 35.00,
         note: '已更新',
       }),
@@ -78,7 +78,7 @@ describe('CRUD - Transactions', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         ledger_id: ledgerId,
         tx_type: 'expense',
         amount: 15.00,
@@ -110,7 +110,7 @@ describe('CRUD - Accounts', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '测试银行账户',
         account_type: 'debit',
         currency: 'CNY',
@@ -130,7 +130,7 @@ describe('CRUD - Accounts', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '待更新账户',
         account_type: 'debit',
       }),
@@ -144,7 +144,7 @@ describe('CRUD - Accounts', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '已更新账户',
         account_type: 'credit',
       }),
@@ -160,7 +160,7 @@ describe('CRUD - Accounts', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '更新前账户',
         account_type: 'debit',
         currency: 'CNY',
@@ -177,7 +177,7 @@ describe('CRUD - Accounts', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '更新后账户',
         account_type: 'credit_card',
         initial_balance: 50,
@@ -208,7 +208,7 @@ describe('CRUD - Accounts', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '待删除账户',
         account_type: 'debit',
       }),
@@ -237,7 +237,7 @@ describe('CRUD - Categories', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: 'CRUD测试分类',
         kind: 'expense',
         level: 1,
@@ -258,7 +258,7 @@ describe('CRUD - Categories', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '待更新分类',
         kind: 'expense',
       }),
@@ -272,7 +272,7 @@ describe('CRUD - Categories', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '已更新分类',
         icon: '🔥',
       }),
@@ -288,7 +288,7 @@ describe('CRUD - Categories', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '待删除分类',
         kind: 'expense',
       }),
@@ -317,7 +317,7 @@ describe('CRUD - Tags', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '测试标签',
         color: '#FF5722',
       }),
@@ -335,7 +335,7 @@ describe('CRUD - Tags', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '待更新标签',
       }),
     });
@@ -348,7 +348,7 @@ describe('CRUD - Tags', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '已更新标签',
         color: '#4CAF50',
       }),
@@ -364,7 +364,7 @@ describe('CRUD - Tags', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '待删除标签',
       }),
     });
@@ -392,7 +392,7 @@ describe('CRUD - Budgets', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         type: 'total',
         amount: 5000,
         period: 'monthly',
@@ -413,7 +413,7 @@ describe('CRUD - Budgets', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         type: 'total',
         amount: 3000,
         period: 'monthly',
@@ -430,7 +430,7 @@ describe('CRUD - Budgets', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         amount: 4000,
         period: 'weekly',
       }),
@@ -446,7 +446,7 @@ describe('CRUD - Budgets', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         type: 'total',
         amount: 2000,
         period: 'monthly',
@@ -478,7 +478,7 @@ describe('CRUD - Ledger', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         ledger_name: '新账本',
         currency: 'USD',
       }),
@@ -497,7 +497,7 @@ describe('CRUD - Ledger', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         ledger_name: '更新后的账本',
         currency: 'USD',
       }),
@@ -515,7 +515,7 @@ describe('CRUD - Projection verification', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         ledger_id: ledgerId,
         tx_type: 'expense',
         amount: 42.00,
@@ -546,7 +546,7 @@ describe('CRUD - Projection verification', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ base_change_id: 0,
         name: '投影验证账户',
         account_type: 'debit',
         initial_balance: 10000,

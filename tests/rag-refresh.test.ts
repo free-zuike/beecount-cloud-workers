@@ -158,9 +158,12 @@ describe('DocsRefreshService', () => {
   it('statusValue exposes RagIndexStatus shape used by frontend', async () => {
     const service = new DocsRefreshService(makeEnv(), () => Promise.reject(new Error('no remote')));
     const status = await service.refresh(); // refresh 失败 → last_error
-    expect(status.source).toBe('none');
+    expect(status.source).toBe('bundled-image');
     expect(status.last_error).toBeDefined();
-    expect(status.languages).toEqual({});
+    expect(status.languages).toEqual({
+      zh: { build_time: null, chunk_count: 0, dim: 0 },
+      en: { build_time: null, chunk_count: 0, dim: 0 },
+    });
     // 失败且拿不到远端 hash → is_latest 保持 null（对齐原版）
     expect(status.is_latest).toBeNull();
   });

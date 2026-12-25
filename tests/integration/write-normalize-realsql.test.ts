@@ -34,7 +34,7 @@ async function createTx(body: Record<string, unknown>) {
   const res = await app.request('/api/v1/write/ledgers/ledger-1/transactions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'test-device' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ base_change_id: 0, ...body }),
   }, { DB: db });
   const json = await res.json() as { entity_id?: string; error?: string };
   expect(res.status).toBe(200);
@@ -98,7 +98,7 @@ describe('writeRouter 交易账户字段规范化（真实 SQLite）', () => {
     const res = await app.request('/api/v1/write/ledgers/ledger-1/accounts/acc-cash', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'test-device' },
-      body: JSON.stringify({ name: '现金钱包' }),
+      body: JSON.stringify({ base_change_id: 0, name: '现金钱包' }),
     }, { DB: db });
     expect(res.status).toBe(200);
 

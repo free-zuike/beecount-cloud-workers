@@ -6,6 +6,7 @@
  * 未交接的流水仍由 App 上传，Cloud 接管后续生成。
  */
 
+import { ValueError } from '../lib/value-error';
 import { createHash, createHmac } from 'node:crypto';
 
 export const RECURRING_SOURCE_PREFIX = 'beecount.recurring.';
@@ -145,7 +146,7 @@ export async function localPeriods(
     byId.set(item.sync_id, item.date);
   }
   if (byId.size !== items.length) {
-    throw new Error('HISTORY_CONFLICT: duplicate transaction identities in local history');
+    throw new ValueError('HISTORY_CONFLICT: duplicate transaction identities in local history');
   }
   const counts = new Map<string, number>();
   for (const day of byId.values()) counts.set(day, (counts.get(day) ?? 0) + 1);
@@ -166,14 +167,14 @@ export async function localPeriods(
       continue;
     }
     if (matches.size !== 1 || (counts.get(day) ?? 0) !== 1) {
-      throw new Error('HISTORY_CONFLICT: several transactions share this date');
+      throw new ValueError('HISTORY_CONFLICT: several transactions share this date');
     }
     const already = await db
       .prepare('SELECT sync_id FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
       .bind(ledger.id, sid)
       .first();
     if (already) {
-      throw new Error('Already synchronized copies for the same period must be reviewed in the ledger');
+      throw new ValueError('Already synchronized copies for the same period must be reviewed in the ledger');
     }
     mappings[sid] = [...matches][0];
   }

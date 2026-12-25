@@ -45,7 +45,7 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
     const res = await app.request('/api/v1/write/ledgers/ledger-1/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '早餐', kind: 'expense', parent_name: '餐饮' }),
+      body: JSON.stringify({ base_change_id: 0, name: '早餐', kind: 'expense', parent_name: '餐饮' }),
     }, { DB: db });
     expect(res.status).toBe(200);
     const body = await res.json() as { entity_id: string };
@@ -56,7 +56,7 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
     const res = await app.request('/api/v1/write/ledgers/ledger-1/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '工资', kind: 'income', parent_name: '餐饮' }),
+      body: JSON.stringify({ base_change_id: 0, name: '工资', kind: 'income', parent_name: '餐饮' }),
     }, { DB: db });
     expect(res.status).toBe(200);
     const body = await res.json() as { entity_id: string };
@@ -67,7 +67,7 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
     const child = await app.request('/api/v1/write/ledgers/ledger-1/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '早餐', kind: 'expense', parent_name: '餐饮' }),
+      body: JSON.stringify({ base_change_id: 0, name: '早餐', kind: 'expense', parent_name: '餐饮' }),
     }, { DB: db });
     const childId = (await child.json() as { entity_id: string }).entity_id;
     await db.prepare(
@@ -77,7 +77,7 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
     const rename = await app.request('/api/v1/write/ledgers/ledger-1/categories/cat-food', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '伙食' }),
+      body: JSON.stringify({ base_change_id: 0, name: '伙食' }),
     }, { DB: db });
     expect(rename.status).toBe(200);
 
@@ -90,13 +90,13 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
     await app.request('/api/v1/write/ledgers/ledger-1/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '早餐', kind: 'expense', parent_name: '餐饮' }),
+      body: JSON.stringify({ base_change_id: 0, name: '早餐', kind: 'expense', parent_name: '餐饮' }),
     }, { DB: db });
 
     const del = await app.request('/api/v1/write/ledgers/ledger-1/categories/cat-food', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ base_change_id: 0,}),
     }, { DB: db });
     // 对齐上游 delete_category：ValueError → HTTPException(400)
     expect(del.status).toBe(400);
@@ -104,7 +104,7 @@ describe('分类父级稳定关联（真实 SQLite，0758b41 等价）', () => {
     const kindChange = await app.request('/api/v1/write/ledgers/ledger-1/categories/cat-food', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'income' }),
+      body: JSON.stringify({ base_change_id: 0, kind: 'income' }),
     }, { DB: db });
     expect(kindChange.status).toBe(400);
   });

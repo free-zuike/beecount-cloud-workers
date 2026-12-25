@@ -9,6 +9,7 @@
  */
 
 import { DocsIndex, normalizeLang, type RetrievedChunk } from './rag-index';
+import { toPythonUtcIso } from '../lib/datetime';
 
 const INDEX_FILES = ['docs-index.zh.sqlite', 'docs-index.en.sqlite'];
 const R2_PREFIX = 'beecount/rag-index/';
@@ -75,7 +76,7 @@ interface ActiveIndexes {
 }
 
 function nowIso(): string {
-  return new Date().toISOString();
+  return toPythonUtcIso(new Date()) as string;
 }
 
 export class DocsRefreshService {
@@ -88,10 +89,13 @@ export class DocsRefreshService {
     this.env = env;
     this.fetchOverride = fetchOverride ?? null;
     this.status = {
-      source: 'none',
+      source: 'bundled-image',
       corpus_hash: null,
-      embedding_model: env.EMBEDDING_MODEL || null,
-      languages: {},
+      embedding_model: env.EMBEDDING_MODEL || 'BAAI/bge-m3',
+      languages: {
+        zh: { build_time: null, chunk_count: 0, dim: 0 },
+        en: { build_time: null, chunk_count: 0, dim: 0 },
+      },
       last_checked_at: null,
       last_updated_at: null,
       last_error: null,
@@ -122,7 +126,12 @@ export class DocsRefreshService {
   }
 
   statusValue(): RagIndexStatus {
-    return { ...this.status, languages: { ...this.status.languages } };
+    return {
+      ...this.status,
+      languages: Object.fromEntries(
+        Object.entries(this.status.languages).map(([k, v]) => [k, { ...v }]),
+      ),
+    };
   }
 
   /** 按 locale 取当前活跃索引（zh/zh-CN/zh-TW → zh；其它 → en）。 */
@@ -261,7 +270,7 @@ export class DocsRefreshService {
     return {
       source,
       corpus_hash: corpusHash,
-      embedding_model: this.env.EMBEDDING_MODEL || null,
+      embedding_model: this.env.EMBEDDING_MODEL || 'BAAI/bge-m3',
       languages,
       last_checked_at: checkedAt,
       last_updated_at: updatedAt,

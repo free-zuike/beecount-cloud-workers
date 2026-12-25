@@ -25,7 +25,7 @@
  *
  * @module routes/write
  */
-import { toPydanticUtcIso } from '../lib/datetime';
+import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 
 import { Hono } from 'hono';
 
@@ -330,16 +330,12 @@ function normalizeTxTags(raw: unknown): string | null {
 
 /** Python _to_iso8601：naive 视作 UTC，输出 +00:00 ISO。无效字符串回退当前时间。 */
 function toIso8601(raw: unknown): string {
-  if (raw instanceof Date) return toUtcIso(raw);
+  if (raw instanceof Date) return toPythonUtcIso(raw) as string;
   if (typeof raw === 'string' && raw.trim()) {
-    let value = raw.trim();
-    if (value.endsWith('Z')) value = value.slice(0, -1) + '+00:00';
-    // 单个数字时区、无时区按 UTC
-    if (!/[zZ]$/.test(value) && !/[+-]\d{2}:?\d{2}$/.test(value)) value += 'Z';
-    const d = new Date(value);
-    if (!Number.isNaN(d.getTime())) return toUtcIso(d);
+    const value = raw.trim();
+    if (isValidPydanticDatetimeString(value)) return toPythonUtcIso(value) as string;
   }
-  return toUtcIso(new Date());
+  return toPythonUtcIso(new Date()) as string;
 }
 
 /** Python json.dumps(sort_keys=True, ensure_ascii=False) 默认分隔符 (", ", ": ") */
@@ -585,7 +581,7 @@ const WriteLedgerCreateSchema = z.object({
 
 /** 更新账本元信息请求 */
 const WriteLedgerMetaUpdateSchema = z.object({
-  base_change_id: z.number().int().min(0).default(0),
+  base_change_id: z.number().int().min(0),
   ledger_name: z.string().min(1).max(255).nullable().optional(),
   currency: z.string().min(1).max(16).nullable().optional(),
   month_start_day: z.number().int().min(1).max(28).nullable().optional(),
@@ -593,7 +589,7 @@ const WriteLedgerMetaUpdateSchema = z.object({
 
 /** 基础写请求（包含 base_change_id） */
 const WriteBaseSchema = z.object({
-  base_change_id: z.number().int().min(0).default(0),
+  base_change_id: z.number().int().min(0),
   request_id: z.string().max(128).optional(),
 });
 
@@ -607,7 +603,7 @@ const WriteTransactionCreateSchema = WriteBaseSchema.extend({
   ledger_id: z.string().optional(),
   tx_type: z.enum(['expense', 'income', 'transfer']).default('expense'),
   amount: z.number(),
-  happened_at: z.string().or(z.date()),
+  happened_at: z.string().refine(isValidPydanticDatetimeString, 'Input should be a valid datetime').or(z.date()),
   note: z.string().nullable().optional(),
   category_name: z.string().nullable().optional(),
   category_kind: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
@@ -633,7 +629,7 @@ const WriteTransactionCreateSchema = WriteBaseSchema.extend({
 const WriteTransactionUpdateSchema = WriteBaseSchema.extend({
   tx_type: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
   amount: z.number().nullable().optional(),
-  happened_at: z.string().or(z.date()).nullable().optional(),
+  happened_at: z.string().refine(isValidPydanticDatetimeString, 'Input should be a valid datetime').or(z.date()).nullable().optional(),
   note: z.string().nullable().optional(),
   category_name: z.string().nullable().optional(),
   category_kind: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
@@ -1532,7 +1528,7 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteA
 // DELETE /write/accounts/:id - 删除账户
 // ---------------------------------------------------------------------------
 
-writeRouter.delete('/ledgers/:ledgerId/accounts/:id', zValidator('json', WriteBaseSchema), async (c) => {
+writeRouter.delete('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteBaseSchema), async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');

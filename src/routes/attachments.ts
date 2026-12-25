@@ -78,13 +78,8 @@ async function canAccessAttachment(
   }
 
   const access = await db
-    .prepare(
-      `SELECT l.id FROM ledgers l
-       WHERE l.id = ? AND (l.user_id = ? OR EXISTS (
-         SELECT 1 FROM ledger_members lm WHERE lm.ledger_id = l.id AND lm.user_id = ?
-       )) LIMIT 1`
-    )
-    .bind(row.ledger_id, userId, userId)
+    .prepare('SELECT 1 AS ok FROM ledger_members WHERE ledger_id = ? AND user_id = ? LIMIT 1')
+    .bind(row.ledger_id, userId)
     .first();
   return Boolean(access);
 }

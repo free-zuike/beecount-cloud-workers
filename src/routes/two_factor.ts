@@ -37,6 +37,7 @@ function nowUtc(): string {
 
 import * as OTPAuth from 'otpauth';
 import { httpError, validationError } from '../lib/http-error';
+import { zodIssuesToPydantic } from '../lib/api-validator';
 
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = '';
@@ -277,11 +278,7 @@ const TwoFARegenerateSchema = z.object({
 function twoFAJsonValidator<T extends z.ZodTypeAny>(schema: T) {
   return zValidator('json', schema, (result, c) => {
     if (result.success) return;
-    return validationError(c, result.error.issues.map(issue => ({
-      type: 'value_error',
-      loc: ['body', ...issue.path.map(p => String(p))],
-      msg: issue.message,
-    })));
+    return validationError(c, zodIssuesToPydantic(result.error.issues, 'body') as any);
   });
 }
 

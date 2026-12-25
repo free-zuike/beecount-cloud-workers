@@ -7,6 +7,7 @@
  *
  * 统一复用生产 write 路由（selfCall）+ 持久化操作计划（operations.ts）。
  */
+import { ValueError } from '../lib/value-error';
 import { executeOperation, getOperation as opsGetOperation, listOperations as opsListOperations } from './operations';
 import { saveOperation } from './operations';
 import { encodeCursor, decodeCursor, fingerprint, uuid4, parseDateBoundary, revision as calcRevision } from './query-context';
@@ -24,16 +25,16 @@ export async function requireLedger(
 ): Promise<LedgerInfo> {
   const { db, userId } = c;
   const ledgers = await listLiveLedgers(db, userId, ledgerId);
-  if (ledgers.length === 0) throw new Error('Ledger not found');
+  if (ledgers.length === 0) throw new ValueError('Ledger not found');
   // 对齐上游 require_ledger：同一 external_id 命中多个账本时报错，不静默取第一个
-  if (ledgers.length > 1) throw new Error('Ambiguous ledger identifier');
+  if (ledgers.length > 1) throw new ValueError('Ambiguous ledger identifier');
   const ledger = ledgers[0];
   const role = ledger.user_id === userId
     ? 'owner'
     : (await db.prepare('SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
         .bind(ledger.id, userId).first<{ role: string }>())?.role ?? null;
-  if (opts.owner && role !== 'owner') throw new Error('Insufficient ledger role');
-  if (opts.write && !(role === 'owner' || role === 'editor')) throw new Error('Insufficient ledger role');
+  if (opts.owner && role !== 'owner') throw new ValueError('Insufficient ledger role');
+  if (opts.write && !(role === 'owner' || role === 'editor')) throw new ValueError('Insufficient ledger role');
   return ledger;
 }
 
@@ -178,7 +179,7 @@ export async function getBookkeepingContext(
     ? (await listLiveLedgers(c.db, c.userId, args.ledger_id))[0] ?? null
     : ledgers.length === 1 ? ledgers[0] : null;
   // 对齐上游：显式给了 ledger_id 却解析不到 → Ledger not found（不要静默降级成"未选中"）
-  if (args.ledger_id && !selected) throw new Error('Ledger not found');
+  if (args.ledger_id && !selected) throw new ValueError('Ledger not found');
   const out: Record<string, unknown> = {
     // 对齐上游：server_time 用 isoformat（+00:00），time_zone 用部署/Cloud 配置时区
     server_time: `${new Date().toISOString().slice(0, 19)}+00:00`,
@@ -300,12 +301,12 @@ export async function retryOperation(c: McpContext, args: { operation_id: string
   if (!row) throw new Error('Operation not found');
   // 对齐上游 retry_operation：走可见账本（过滤软删），软删账本上的操作 → Ledger not found
   const ledger = (await listLiveLedgers(db, userId)).find(l => l.id === String(row.ledger_id)) ?? null;
-  if (!ledger) throw new Error('Ledger not found');
+  if (!ledger) throw new ValueError('Ledger not found');
   const role = ledger.user_id === userId
     ? 'owner'
     : (await db.prepare('SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
         .bind(ledger.id, userId).first<{ role: string }>())?.role ?? null;
-  if (!(role === 'owner' || role === 'editor')) throw new Error('Insufficient ledger role');
+  if (!(role === 'owner' || role === 'editor')) throw new ValueError('Insufficient ledger role');
   return executeOperation(db, row as never, userId, selfCallAdapter(c));
 }
 

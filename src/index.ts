@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { cors } from 'hono/cors';
 
 import { initializeDatabase, SCHEMA_VERSION } from './db/schema';
@@ -15,7 +16,7 @@ import { signRequest } from './lib/s3';
 import { downloadFromStorage, deleteFromStorage } from './lib/storage-adapter';
 import { detectSafeImageMime } from './lib/image-mime';
 import { DEFAULT_API_PREFIX, resolveApiPrefix, publicApiUrl, rewriteApiPrefixRequest } from './lib/api-prefix';
-import { httpError, httpErrorPayload } from './lib/http-error';
+import { httpError, httpErrorPayload, validationError } from './lib/http-error';
 import { envBool } from './lib/env';
 import { renderPrometheusMetrics } from './lib/metrics';
 
@@ -118,6 +119,27 @@ app.use('*', async (c, next) => {
   installDefaultSelfCall(c.env);
   const corsOrigins = c.env.CORS_ORIGINS ? c.env.CORS_ORIGINS.split(',') : ['*'];
   return cors({ origin: corsOrigins, exposeHeaders: ['Retry-After'] })(c, next);
+});
+
+// FastAPI 兼容：畸形 JSON 在请求体解析阶段直接 422 json_invalid（而不是 Hono
+// 抛 HTTPException 400 落到通用错误处理）。空 body 留给各 validator/onError 处理。
+app.use('*', async (c, next) => {
+  const method = c.req.method;
+  const ct = c.req.header('content-type') || '';
+  const isJson = /^application\/([a-z-\.]+\+)?json(;\s*[a-zA-Z0-9\-]+=([^;]+))*$/i.test(ct);
+  if (isJson && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    let text = '';
+    try { text = await c.req.text(); } catch { text = ''; }
+    if (text.trim()) {
+      try { JSON.parse(text); } catch (err) {
+        return validationError(c, [{
+          type: 'json_invalid', loc: ['body', 1], msg: 'JSON decode error', input: {},
+          ctx: { error: err instanceof Error ? err.message : 'Invalid JSON' },
+        }]);
+      }
+    }
+  }
+  return next();
 });
 
 app.use('*', async (c, next) => {
@@ -499,6 +521,14 @@ app.route('/api/v1/mcp', mcpRouter);
 app.route('/api/v1/mcp/', mcpRouter); // 尾斜杠变体：标准 SDK 客户端常带尾斜杠
 
 app.onError((err, c) => {
+  // Hono zod-validator 对空 JSON body 抛 HTTPException(400, Malformed JSON)；
+  // FastAPI 语义是 422 missing body（非空畸形 JSON 已在上方中间件拦成 json_invalid）。
+  if (err instanceof HTTPException && err.status === 400) {
+    const msg = typeof err.message === 'string' ? err.message : '';
+    if (msg.includes('Malformed JSON')) {
+      return validationError(c, [{ type: 'missing', loc: ['body'], msg: 'Field required', input: null }]);
+    }
+  }
   try {
     serverLogger.error('app', `[ERROR] ${c.req.method} ${c.req.path} → ${err.message}\n${err.stack ?? ''}`);
   } catch { console.error('[ERROR]', err.message); }

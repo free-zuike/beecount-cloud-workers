@@ -39,6 +39,7 @@ import { insertAuditLog, insertAuditRecord } from '../lib/audit';
 import { httpError, validationError } from '../lib/http-error';
 import { requireAnyScopes } from '../middleware/scope';
 import { toPydanticUtcIso } from '../lib/datetime';
+import { zodIssuesToPydantic } from '../lib/api-validator';
 
 /**
  * �?FastAPI 兼容错误格式�?zValidator 包装
@@ -53,11 +54,7 @@ function apiValidator<T extends z.ZodTypeAny>(target: 'json' | 'query' | 'form',
         request_id: c.req.header('cf-ray') || '',
       },
       detail: 'Request validation failed',
-      validation: result.error.issues.map(i => ({
-        loc: ['body', ...i.path.map(p => String(p))],
-        msg: i.message,
-        type: 'value_error',
-      })),
+      validation: zodIssuesToPydantic(result.error.issues, target === 'query' ? 'query' : 'body'),
     }, 422);
   });
 }

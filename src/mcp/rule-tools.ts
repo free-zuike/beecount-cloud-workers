@@ -9,6 +9,7 @@
  * DST 消歧：以「naive 时刻当 UTC」为主猜测，加上 ±1h 与二次近似求候选偏移集合，
  * 回代验证固定点（offset(tz, N - o) === o），得到 0/1/2 个候选 → gap/唯一/歧义。
  */
+import { ValueError } from '../lib/value-error';
 import { requireLedger, runWrite } from './capability-tools';
 import { parseDateBoundary, timeZoneOffsetMinutes } from './query-context';
 import { prepareTransaction, dictionaryEntry } from './transaction-service';
@@ -81,7 +82,7 @@ export async function saveReviewItem(
     ).bind(ledger.id, ...ids).all<{ sync_id: string }>();
     const found = new Set(rows.results.map(r => r.sync_id));
     if (found.size !== ids.length || !ids.every(id => found.has(id))) {
-      throw new Error('A related transaction was not found in this ledger');
+      throw new ValueError('A related transaction was not found in this ledger');
     }
   }
   const data: Record<string, unknown> = {
@@ -127,10 +128,10 @@ export async function saveClassificationRule(
   };
   if (rule.confirmed && !args.confirm) return { status: 'confirmation_required' };
   if (!rule.note_contains && !rule.account_id && (rule.min_amount ?? null) === null && (rule.max_amount ?? null) === null) {
-    throw new Error('A rule needs at least one matching condition');
+    throw new ValueError('A rule needs at least one matching condition');
   }
   if ((rule.min_amount ?? null) !== null && (rule.max_amount ?? null) !== null && rule.min_amount! > rule.max_amount!) {
-    throw new Error('Invalid amount range');
+    throw new ValueError('Invalid amount range');
   }
   const ledger = await requireLedger(c, args.ledger_id, { write: true });
   await dictionaryEntry(c.db, 'user_category_projection', ledger.user_id, { identifier: rule.category_id, kind: rule.tx_type });
@@ -152,9 +153,9 @@ export async function applyClassificationRule(
 ): Promise<Record<string, unknown>> {
   const { db, userId } = c;
   const [row, ledger] = await loadRecord(c, args.rule_id, { kind: 'classification_rule', write: true });
-  if (row.revision !== args.expected_revision) throw new Error('REVISION_CONFLICT: rule changed');
+  if (row.revision !== args.expected_revision) throw new ValueError('REVISION_CONFLICT: rule changed');
   const rule = row.data_json ? JSON.parse(row.data_json) as ClassificationRule : {} as ClassificationRule;
-  if (!rule.confirmed || row.status !== 'active') throw new Error('Rule must be active and user-confirmed');
+  if (!rule.confirmed || row.status !== 'active') throw new ValueError('Rule must be active and user-confirmed');
 
   let q = 'SELECT * FROM read_tx_projection WHERE ledger_id = ? AND tx_type = ?';
   const p: unknown[] = [ledger.id, rule.tx_type ?? 'expense'];
@@ -173,7 +174,7 @@ export async function applyClassificationRule(
   }
   q += ' ORDER BY sync_id LIMIT 201';
   const rows = await db.prepare(q).bind(...p).all<Record<string, unknown>>();
-  if (rows.results.length > 200) throw new Error('Rule matches more than 200 transactions; narrow the conditions');
+  if (rows.results.length > 200) throw new ValueError('Rule matches more than 200 transactions; narrow the conditions');
 
   const steps: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
   const preview: Array<Record<string, unknown>> = [];
@@ -206,7 +207,7 @@ export async function applyClassificationRule(
       message: 'Use execute_classification_preview with this preview_id after user confirmation',
     };
   }
-  throw new Error('Apply the persisted preview with execute_classification_preview; do not recompute targets during confirmation');
+  throw new ValueError('Apply the persisted preview with execute_classification_preview; do not recompute targets during confirmation');
 }
 
 export async function executeClassificationPreview(
@@ -218,7 +219,7 @@ export async function executeClassificationPreview(
   const data = row.data_json ? JSON.parse(row.data_json) as Record<string, unknown> : {};
   const [rule] = await loadRecord(c, data.rule_id as string, { kind: 'classification_rule' });
   if (rule.revision !== data.rule_revision || rule.status !== 'active') {
-    throw new Error('REVISION_CONFLICT: rule changed after preview');
+    throw new ValueError('REVISION_CONFLICT: rule changed after preview');
   }
   return runWrite(c, ledger, {
     kind: 'classify',
@@ -234,7 +235,7 @@ interface NaiveParts { y: number; mo: number; d: number; h: number; mi: number; 
 
 function parseNaiveParts(value: string): NaiveParts {
   const m = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
-  if (!m) throw new Error('Invalid anchor_local');
+  if (!m) throw new ValueError('Invalid anchor_local');
   return { y: +m[1], mo: +m[2], d: +m[3], h: +m[4], mi: +m[5], s: +(m[6] ?? 0) };
 }
 
@@ -342,7 +343,7 @@ export function nextOccurrence(
     }
     i += 1;
   }
-  throw new Error('Recurring schedule exceeds the supported search range');
+  throw new ValueError('Recurring schedule exceeds the supported search range');
 }
 
 /** tz 本地含偏移 ISO（如 2026-02-28T09:00:00+08:00）。 */
@@ -416,7 +417,7 @@ async function checkRecurringAccounts(
     `SELECT sync_id FROM user_account_projection
      WHERE user_id = ? AND sync_id IN (${placeholders}) AND hidden = 1 LIMIT 1`
   ).bind(ledger.user_id, ...ids).first();
-  if (hidden) throw new Error('A recurring account is hidden');
+  if (hidden) throw new ValueError('A recurring account is hidden');
 }
 
 function mappingHash(values: Record<string, string>): string {
@@ -470,7 +471,7 @@ export async function changeRecurringRule(
   const action = args.action;
   const recordId = args.record_id ?? null;
   if ((action === 'create') !== (recordId === null)) {
-    throw new Error('Create requires a new rule; other actions require a record_id');
+    throw new ValueError('Create requires a new rule; other actions require a record_id');
   }
   const ledger = await requireLedger(c, args.ledger_id, { write: true });
   const handoffKey = args.migration && args.client_id
@@ -489,13 +490,13 @@ export async function changeRecurringRule(
         if (linked && linked.user_id === userId && linked.status !== 'deleted') {
           if (linked.status === 'executing') return { status: 'operation_pending' };
           if (args.confirm) {
-            throw new Error('REVISION_CONFLICT: another device adopted this schedule');
+            throw new ValueError('REVISION_CONFLICT: another device adopted this schedule');
           }
           const out = recordOut(linked);
           return { matched_rule: { ...out, can_edit: true } };
         }
       }
-      throw new Error('HISTORY_CONFLICT: some transactions belong to another recurring rule');
+      throw new ValueError('HISTORY_CONFLICT: some transactions belong to another recurring rule');
     }
   }
 
@@ -505,10 +506,10 @@ export async function changeRecurringRule(
   if (recordId) {
     [row] = await loadRecord(c, recordId, { kind: 'recurring_rule', write: true });
     if (row.ledger_id !== ledger.id || row.user_id !== userId) {
-      throw new Error('Only the schedule creator can manage its execution identity');
+      throw new ValueError('Only the schedule creator can manage its execution identity');
     }
-    if (row.revision !== args.expected_revision) throw new Error('REVISION_CONFLICT: recurring rule changed');
-    if (row.status === 'deleted') throw new Error('Record not found');
+    if (row.revision !== args.expected_revision) throw new ValueError('REVISION_CONFLICT: recurring rule changed');
+    if (row.status === 'deleted') throw new ValueError('Record not found');
     if (row.status === 'executing') return { status: 'operation_pending' };
     if (args.action === 'update' && row.next_due_at) {
       // 丢响应保护：到期写入已提交但响应丢失时，规则编辑不得覆盖未确认的发生
@@ -521,7 +522,7 @@ export async function changeRecurringRule(
     }
     previous = row.data_json ? JSON.parse(row.data_json) as Record<string, unknown> : null;
   } else if (action !== 'create') {
-    throw new Error('record_id and expected_revision are required');
+    throw new ValueError('record_id and expected_revision are required');
   }
   const prevAll = (previous ?? {}) as Record<string, unknown>;
   const prevRule = (prevAll.rule ?? {}) as Record<string, unknown>;
@@ -552,7 +553,7 @@ export async function changeRecurringRule(
       if (prior) {
         const priorData = prior.data_json ? JSON.parse(prior.data_json) as Record<string, unknown> : {};
         if (priorData.creation_hash !== fingerprint) {
-          throw new Error('REVISION_CONFLICT: creation key already used');
+          throw new ValueError('REVISION_CONFLICT: creation key already used');
         }
         return recordOut(prior);
       }
@@ -568,7 +569,7 @@ export async function changeRecurringRule(
 
   if (action === 'create' || action === 'update') {
     const data = args.data;
-    if (!data || !config) throw new Error('data is required');
+    if (!data || !config) throw new ValueError('data is required');
     optionalString(data.name, 'name', { minLength: 1, maxLength: 255 });
     optionalInt(data.interval, 'interval', { ge: 1, le: 365 });
     enumValue(data.dst_policy, ['skip', 'first', 'second'] as const, 'dst_policy');
@@ -576,7 +577,7 @@ export async function changeRecurringRule(
     const tz = data.time_zone;
     const anchor = parseDateBoundary(data.starts_at, { timeZone: tz }).getTime();
     if (data.ends_at && parseDateBoundary(data.ends_at, { end: true, timeZone: tz }).getTime() <= anchor) {
-      throw new Error('End must follow start');
+      throw new ValueError('End must follow start');
     }
     // #159：tag_ids 可随规则保存。新 payload 未带 tag_ids 且未改 tags 时继承既有
     // 规则（编辑其他字段不丢标签）；仅「新增」标签 ID 需要校验存在性，已删除的
@@ -598,7 +599,7 @@ export async function changeRecurringRule(
     );
     const validatedIds = new Set(Array.isArray(body.tag_ids) ? body.tag_ids as string[] : []);
     for (const id of newIds) {
-      if (!validatedIds.has(id)) throw new Error('A recurring tag is not available in this ledger');
+      if (!validatedIds.has(id)) throw new ValueError('A recurring tag is not available in this ledger');
     }
     if (appSchedule) await checkRecurringAccounts(db, ledger, body);
     const txDefaults: Record<string, unknown> = {
@@ -763,12 +764,12 @@ export async function changeRecurringRule(
       if (prior) {
         const priorData = prior.data_json ? JSON.parse(prior.data_json) as Record<string, unknown> : {};
         if (priorData.creation_hash !== fingerprint) {
-          throw new Error('REVISION_CONFLICT: creation key already used');
+          throw new ValueError('REVISION_CONFLICT: creation key already used');
         }
         return recordOut(prior);
       }
       if (args.migration && (await sourceRules(db, ledger.id, args.local_transactions ?? [])).size > 0) {
-        throw new Error('REVISION_CONFLICT: another device adopted this schedule');
+        throw new ValueError('REVISION_CONFLICT: another device adopted this schedule');
       }
       if (args.migration && !args.distinct) {
         const origin = migrationSignature((payload.rule as Record<string, unknown>));
@@ -791,7 +792,7 @@ export async function changeRecurringRule(
           const migrationOrigin = (topOrigin && typeof topOrigin === 'object')
             ? topOrigin as Record<string, unknown> : other;
           if (similarSchedule(origin, other) || similarSchedule(origin, migrationOrigin)) {
-            throw new Error('SIMILAR_RULE: review existing rules before creating another');
+            throw new ValueError('SIMILAR_RULE: review existing rules before creating another');
           }
         }
       }
@@ -819,7 +820,7 @@ export async function changeRecurringRule(
         const canonical = (m: Record<string, string>) => Object.keys(m).sort()
           .map((k) => [k, m[k]]);
         if (JSON.stringify(canonical(accepted)) !== JSON.stringify(canonical(mapping))) {
-          throw new Error('REVISION_CONFLICT: another device handed off this period');
+          throw new ValueError('REVISION_CONFLICT: another device handed off this period');
         }
         await db.prepare(
           `INSERT INTO mcp_state_records (id, user_id, ledger_id, kind, revision, status, data_json, created_at, updated_at)

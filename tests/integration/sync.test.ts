@@ -245,6 +245,7 @@ describe('Sync - Full sync', () => {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
+        base_change_id: 0,
         name: 'Full Sync Account',
         account_type: 'debit',
         currency: 'USD',

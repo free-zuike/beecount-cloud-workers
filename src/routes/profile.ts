@@ -128,7 +128,7 @@ const CoercedBoolSchema = z.preprocess((value) => {
     return value;
   }
   if (typeof value === 'string') {
-    const text = value.trim().toLowerCase();
+    const text = value.toLowerCase();
     if (['true', '1', 'yes', 'y', 'on', 't'].includes(text)) return true;
     if (['false', '0', 'no', 'n', 'off', 'f'].includes(text)) return false;
   }

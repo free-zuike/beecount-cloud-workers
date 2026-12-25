@@ -38,10 +38,10 @@ import {
   workspaceCategoryFilterSql,
 } from '../lib/category-hierarchy';
 import { httpError, validationError } from '../lib/http-error';
-import { apiValidator } from '../lib/api-validator';
+import { apiValidator, coercePydanticInt } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
 import { roundCurrencyAmount } from '../lib/money';
-import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 import { serverLogger } from '../lib/logger';
 import { incLabeledMetric, incMetric } from '../lib/metrics';
 import {
@@ -60,14 +60,18 @@ function parseQueryInt(
   const raw = c.req.query(name);
   if (raw === undefined) return def;
   const trimmed = String(raw).trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) {
+  const intMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (() => {
+    const m = /^([+-]?\d+)\.0+$/.exec(trimmed);
+    return m ? m[1] : null;
+  })();
+  if (intMatch === null) {
     return validationError(c, [{
       type: 'int_parsing', loc: ['query', name],
       msg: 'Input should be a valid integer, unable to parse string as an integer',
       input: raw,
     }]);
   }
-  const parsed = Number(trimmed);
+  const parsed = Number(intMatch);
   if (!Number.isFinite(parsed)) {
     return validationError(c, [{
       type: 'int_parsing', loc: ['query', name],
@@ -93,7 +97,7 @@ function parseQueryInt(
 /** 严格解析 Pydantic bool query；非法返回 null。 */
 function parseBoolQuery(raw: string | undefined, def: boolean): boolean | null {
   if (raw === undefined) return def;
-  const value = String(raw).trim().toLowerCase();
+  const value = String(raw).toLowerCase();
   if (['true', '1', 'yes', 'on', 'y', 't'].includes(value)) return true;
   if (['false', '0', 'no', 'off', 'n', 'f'].includes(value)) return false;
   return null;
@@ -121,7 +125,8 @@ function parseQueryFloat(c: any, name: string, min?: number, max?: number): numb
   const raw = c.req.query(name);
   if (raw === undefined) return null;
   const trimmed = String(raw).trim();
-  const parsed = Number(trimmed);
+  const parsed = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)
+    ? Number(trimmed) : Number.NaN;
   if (!trimmed || !Number.isFinite(parsed)) {
     return validationError(c, [{
       type: 'float_parsing', loc: ['query', name],
@@ -147,16 +152,11 @@ function parseQueryFloat(c: any, name: string, min?: number, max?: number): numb
 function parseQueryDateTimeRaw(c: any, name: string): string | null | Response {
   const raw = c.req.query(name);
   if (raw === undefined) return null;
-  const trimmed = String(raw).trim();
-  let text = trimmed;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)) text = text.replace(' ', 'T');
-  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
-  const ok = /^\d{4}-\d{2}-\d{2}/.test(trimmed) && !Number.isNaN(new Date(text).getTime());
-  if (!ok) {
+  const trimmed = String(raw);
+  if (!isValidPydanticDatetimeString(trimmed)) {
     return validationError(c, [{
       type: 'datetime_parsing', loc: ['query', name],
-      msg: 'Input should be a valid datetime, input is too short',
-      input: raw,
+      msg: 'Input should be a valid datetime, invalid date or time', input: raw,
     }]);
   }
   return trimmed;
@@ -1417,8 +1417,8 @@ workspaceRouter.get('/analytics', async (c) => {
   const ledgerParams: string[] = [userId];
 
   if (ledgerId) {
-    ledgerQuery += ' AND (external_id = ? OR l.id = ?)';
-    ledgerParams.push(ledgerId, ledgerId);
+    ledgerQuery += ' AND l.external_id = ?';
+    ledgerParams.push(ledgerId);
   }
 
   const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams).all<{ id: string; user_id: string }>();
@@ -1664,15 +1664,7 @@ workspaceRouter.get('/analytics', async (c) => {
 // Shared Ledger Schemas
 // ===========================
 
-const PydanticCoercedInt = z.preprocess((value) => {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (/^[+-]?\d+$/.test(trimmed)) return Number(trimmed);
-    const floatMatch = /^([+-]?\d+)\.0+$/.exec(trimmed);
-    if (floatMatch) return Number(floatMatch[1]);
-  }
-  return value;
-}, z.number().int());
+const PydanticCoercedInt = z.preprocess((value) => coercePydanticInt(value), z.number().int());
 
 const InviteSchema = z.object({
   expires_in_hours: PydanticCoercedInt.pipe(z.number().int().min(1).max(168)).default(24),
@@ -2277,17 +2269,15 @@ workspaceLedgerRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => 
 
   const ledger = await db
     .prepare(
-      `SELECT l.id, l.user_id FROM ledgers l
-       WHERE l.external_id = ?
-         AND (l.user_id = ? OR EXISTS (SELECT 1 FROM ledger_members lm WHERE lm.ledger_id = l.id AND lm.user_id = ?))`
+      `SELECT l.id, l.user_id, lm.role AS role FROM ledgers l
+       JOIN ledger_members lm ON lm.ledger_id = l.id
+       WHERE l.external_id = ? AND lm.user_id = ?
+       LIMIT 1`
     )
-    .bind(ledgerExternalId, userId, userId)
-    .first<{ id: string; user_id: string }>();
+    .bind(ledgerExternalId, userId)
+    .first<{ id: string; user_id: string; role: string }>();
   if (!ledger) return httpError(c, 404, 'Ledger not found');
-  const callerRole = ledger.user_id === userId
-    ? 'owner'
-    : (await db.prepare('SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
-        .bind(ledger.id, userId).first<{ role: string }>())?.role;
+  const callerRole = ledger.role;
 
   const target = await db
     .prepare('SELECT user_id, role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
@@ -2693,8 +2683,8 @@ workspaceRouter.get('/net-worth-history', async (c) => {
             AND sc.action = 'delete'
             AND sc.change_id = (SELECT MAX(sc2.change_id) FROM sync_changes sc2
                                 WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
-        )${ledgerId ? ' AND (l.external_id = ? OR l.id = ?)' : ''}`)
-    .bind(userId, ...(ledgerId ? [ledgerId, ledgerId] : []))
+        )${ledgerId ? ' AND l.external_id = ?' : ''}`)
+    .bind(userId, ...(ledgerId ? [ledgerId] : []))
     .all<{ id: string; external_id: string; currency: string }>();
 
   const ledgerInternalIds = ledgers.results.map(l => l.id);
