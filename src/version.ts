@@ -14,13 +14,13 @@
  */
 const FALLBACK_VERSION = '1.0.0';
 
-export const APP_VERSION = '1.12.0';
+export const APP_VERSION = '1.13.0';
 
 export const APP_NAME = 'BeeCount Cloud';
 
 /** App 兼容版本门槛（产品决策，写死；调整门槛时改这里）。 */
 export const MIN_APP_VERSION = '4.0.0';
-export const RECOMMENDED_APP_VERSION = '4.2.0';
+export const RECOMMENDED_APP_VERSION = '4.3.0';
 
 /** App 端上报自身版本的请求头（对齐上游 APP_VERSION_HEADER）。 */
 export const APP_VERSION_HEADER = 'X-BeeCount-App-Version';

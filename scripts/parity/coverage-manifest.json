@@ -1064,7 +1064,7 @@
         "asserts": 27
       },
       "test_version_compatibility.py": {
-        "sha256": "e2705b8f6fb4fa5067828dfbc158bb748021ac89d243763afc85f35cc21d40af",
+        "sha256": "30fe8b1b02fe6607d0dbe9b2d0a90d1cc97ce8b39b0799b9f0bb6ac3b02f7d45",
         "functions": [
           "test_parse_semver_and_comparison",
           "test_resolve_app_version_prefers_version_file_over_pinned_env",

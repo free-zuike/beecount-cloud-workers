@@ -135,10 +135,10 @@ describe('版本解析(移植上游 test_parse_semver_and_comparison)', () => {
 
   it('resolveVersionPolicy：MIN/REC/版本号为写死能力，#156 起 env 一律忽略', () => {
     expect(resolveVersionPolicy().minAppVersion).toBe('4.0.0');
-    expect(resolveVersionPolicy().recommendedAppVersion).toBe('4.2.0');
+    expect(resolveVersionPolicy().recommendedAppVersion).toBe('4.3.0');
     // env 钉值必须被忽略（上游 #156：产品决策不读 env，任何钉值无效）
     expect(resolveVersionPolicy({ MIN_APP_VERSION: '9.9.9' }).minAppVersion).toBe('4.0.0');
-    expect(resolveVersionPolicy({ RECOMMENDED_APP_VERSION: '9.9.9' }).recommendedAppVersion).toBe('4.2.0');
+    expect(resolveVersionPolicy({ RECOMMENDED_APP_VERSION: '9.9.9' }).recommendedAppVersion).toBe('4.3.0');
     // 版本上报以构建期常量为准，env 不参与（上游 #152：env 钉旧版本不污染上报）
     expect(resolveVersionPolicy({ APP_VERSION: '1.7.0' }).version).toBe(APP_VERSION);
   });
@@ -160,7 +160,7 @@ describe('/version 公开端点(移植上游 test_public_version_exposes_app_com
     const body = await res.json() as Record<string, unknown>;
     expect(body.version).toBe(APP_VERSION);
     expect(body.min_app_version).toBe('4.0.0');
-    expect(body.recommended_app_version).toBe('4.2.0');
+    expect(body.recommended_app_version).toBe('4.3.0');
     expect(body.capabilities).toContain('recurring_rules_v1');
   });
 });
@@ -203,7 +203,7 @@ describe('低于最低版本的 App 被拦截(移植上游 test_sync_rejects_app
     expect(body.error.code).toBe('APP_UPGRADE_REQUIRED');
     expect(body.code).toBe('app_upgrade_required');
     expect(body.min_app_version).toBe('4.0.0');
-    expect(body.recommended_app_version).toBe('4.2.0');
+    expect(body.recommended_app_version).toBe('4.3.0');
     expect(body.server_version).toBe(APP_VERSION);
     expect(body.client_app_version).toBe('3.9.9');
 
@@ -228,7 +228,7 @@ describe('低于最低版本的 App 被拦截(移植上游 test_sync_rejects_app
   });
 
   it('4. web 平台设备不受移动端最低版本约束', async () => {
-    sqlite.prepare("INSERT INTO devices (id, user_id, name, platform, app_version, created_at) VALUES ('d2', 'user-1', 'browser', 'web', '1.12.0', '2025-01-01T00:00:00Z')").run();
+    sqlite.prepare("INSERT INTO devices (id, user_id, name, platform, app_version, created_at) VALUES ('d2', 'user-1', 'browser', 'web', '1.13.0', '2025-01-01T00:00:00Z')").run();
     const webPull = await app.request('/api/v1/sync/pull?since=0&device_id=d2', {}, env);
     expect(webPull.status).toBe(200);
   });
