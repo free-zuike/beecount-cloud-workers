@@ -281,6 +281,7 @@ describe('Sync - Full sync', () => {
       bankName: 'Test Bank',
       cardLastFour: '1234',
       hidden: false,
+      excludeFromTotal: false,
     });
   });
 

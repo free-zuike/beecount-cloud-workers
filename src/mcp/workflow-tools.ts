@@ -636,11 +636,11 @@ export async function reconcileAccount(
   args: { ledger_id: string; account_id: string; at: string; actual_balance: number; time_zone?: string | null },
 ): Promise<Record<string, unknown>> {
   if (!Number.isFinite(args.actual_balance)) throw new ValueError('actual_balance must be finite');
-  const ledger = await requireLedger(c, args.ledger_id);
+  const ledger = await requireLedger(c, args.ledger_id, { owner: true });
   const owner = ledger.user_id;
   const ownerLedgers = (await listLiveLedgers(c.db, c.userId)).filter(l => l.user_id === owner);
   const cutoff = parseDateBoundary(args.at, { end: true, timeZone: args.time_zone ?? c.configuredTimeZone ?? undefined });
-  const balances = await getAccountBalances(c, { at: args.at, time_zone: args.time_zone ?? c.configuredTimeZone ?? null, scope: 'visible' });
+  const balances = await getAccountBalances(c, { at: args.at, time_zone: args.time_zone ?? c.configuredTimeZone ?? null, scope: 'personal' });
   const matches = (balances.accounts as Array<Record<string, unknown>>).filter(
     item => item.account_id === args.account_id && item.owner_user_id === owner,
   );
@@ -687,7 +687,7 @@ export async function saveReconciliationCheckpoint(
       >= parseDateBoundary(args.at, { end: true, timeZone: args.time_zone ?? undefined }).getTime()) {
     throw new ValueError('coverage_from must precede the checkpoint end');
   }
-  const ledger = await requireLedger(c, args.ledger_id, { write: true });
+  const ledger = await requireLedger(c, args.ledger_id, { owner: true });
   return saveRecord(c, ledger, {
     kind: 'checkpoint',
     data: { ...result, source_system: args.source_system, coverage_from: args.coverage_from ?? null, confirmed_by_user_id: c.userId },

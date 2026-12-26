@@ -78,7 +78,7 @@ export const USER_GLOBAL_LEDGER_SENTINEL = '__user_global__';
 export const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override'];
 
 /** SQLite 用 0/1 存储布尔值，Flutter 期望 bool — 统一转换 */
-export const BOOL_KEYS = ['enabled', 'exclude_from_stats', 'exclude_from_budget', 'is_default', 'hidden', 'income_is_red'];
+export const BOOL_KEYS = ['enabled', 'exclude_from_stats', 'exclude_from_budget', 'is_default', 'hidden', 'excludeFromTotal', 'income_is_red'];
 export function convertBooleans<T extends Record<string, unknown>>(row: T): T {
   for (const k of BOOL_KEYS) {
     if (typeof row[k] === 'number') (row as any)[k] = row[k] === 1;

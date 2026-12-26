@@ -240,6 +240,8 @@ export async function getBookkeepingContext(
         return Number(sa) - Number(sb);
       });
     // 对齐上游 shared_resources.model_dump：字典用 sync_id 键名，并带 owner_user_id（上游无 budgets / pat_scopes 字段）
+    const selectedRole = selected.user_id === c.userId ? 'owner' : (member?.role ?? null);
+    const selectedIsOwner = selectedRole === 'owner';
     out.dictionary = {
       owner_user_id: ownerId,
       categories: categoryList.map(r => ({
@@ -260,7 +262,9 @@ export async function getBookkeepingContext(
         name: r.name ?? null,
         account_type: r.account_type ?? null,
         currency: r.currency ?? null,
-        initial_balance: r.initial_balance === null || r.initial_balance === undefined ? null : Number(r.initial_balance),
+        initial_balance: selectedIsOwner
+          ? (r.initial_balance === null || r.initial_balance === undefined ? null : Number(r.initial_balance))
+          : 0.0,
         note: r.note ?? null,
         credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : Number(r.credit_limit),
         billing_day: r.billing_day ?? null,
@@ -268,12 +272,14 @@ export async function getBookkeepingContext(
         billing_day_rule: r.billing_day_rule ?? null,
         bank_name: r.bank_name ?? null,
         card_last_four: r.card_last_four ?? null,
+        hidden: Boolean(r.hidden),
+        exclude_from_total: Boolean(r.exclude_from_total),
       })),
       tags: tags.map(x => ({ sync_id: x.id ?? null, name: x.name ?? null, color: x.color ?? null })),
     };
     out.currency = selected.currency;
     out.month_start_day = selected.month_start_day ?? null;
-    out.role = selected.user_id === c.userId ? 'owner' : (member?.role ?? null);
+    out.role = selectedRole;
     out.revision = await calcRevision(c.db, [selected.id], selected.user_id);
   }
   return out;
@@ -346,16 +352,34 @@ export async function listChanges(
   }>();
   const more = rows.results.length > limit;
   const page = rows.results.slice(0, limit);
+  const isOwner = ledger.user_id === userId;
+  const parsePayload = (raw: string | null): Record<string, unknown> => {
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : {};
+    } catch { return {}; }
+  };
   return {
-    items: page.map(r => ({
-      change_id: r.change_id,
-      entity_type: r.entity_type,
-      sync_id: r.entity_sync_id,
-      action: r.action,
-      // 对齐上游 list_changes：payload 原样返回字符串；updated_at 用 isoformat（+00:00）
-      payload: r.payload_json,
-      updated_at: `${new Date(r.updated_at).toISOString().slice(0, 19)}+00:00`,
-    })),
+    items: page.map(r => {
+      let payload = parsePayload(r.payload_json);
+      if (!isOwner && r.entity_type === 'account') {
+        const masked = { ...payload };
+        if (r.action !== 'delete' || 'initialBalance' in masked) masked.initialBalance = 0.0;
+        if ('initial_balance' in masked) masked.initial_balance = 0.0;
+        payload = masked;
+      }
+      return {
+        change_id: r.change_id,
+        entity_type: r.entity_type,
+        sync_id: r.entity_sync_id,
+        action: r.action,
+        payload,
+        updated_at: `${new Date(r.updated_at).toISOString().slice(0, 19)}+00:00`,
+      };
+    }),
     has_more: more,
     next_cursor: encodeCursor(
       { filter: signature, after: page.length > 0 ? page[page.length - 1].change_id : after },
@@ -370,28 +394,29 @@ export async function getAccountBalances(
   args: { ledger_id?: string | null; at?: string | null; time_zone?: string | null; scope?: string | null } = {},
 ): Promise<Record<string, unknown>> {
   const { db, userId } = c;
-  const ledgers = args.ledger_id
-    ? [await requireLedger(c, args.ledger_id)]
-    : await listLiveLedgers(db, userId);
-  let scopeLedgers = ledgers;
-  if (!args.ledger_id && (args.scope ?? 'personal') === 'personal') {
-    scopeLedgers = ledgers.filter(l => l.user_id === userId);
+  let scopeLedgers: LedgerInfo[];
+  if (args.ledger_id) {
+    scopeLedgers = [await requireLedger(c, args.ledger_id, { owner: true })];
+  } else {
+    // 账户余额与净资产属于个人隐私：无论 scope 均仅限当前用户自有账本
+    scopeLedgers = (await listLiveLedgers(db, userId)).filter(l => l.user_id === userId);
   }
-  const ownerIds = [...new Set(scopeLedgers.map(l => l.user_id))];
-  const accPlaceholders = ownerIds.map(() => '?').join(',');
   const accounts = await db.prepare(
-    `SELECT * FROM user_account_projection WHERE user_id IN (${accPlaceholders})`
-  ).bind(...ownerIds).all<Record<string, unknown>>();
+    'SELECT * FROM user_account_projection WHERE user_id = ?'
+  ).bind(userId).all<Record<string, unknown>>();
 
-  let q = `SELECT * FROM read_tx_projection WHERE ledger_id IN (${scopeLedgers.map(() => '?').join(',')})`;
-  const p: unknown[] = scopeLedgers.map(l => l.id);
-  if (args.at) {
-    // 对齐上游 date_boundary(at, time_zone=None)：未给 time_zone 时用 Cloud 配置时区
-const boundary = parseDateBoundary(args.at, { end: true, timeZone: args.time_zone ?? c.configuredTimeZone ?? undefined }).toISOString();
-    q += ' AND happened_at < ?';
-    p.push(boundary);
+  let rows: { results: Record<string, unknown>[] } = { results: [] };
+  if (scopeLedgers.length > 0) {
+    let q = `SELECT * FROM read_tx_projection WHERE ledger_id IN (${scopeLedgers.map(() => '?').join(',')})`;
+    const p: unknown[] = scopeLedgers.map(l => l.id);
+    if (args.at) {
+      // 对齐上游 date_boundary(at, time_zone=None)：未给 time_zone 时用 Cloud 配置时区
+      const boundary = parseDateBoundary(args.at, { end: true, timeZone: args.time_zone ?? c.configuredTimeZone ?? undefined }).toISOString();
+      q += ' AND happened_at < ?';
+      p.push(boundary);
+    }
+    rows = await db.prepare(q).bind(...p).all<Record<string, unknown>>();
   }
-  const rows = await db.prepare(q).bind(...p).all<Record<string, unknown>>();
   const ledgerOwners = new Map(scopeLedgers.map(l => [l.id, l.user_id]));
 
   const slots = new Map<string, Record<string, unknown>>();
@@ -402,12 +427,11 @@ const boundary = parseDateBoundary(args.at, { end: true, timeZone: args.time_zon
       owner_user_id: accUserId,
       name: acc.name,
       account_type: acc.account_type ?? null,
-      currency: (acc.currency as string) || 'CNY',
+      currency: String(acc.currency || 'CNY').trim().toUpperCase() || 'CNY',
       initial_balance: Number(acc.initial_balance ?? 0),
       income: 0, expense: 0, transfer_in: 0, transfer_out: 0,
-      // 对齐上游（1.9.0 实测）：hidden 是布尔（SQLAlchemy Boolean 列），
-      // 只有 null 才保留 null。早期对齐写成"原样存不布尔化"，会吐 0/1
-      hidden: acc.hidden === null || acc.hidden === undefined ? null : Boolean(acc.hidden),
+      hidden: Boolean(acc.hidden),
+      exclude_from_total: Boolean(acc.exclude_from_total),
     });
   }
   for (const row of rows.results) {
@@ -429,6 +453,8 @@ const boundary = parseDateBoundary(args.at, { end: true, timeZone: args.time_zon
   for (const slot of slots.values()) {
     slot.balance = Number(slot.initial_balance) + Number(slot.income) - Number(slot.expense)
       + Number(slot.transfer_in) - Number(slot.transfer_out);
+    // 不计入总资产：仍给出单账户余额，但不进 totals
+    if (slot.exclude_from_total) continue;
     const cur = String(slot.currency);
     const total = totals[cur] ?? (totals[cur] = { assets: 0, liabilities: 0, net_worth: 0 });
     const bal = Number(slot.balance);

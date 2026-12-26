@@ -893,8 +893,8 @@ workspaceRouter.get('/accounts', async (c) => {
   const limit = limitParsed;
   const offset = offsetParsed;
 
-  // 含共享账本
-  let ledgerQuery = `SELECT DISTINCT l.id, l.external_id, l.name FROM ledgers l
+  // 含共享账本；未指定 ledger_id 时仅聚合自有账本（排除加入的他人共享账本）
+  let ledgerQuery = `SELECT DISTINCT l.id, l.external_id, l.name, l.user_id FROM ledgers l
     JOIN ledger_members lm ON l.id = lm.ledger_id
     WHERE lm.user_id = ?
       AND NOT EXISTS (
@@ -911,7 +911,12 @@ workspaceRouter.get('/accounts', async (c) => {
     ledgerParams.push(ledgerId);
   }
 
-  const ledgers = await db.prepare(ledgerQuery).bind(...ledgerParams).all<{ id: string; external_id: string; name: string | null }>();
+  const rawLedgers = await db.prepare(ledgerQuery).bind(...ledgerParams).all<{ id: string; external_id: string; name: string | null; user_id?: string }>();
+  const ledgers = {
+    results: ledgerId
+      ? rawLedgers.results
+      : rawLedgers.results.filter((l) => String(l.user_id ?? userId) === userId),
+  };
 
   if (ledgers.results.length === 0) {
     return c.json([]);
@@ -1027,6 +1032,7 @@ workspaceRouter.get('/accounts', async (c) => {
       bank_name: row.bank_name,
       card_last_four: row.card_last_four,
       hidden: Boolean(row.hidden),
+      exclude_from_total: Boolean(row.exclude_from_total),
       tx_count: bucket?.count ?? 0,
       income_total: incomeTotal,
       expense_total: expenseTotal,
@@ -2471,13 +2477,13 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
 
   const ledger = await db
     .prepare(
-      `SELECT l.id, l.user_id FROM ledgers l
+      `SELECT l.id, l.user_id, lm.role AS role FROM ledgers l
        JOIN ledger_members lm ON lm.ledger_id = l.id
        WHERE l.external_id = ? AND lm.user_id = ?
        LIMIT 1`
     )
     .bind(ledgerExternalId, userId)
-    .first<{ id: string; user_id: string }>();
+    .first<{ id: string; user_id: string; role?: string }>();
 
   if (!ledger) {
     // 对齐上游:不存在或非成员统一 404(不泄露账本存在性)
@@ -2485,6 +2491,7 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
   }
 
   const ownerId = ledger.user_id;
+  const isOwner = ledger.user_id === userId || ledger.role === 'owner';
 
   const ownerCategories = await db
     .prepare(
@@ -2500,12 +2507,13 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
   const ownerAccounts = await db
     .prepare(
       `SELECT sync_id, name, account_type, currency, initial_balance, note,
-              credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four
+              credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four,
+              hidden, exclude_from_total
        FROM user_account_projection
        WHERE user_id = ?`
     )
     .bind(ownerId)
-    .all<{ sync_id: string; name: string | null; account_type: string | null; currency: string | null; initial_balance: number | null; note: string | null; credit_limit: number | null; billing_day: number | null; payment_due_day: number | null; bank_name: string | null; card_last_four: string | null }>();
+    .all<{ sync_id: string; name: string | null; account_type: string | null; currency: string | null; initial_balance: number | null; note: string | null; credit_limit: number | null; billing_day: number | null; payment_due_day: number | null; bank_name: string | null; card_last_four: string | null; hidden: number | null; exclude_from_total: number | null }>();
 
   const ownerTags = await db
     .prepare(
@@ -2536,7 +2544,7 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
       name: acct.name,
       account_type: acct.account_type,
       currency: acct.currency,
-      initial_balance: acct.initial_balance,
+      initial_balance: isOwner ? acct.initial_balance : 0.0,
       note: acct.note,
       credit_limit: acct.credit_limit,
       billing_day: acct.billing_day,
@@ -2544,6 +2552,8 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
       billing_day_rule: (acct as Record<string, unknown>).billing_day_rule ?? null,
       bank_name: acct.bank_name,
       card_last_four: acct.card_last_four,
+      hidden: Boolean(acct.hidden),
+      exclude_from_total: Boolean(acct.exclude_from_total),
     })),
     tags: ownerTags.results.map((tag) => ({
       sync_id: tag.sync_id,
@@ -2673,8 +2683,8 @@ workspaceRouter.get('/net-worth-history', async (c) => {
   if (tzParsed instanceof Response) return tzParsed;
   const tzOffsetMinutes = tzParsed;
 
-  const ledgers = await db
-    .prepare(`SELECT DISTINCT l.id, l.external_id, l.currency FROM ledgers l
+  const rawLedgers = await db
+    .prepare(`SELECT DISTINCT l.id, l.external_id, l.currency, l.user_id FROM ledgers l
       JOIN ledger_members lm ON l.id = lm.ledger_id
       WHERE lm.user_id = ?
         AND NOT EXISTS (
@@ -2685,7 +2695,12 @@ workspaceRouter.get('/net-worth-history', async (c) => {
                                 WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
         )${ledgerId ? ' AND l.external_id = ?' : ''}`)
     .bind(userId, ...(ledgerId ? [ledgerId] : []))
-    .all<{ id: string; external_id: string; currency: string }>();
+    .all<{ id: string; external_id: string; currency: string; user_id?: string }>();
+  const ledgers = {
+    results: ledgerId
+      ? rawLedgers.results
+      : rawLedgers.results.filter((l) => String(l.user_id ?? userId) === userId),
+  };
 
   const ledgerInternalIds = ledgers.results.map(l => l.id);
   if (ledgerInternalIds.length === 0) {
@@ -2693,19 +2708,18 @@ workspaceRouter.get('/net-worth-history', async (c) => {
   }
 
   const accounts = await db
-    .prepare(`SELECT sync_id, initial_balance, currency, account_type FROM user_account_projection WHERE user_id = ?`)
+    .prepare(`SELECT sync_id, initial_balance, currency, account_type FROM user_account_projection
+      WHERE user_id = ? AND exclude_from_total = 0`)
     .bind(userId)
     .all<{ sync_id: string; initial_balance: number | null; currency: string | null; account_type: string | null }>();
 
   const initByAcc: Record<string, number> = {};
-  const isCredit: Record<string, boolean> = {};
   const isLiab: Record<string, boolean> = {};
   const accCurrency: Record<string, string> = {};
   for (const a of accounts.results) {
     initByAcc[a.sync_id] = Number(a.initial_balance ?? 0);
-    isCredit[a.sync_id] = a.account_type === 'credit_card';
     isLiab[a.sync_id] = a.account_type === 'credit_card' || a.account_type === 'loan';
-    accCurrency[a.sync_id] = (a.currency || 'CNY').toUpperCase();
+    accCurrency[a.sync_id] = String(a.currency || 'CNY').trim().toUpperCase() || 'CNY';
   }
   const currencies = new Set(Object.values(accCurrency));
   const multiCurrency = currencies.size > 1;
@@ -2772,7 +2786,7 @@ workspaceRouter.get('/net-worth-history', async (c) => {
       const rate = ratesToBase[accCurrency[k] ?? base];
       if (rate === undefined) continue;
       const vb = v * rate;
-      if (isLiab[k] && !(isCredit[k] && vb > 0)) liabilities += vb;
+      if (isLiab[k] && vb <= 0) liabilities += vb;
       else assets += vb;
     }
     return { assets, liabilities };

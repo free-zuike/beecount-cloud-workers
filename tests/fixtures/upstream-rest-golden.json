@@ -32,7 +32,10 @@
     {
       "tool": "list_budgets_usage",
       "args": {
-        "ledger_external_id": "L1"
+        "ledger_external_id": "L1",
+        "include_recurring": false,
+        "tz_offset_minutes": 0,
+        "time_zone": null
       },
       "result": {
         "items": []
@@ -41,7 +44,10 @@
     {
       "tool": "list_budgets_usage",
       "args": {
-        "ledger_external_id": "L3"
+        "ledger_external_id": "L3",
+        "include_recurring": false,
+        "tz_offset_minutes": 0,
+        "time_zone": null
       },
       "result": {
         "items": []
@@ -837,6 +843,7 @@
           "created_by_user_id": null,
           "credit_limit": null,
           "currency": "CNY",
+          "exclude_from_total": false,
           "hidden": false,
           "id": "a2",
           "initial_balance": 0.0,
@@ -857,6 +864,7 @@
           "created_by_user_id": null,
           "credit_limit": null,
           "currency": "CNY",
+          "exclude_from_total": false,
           "hidden": false,
           "id": "a1",
           "initial_balance": 0.0,

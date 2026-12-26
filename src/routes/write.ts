@@ -164,7 +164,14 @@ async function broadcastSharedResourceEvents(
     for (const m of members.results) {
       if (m.role === 'owner') continue;
       for (const ev of events) {
-        const msg = { type: 'shared_resource_change', ledgerId: sl.external_id, resourceType: ev.resource_type, action: ev.action, payload: ev.payload };
+        const basePayload = ev.payload && typeof ev.payload === 'object' && !Array.isArray(ev.payload)
+          ? { ...(ev.payload as Record<string, unknown>), syncId: ev.sync_id }
+          : ev.payload;
+        const evPayload = ev.resource_type === 'account' && ev.action !== 'delete'
+          && basePayload && typeof basePayload === 'object' && !Array.isArray(basePayload)
+          ? { ...(basePayload as Record<string, unknown>), initialBalance: 0.0 }
+          : basePayload;
+        const msg = { type: 'shared_resource_change', ledgerId: sl.external_id, resourceType: ev.resource_type, action: ev.action, payload: evPayload };
         try {
           const doId = c.env.BEECOUNT_DO.idFromName(`ws-${m.user_id}`);
           const doStub = c.env.BEECOUNT_DO.get(doId);
@@ -177,6 +184,47 @@ async function broadcastSharedResourceEvents(
       }
     }
   }
+}
+
+
+/** 共享账本写交易防御性校验（#180）：非 Owner 传入的 account/category id 必须属于账本 Owner 字典。 */
+async function validateSharedLedgerTxReferences(
+  db: D1Database,
+  ledger: Record<string, any>,
+  userId: string,
+  payload: Record<string, any>,
+): Promise<string | null> {
+  if (String(ledger.user_id ?? '') === userId) return null;
+  const accountIds: Array<[string, string]> = [];
+  for (const field of ['account_id', 'from_account_id', 'to_account_id']) {
+    const raw = payload[field];
+    if (typeof raw === 'string' && raw.trim()) accountIds.push([field, raw.trim()]);
+  }
+  if (accountIds.length > 0) {
+    const ids = [...new Set(accountIds.map(([, id]) => id))];
+    const ph = ids.map(() => '?').join(',');
+    const rows = await db
+      .prepare(`SELECT sync_id FROM user_account_projection WHERE user_id = ? AND sync_id IN (${ph})`)
+      .bind(ledger.user_id, ...ids)
+      .all<{ sync_id: string }>();
+    const existing = new Set(rows.results.map(r => r.sync_id));
+    for (const [field, sid] of accountIds) {
+      if (!existing.has(sid)) {
+        return `write validation failed: ${field} does not belong to ledger owner's accounts`;
+      }
+    }
+  }
+  const rawCat = payload.category_id;
+  if (typeof rawCat === 'string' && rawCat.trim()) {
+    const exists = await db
+      .prepare('SELECT sync_id FROM user_category_projection WHERE user_id = ? AND sync_id = ?')
+      .bind(ledger.user_id, rawCat.trim())
+      .first<{ sync_id: string }>();
+    if (!exists) {
+      return "write validation failed: category_id does not belong to ledger owner's categories";
+    }
+  }
+  return null;
 }
 
 // ===========================
@@ -446,6 +494,7 @@ function accountSnapshotItem(row: Record<string, any>): Record<string, any> {
   if (row.bank_name) item.bankName = row.bank_name;
   if (row.card_last_four) item.cardLastFour = row.card_last_four;
   item.hidden = Boolean(row.hidden);
+  item.excludeFromTotal = Boolean(row.exclude_from_total);
   return item;
 }
 
@@ -457,7 +506,7 @@ function accountCreateItem(req: Record<string, any>, name: string, syncId: strin
     syncId,
     name,
     type: asStrOrNull(req.account_type),
-    currency: asStrOrNull(req.currency),
+    currency: asStrOrNull(req.currency)?.toUpperCase() ?? null,
     initialBalance: pyFloatOrNull(req.initial_balance) ?? 0,
     note: asStrOrNull(req.note),
     creditLimit: pyFloatOrNull(req.credit_limit),
@@ -467,6 +516,7 @@ function accountCreateItem(req: Record<string, any>, name: string, syncId: strin
     bankName: asStrOrNull(req.bank_name),
     cardLastFour: asStrOrNull(req.card_last_four),
     hidden: req.hidden != null ? Boolean(req.hidden) : false,
+    excludeFromTotal: req.exclude_from_total != null ? Boolean(req.exclude_from_total) : false,
     createdByUserId: userId,
     updatedByUserId: userId,
   };
@@ -667,6 +717,7 @@ const WriteAccountCreateSchema = WriteBaseSchema.extend({
   bank_name: z.string().nullable().optional(),
   card_last_four: z.string().max(8).nullable().optional(),
   hidden: z.boolean().optional(),
+  exclude_from_total: z.boolean().optional(),
 });
 
 /** 更新账户请求 */
@@ -683,7 +734,8 @@ const WriteAccountUpdateSchema = WriteBaseSchema.extend({
   billing_day_rule: z.enum(['next_cycle', 'current_cycle']).nullable().optional(),
   bank_name: z.string().nullable().optional(),
   card_last_four: z.string().max(8).nullable().optional(),
-  hidden: z.boolean().optional(),
+  hidden: z.boolean().nullable().optional(),
+  exclude_from_total: z.boolean().nullable().optional(),
 });
 
 /** 创建分类请求 */
@@ -1249,6 +1301,8 @@ writeRouter.post('/ledgers/:ledgerId/transactions', apiValidator('json', WriteTr
 
   const ledger = await findLedger(db, userId, c.req.param('ledgerId'), 'write');
   if (!ledger) return httpError(c, 404, 'Ledger not found');
+  const refError = await validateSharedLedgerTxReferences(db, ledger, userId, req);
+  if (refError) return httpError(c, 400, refError);
 
   const syncId = newSyncId('tx');
   const txType = String(req.tx_type ?? 'expense');
@@ -1398,8 +1452,19 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteA
     }
     item.name = newName;
   }
-  if (has('account_type')) item.type = req.account_type ? String(req.account_type) : null;
-  if (has('currency')) item.currency = req.currency ? String(req.currency) : null;
+  if (has('account_type')) {
+    const newType = req.account_type ? String(req.account_type).trim() || null : null;
+    const oldType = row.account_type ? String(row.account_type).trim() || null : null;
+    const liabilityTypes = new Set(['credit_card', 'loan']);
+    if (oldType && liabilityTypes.has(oldType) !== (newType !== null && liabilityTypes.has(newType))) {
+      return httpError(c, 400, 'write validation failed: cannot switch between asset and liability account types');
+    }
+    item.type = newType;
+  }
+  if (has('currency')) {
+    const cur = req.currency ? String(req.currency).trim().toUpperCase() : '';
+    item.currency = cur || null;
+  }
   if (has('initial_balance')) item.initialBalance = pyFloat(req.initial_balance);
 
   const optionalMap: Array<[string, string, 'str' | 'float' | 'int' | 'rule' | 'bool']> = [
@@ -1411,6 +1476,7 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteA
     ['bank_name', 'bankName', 'str'],
     ['card_last_four', 'cardLastFour', 'str'],
     ['hidden', 'hidden', 'bool'],
+    ['exclude_from_total', 'excludeFromTotal', 'bool'],
   ];
   for (const [reqKey, snapKey, kind] of optionalMap) {
     if (!has(reqKey)) continue;
@@ -1449,14 +1515,14 @@ writeRouter.patch('/ledgers/:ledgerId/accounts/:id', apiValidator('json', WriteA
       `UPDATE user_account_projection SET
        name = ?, account_type = ?, currency = ?, initial_balance = ?,
        note = ?, credit_limit = ?, billing_day = ?, payment_due_day = ?,
-       billing_day_rule = ?, bank_name = ?, card_last_four = ?, hidden = ?,
+       billing_day_rule = ?, bank_name = ?, card_last_four = ?, hidden = ?, exclude_from_total = ?,
        source_change_id = (SELECT last_insert_rowid())
        WHERE sync_id = ? AND user_id = ?`
     ).bind(
       item.name, item.type ?? null, item.currency ?? null, item.initialBalance ?? 0,
       item.note ?? null, item.creditLimit ?? null, item.billingDay ?? null,
       item.paymentDueDay ?? null, item.billingDayRule ?? null, item.bankName ?? null,
-      item.cardLastFour ?? null, item.hidden ? 1 : 0, accountSyncId, userId,
+      item.cardLastFour ?? null, item.hidden ? 1 : 0, item.excludeFromTotal ? 1 : 0, accountSyncId, userId,
     ),
   ];
 
@@ -1818,6 +1884,8 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', apiValidator('json', Wr
       return httpError(c, 409, 'REVISION_CONFLICT: transaction changed since it was read');
     }
   }
+  const refError = await validateSharedLedgerTxReferences(db, ledger, userId, req);
+  if (refError) return httpError(c, 400, refError);
 
   const has = (k: string) => Object.prototype.hasOwnProperty.call(req, k);
   const item = txSnapshotItem(row);
@@ -2027,14 +2095,14 @@ writeRouter.post('/ledgers/:ledgerId/accounts', apiValidator('json', WriteAccoun
     db.prepare(
       `INSERT INTO user_account_projection
        (sync_id, user_id, name, account_type, currency, initial_balance,
-        note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, source_change_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
+        note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, exclude_from_total, source_change_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_insert_rowid()))`
     ).bind(
       syncId, userId, name, payload.type ?? null, payload.currency ?? null,
       payload.initialBalance ?? 0, payload.note ?? null, payload.creditLimit ?? null,
       payload.billingDay ?? null, payload.paymentDueDay ?? null,
       payload.billingDayRule ?? null, payload.bankName ?? null,
-      payload.cardLastFour ?? null, payload.hidden ? 1 : 0,
+      payload.cardLastFour ?? null, payload.hidden ? 1 : 0, payload.excludeFromTotal ? 1 : 0,
     ),
   ]);
   const newChangeId = batchResults[0].meta.last_row_id as number;

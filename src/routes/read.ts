@@ -384,6 +384,7 @@ interface ReadAccountOut {
   bank_name: string | null;
   card_last_four: string | null;
   hidden: boolean;
+  exclude_from_total: boolean;
 }
 
 /** 分类输出 */
@@ -1557,7 +1558,7 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
     .prepare(
       `SELECT DISTINCT r.sync_id, r.name, r.account_type, r.currency, r.initial_balance,
               r.note, r.credit_limit, r.billing_day, r.payment_due_day, r.billing_day_rule,
-              r.bank_name, r.card_last_four, r.hidden
+              r.bank_name, r.card_last_four, r.hidden, r.exclude_from_total
        FROM user_account_projection r
        WHERE r.user_id = ?
        ORDER BY LOWER(r.name) ASC`
@@ -1592,6 +1593,7 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
       bank_name: row.bank_name as string | null,
       card_last_four: row.card_last_four as string | null,
       hidden: !!row.hidden,
+      exclude_from_total: !!row.exclude_from_total,
     });
   }
 

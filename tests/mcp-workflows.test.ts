@@ -382,14 +382,17 @@ describe('MCP workflows（移植上游 test_mcp_workflows.py）', () => {
     const ledgerCtx = await loadLedgerContext(db, 'u2', 'L1');
     expect(ledgerCtx.accounts.some(([name]) => name === 'Shared owner cash')).toBe(true);
     const accounts = await listAccounts(memberCtx, { ledger_id: 'L1' });
-    expect(accounts.some((a: any) => a.id === aid)).toBe(true);
+    const shared = accounts.find((a: any) => a.id === aid) as any;
+    expect(shared).toBeDefined();
+    expect(shared.initial_balance).toBe(0.0);
     const balances = asObj<{ accounts: Array<{ account_id: string }> }>(await getAccountBalances(memberCtx, {}));
     expect(balances.accounts.some((a) => a.account_id === aid)).toBe(false);
-    const sharedHistory = asObj<{ series: Array<{ net_worth: number }>; coverage: { partial: boolean } }>(
-      await getNetWorthHistory(memberCtx, { ledger_id: 'L1' }),
+    const visibleBalances = asObj<{ accounts: Array<{ account_id: string }> }>(
+      await getAccountBalances(memberCtx, { scope: 'visible' }),
     );
-    expect(sharedHistory.series[sharedHistory.series.length - 1].net_worth).toBe(1000);
-    expect(sharedHistory.coverage.partial).toBe(true);
+    expect(visibleBalances.accounts.some((a) => a.account_id === aid)).toBe(false);
+    await expect(getAccountBalances(memberCtx, { ledger_id: 'L1' })).rejects.toThrow('Insufficient ledger role');
+    await expect(getNetWorthHistory(memberCtx, { ledger_id: 'L1' })).rejects.toThrow('Insufficient ledger role');
   });
 
   it('外币转账金额不计入基础币汇总', async () => {

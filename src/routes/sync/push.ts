@@ -1138,7 +1138,11 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
               // 实体已被删除 → 投递 delete 墓碑（payload 只带 syncId）。
               const currentRow = await mergeUserProjectionRow(db, userId, ev.resource_type as string, ev.sync_id as string);
               const deliveredAction = currentRow ? ev.action : 'delete';
-              const deliveredPayload = currentRow ?? { syncId: ev.sync_id };
+              let deliveredPayload = currentRow ?? { syncId: ev.sync_id };
+              if (ev.resource_type === 'account' && deliveredAction !== 'delete'
+                && deliveredPayload && typeof deliveredPayload === 'object') {
+                deliveredPayload = { ...deliveredPayload, syncId: ev.sync_id, initialBalance: 0.0 };
+              }
               const msg = {
                 type: 'shared_resource_change',
                 ledgerId: sl.external_id,

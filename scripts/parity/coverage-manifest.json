@@ -13,6 +13,29 @@
         ],
         "asserts": 39
       },
+      "test_account_exclude_from_total_sync.py": {
+        "sha256": "c4052b84d1a1834b063d8486d373c65964f58e48aa031648b3b5362f4f4850fc",
+        "functions": [
+          "test_alembic_0029_upgrade_downgrade",
+          "test_mobile_push_account_partial_update_keeps_exclude_from_total",
+          "test_pull_snapshot_builder_and_rebuild_preserve_exclude_from_total",
+          "test_web_create_patch_and_unified_account_types_balances",
+          "test_net_worth_history_skips_excluded_and_counts_loan_overpayment_as_asset",
+          "test_mcp_account_exclude_from_total_and_loan_overpayment_symmetry",
+          "test_shared_resources_privacy_and_flags",
+          "test_ws_relay_shared_account_frame_includes_flags_and_masks_initial_balance",
+          "test_push_and_web_write_shared_resource_broadcast_masks_initial_balance_and_keeps_flags",
+          "test_sync_full_masks_non_owner_initial_balance_without_poisoning_cache",
+          "test_mcp_shared_ledger_privacy_guards",
+          "test_ai_ledger_context_filters_excluded_accounts_for_shared_editor",
+          "test_shared_ledger_tx_write_rejects_foreign_account_and_category_ids",
+          "test_workspace_excludes_joined_shared_ledgers_and_uses_target_user_id",
+          "test_uppercase_currency_normalization_in_mutator_and_mcp",
+          "test_update_account_rejects_asset_liability_cross_switch",
+          "test_rebuild_from_snapshot_preserves_exclude_from_total_for_pre_0029_backup"
+        ],
+        "asserts": 198
+      },
       "test_account_hidden_sync.py": {
         "sha256": "be77c8cf2d792643ecee5b57f7425cce44f9998d5c823184b9171f850ef24f89",
         "functions": [
@@ -707,7 +730,7 @@
         "asserts": 42
       },
       "test_mcp_workflows.py": {
-        "sha256": "78d4ce30ccaee126faf27281ed1a3f6327b3edd47c84ac5f474d425a16f328eb",
+        "sha256": "f67dc785da95cff00a3160a012702bfd0c497f01f94962b2e91569a7c87da87a",
         "functions": [
           "test_import_preview_execution_source_links_and_safe_undo",
           "test_import_undo_removes_only_created_entries_and_sources",
@@ -727,7 +750,7 @@
           "test_foreign_transfer_amounts_are_never_added_as_base_currency",
           "test_recurring_lost_response_cannot_be_overwritten_by_rule_edit"
         ],
-        "asserts": 80
+        "asserts": 79
       },
       "test_net_worth_history.py": {
         "sha256": "770f239dc44bd9228b63b45d9b338a035ee6dfa19ca29f6eeec19210863370ae",
@@ -2289,6 +2312,11 @@
     "test_write_tx_exclude_flags.py": {
       "targets": [
         "tests/write-tx-exclude-flags-realsql.test.ts"
+      ]
+    },
+    "test_account_exclude_from_total_sync.py": {
+      "targets": [
+        "tests/account-exclude-from-total.test.ts"
       ]
     }
   },

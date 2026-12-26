@@ -398,9 +398,14 @@ export async function listAccounts(
     if (ledgers.length > 1) throw new Error('Ambiguous ledger identifier');
     ownerId = ledgers[0].user_id;
   }
+  const isOwner = ownerId === userId;
   let q = 'SELECT * FROM user_account_projection WHERE user_id = ?';
   const p: unknown[] = [ownerId];
   if (opts.account_type) { q += ' AND account_type = ?'; p.push(opts.account_type); }
+  if (!isOwner) {
+    // 共享账本非 Owner 成员过滤隐藏/不计入总资产账户，并脱敏期初余额
+    q += ' AND COALESCE(hidden, 0) = 0 AND exclude_from_total = 0';
+  }
   const rows = await db.prepare(q).bind(...p).all<Record<string, unknown>>();
   // 对齐上游：同 sync_id 去重 + 按 name.lower() 排序 + 完整字段
   const seen = new Map<string, Record<string, unknown>>();
@@ -412,9 +417,10 @@ export async function listAccounts(
     .sort((a, b) => String(a.name ?? '').toLowerCase().localeCompare(String(b.name ?? '').toLowerCase()))
     .map(r => ({
       id: r.sync_id, name: r.name, account_type: r.account_type ?? null,
-      currency: r.currency ?? null, initial_balance: Number(r.initial_balance ?? 0),
-      // 对齐上游 get_account_balances：hidden 原样返回（可为 null），不强制布尔化
-      hidden: r.hidden === null || r.hidden === undefined ? null : Boolean(r.hidden),
+      currency: r.currency ?? null,
+      initial_balance: isOwner ? Number(r.initial_balance ?? 0) : 0.0,
+      hidden: Boolean(r.hidden),
+      exclude_from_total: Boolean(r.exclude_from_total),
       bank_name: r.bank_name ?? null,
       card_last_four: r.card_last_four ?? null,
       credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : Number(r.credit_limit),

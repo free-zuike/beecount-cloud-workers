@@ -206,6 +206,7 @@ async function upsertAccount(
     bank_name: asStr(payload.bankName),
     card_last_four: asStr(payload.cardLastFour),
     hidden: asBool(payload.hidden, false),
+    exclude_from_total: asBool(payload.excludeFromTotal, false),
     source_change_id: sourceChangeId,
   });
 }
@@ -315,10 +316,30 @@ export async function rebuildProjectionFromSnapshot(
     }
   }
   const accounts = Array.isArray(snapshot.accounts) ? snapshot.accounts : [];
-  for (const item of accounts) {
-    if (isPlainObject(item)) {
-      await upsertAccount(db, { userId, sourceChangeId, payload: item });
+  // #180 / pre-0029 快照可能缺 excludeFromTotal：缺键时保留既有投影标记
+  const existingExclude = new Map<string, boolean>();
+  try {
+    const existingRows = await db
+      .prepare('SELECT sync_id, exclude_from_total FROM user_account_projection WHERE user_id = ?')
+      .bind(userId).all<{ sync_id: string; exclude_from_total: number | null }>();
+    for (const r of existingRows.results ?? []) {
+      existingExclude.set(String(r.sync_id), Boolean(r.exclude_from_total));
     }
+  } catch { /* 旧测试夹具无该列：按默认 false */ }
+  for (const item of accounts) {
+    if (!isPlainObject(item)) continue;
+    let accountPayload: JsonObj = item;
+    if (!('excludeFromTotal' in item)) {
+      if ('exclude_from_total' in item) {
+        accountPayload = { ...item, excludeFromTotal: item.exclude_from_total };
+      } else {
+        const sid = asStr(item.syncId);
+        if (sid !== null && existingExclude.has(sid)) {
+          accountPayload = { ...item, excludeFromTotal: existingExclude.get(sid) };
+        }
+      }
+    }
+    await upsertAccount(db, { userId, sourceChangeId, payload: accountPayload });
   }
   const categories = Array.isArray(snapshot.categories) ? snapshot.categories : [];
   for (const item of categories) {

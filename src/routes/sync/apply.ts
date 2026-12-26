@@ -347,17 +347,17 @@ export async function applyUserChangeToProjection(
     const existingRow = (userGlobalMap
       ? (userGlobalMap.get(entity_sync_id) ?? null)
       : await db.prepare(
-          'SELECT name, account_type, currency, initial_balance, note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden FROM user_account_projection WHERE sync_id = ? AND user_id = ?'
+          'SELECT name, account_type, currency, initial_balance, note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, exclude_from_total FROM user_account_projection WHERE sync_id = ? AND user_id = ?'
         ).bind(entity_sync_id, userId).first<{
       name: string | null; account_type: string | null; currency: string | null;
       initial_balance: number | null; note: string | null; credit_limit: number | null;
       billing_day: number | null; payment_due_day: number | null; billing_day_rule: string | null;
-      bank_name: string | null; card_last_four: string | null; hidden: number | null;
+      bank_name: string | null; card_last_four: string | null; hidden: number | null; exclude_from_total: number | null;
     }>()) as {
       name: string | null; account_type: string | null; currency: string | null;
       initial_balance: number | null; note: string | null; credit_limit: number | null;
       billing_day: number | null; payment_due_day: number | null; billing_day_rule: string | null;
-      bank_name: string | null; card_last_four: string | null; hidden: number | null;
+      bank_name: string | null; card_last_four: string | null; hidden: number | null; exclude_from_total: number | null;
     } | null;
 
     // 对齐 _merge_from_spec：非 None payload 覆盖旧值；upsert 时再按列类型强转。
@@ -373,6 +373,7 @@ export async function applyUserChangeToProjection(
     const bankPick = pickPayload('bankName', 'bank_name');
     const lastFourPick = pickPayload('cardLastFour', 'card_last_four');
     const hiddenPick = pickPayload('hidden');
+    const excludePick = pickPayload('excludeFromTotal', 'exclude_from_total');
 
     const merged = {
       name: pyStr(namePick.found ? namePick.value : existingRow?.name),
@@ -387,6 +388,7 @@ export async function applyUserChangeToProjection(
       bank_name: pyStr(bankPick.found ? bankPick.value : existingRow?.bank_name),
       card_last_four: pyStr(lastFourPick.found ? lastFourPick.value : existingRow?.card_last_four),
       hidden: asBoolLike(hiddenPick.found ? hiddenPick.value : existingRow?.hidden, false) ? 1 : 0,
+      exclude_from_total: asBoolLike(excludePick.found ? excludePick.value : existingRow?.exclude_from_total, false) ? 1 : 0,
     };
 
     const stmts2: any[] = [];
@@ -425,13 +427,13 @@ export async function applyUserChangeToProjection(
           `UPDATE user_account_projection SET
            name = ?, account_type = ?, currency = ?, initial_balance = ?,
            note = ?, credit_limit = ?, billing_day = ?, payment_due_day = ?,
-           billing_day_rule = ?, bank_name = ?, card_last_four = ?, hidden = ?,
+           billing_day_rule = ?, bank_name = ?, card_last_four = ?, hidden = ?, exclude_from_total = ?,
            source_change_id = ?
            WHERE sync_id = ? AND user_id = ?`,
         ).bind(
           merged.name, merged.account_type, merged.currency, merged.initial_balance,
           merged.note, merged.credit_limit, merged.billing_day, merged.payment_due_day,
-          merged.billing_day_rule, merged.bank_name, merged.card_last_four, merged.hidden,
+          merged.billing_day_rule, merged.bank_name, merged.card_last_four, merged.hidden, merged.exclude_from_total,
           change.change_id ?? 0, entity_sync_id, userId,
         ),
       );
@@ -440,14 +442,14 @@ export async function applyUserChangeToProjection(
         db.prepare(
           `INSERT INTO user_account_projection
            (sync_id, user_id, name, account_type, currency, initial_balance,
-            note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, source_change_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            note, credit_limit, billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, exclude_from_total, source_change_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           entity_sync_id, userId, merged.name, merged.account_type,
           merged.currency, merged.initial_balance, merged.note,
           merged.credit_limit, merged.billing_day,
           merged.payment_due_day, merged.billing_day_rule, merged.bank_name,
-          merged.card_last_four, merged.hidden, change.change_id ?? 0,
+          merged.card_last_four, merged.hidden, merged.exclude_from_total, change.change_id ?? 0,
         ),
       );
     }
@@ -1089,6 +1091,8 @@ export async function applyChangeToProjection(
         const vCard = pick('card_last_four', 'cardLastFour');
         if (vCard !== undefined) accountFields.push({ col: 'card_last_four', val: vCard });
         if ((payload as any).hidden !== undefined) accountFields.push({ col: 'hidden', val: (payload as any).hidden ? 1 : 0 });
+        const vExclude = pick('exclude_from_total', 'excludeFromTotal');
+        if (vExclude !== undefined) accountFields.push({ col: 'exclude_from_total', val: vExclude ? 1 : 0 });
 
         if (existing) {
           // UPDATE 只更新提供的字段
@@ -1109,8 +1113,8 @@ export async function applyChangeToProjection(
               `INSERT INTO user_account_projection
                (sync_id, user_id, name, account_type, currency, initial_balance,
                 note, credit_limit, billing_day, payment_due_day, billing_day_rule,
-                bank_name, card_last_four, hidden, source_change_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                bank_name, card_last_four, hidden, exclude_from_total, source_change_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
             .bind(
               change.entity_sync_id,
@@ -1127,6 +1131,7 @@ export async function applyChangeToProjection(
               pick('bank_name', 'bankName') ?? null,
               pick('card_last_four', 'cardLastFour') ?? null,
               (payload as any).hidden ?? 0,
+              pick('exclude_from_total', 'excludeFromTotal') ?? 0,
               change.change_id,
             )
             .run();

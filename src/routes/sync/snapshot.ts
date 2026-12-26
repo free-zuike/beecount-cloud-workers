@@ -393,10 +393,10 @@ snapshotRouter.get('/full', async (c) => {
     const latestCursor = Math.max(accessibleLedgerCursor, userCursor);
 
     const membershipRows = await db
-      .prepare('SELECT ledger_id FROM ledger_members WHERE user_id = ?')
+      .prepare('SELECT ledger_id, role FROM ledger_members WHERE user_id = ?')
       .bind(userId)
-      .all<{ ledger_id: string }>();
-    const membershipIds = new Set(membershipRows.results.map((m) => m.ledger_id));
+      .all<{ ledger_id: string; role: string | null }>();
+    const membershipRoles = new Map(membershipRows.results.map((m) => [m.ledger_id, m.role]));
     const candidateRows = await db
       .prepare(
         `SELECT id, external_id, name, currency, month_start_day, user_id
@@ -407,11 +407,12 @@ snapshotRouter.get('/full', async (c) => {
         id: string; external_id: string; name: string | null;
         currency: string; month_start_day: number; user_id: string;
       }>();
-    const ledger = candidateRows.results.find((row) => membershipIds.has(row.id)) ?? null;
+    const ledger = candidateRows.results.find((row) => membershipRoles.has(row.id)) ?? null;
 
     if (!ledger) {
       return c.json({ ledger_id: ledgerId, snapshot: null, latest_cursor: latestCursor });
     }
+    const ledgerRole = membershipRoles.get(ledger.id) ?? null;
 
     // Tombstone 检查:若最后一次 ledger_snapshot 是 delete,返回 None
     const tombstone = await db
@@ -464,7 +465,7 @@ snapshotRouter.get('/full', async (c) => {
         db.prepare(
           `SELECT sync_id, name, account_type, currency, initial_balance, note,
                   credit_limit, billing_day, payment_due_day, billing_day_rule,
-                  bank_name, card_last_four, hidden
+                  bank_name, card_last_four, hidden, exclude_from_total
            FROM user_account_projection WHERE user_id = ?`,
         ).bind(ownerId).all<Record<string, unknown>>(),
         db.prepare(
@@ -539,6 +540,7 @@ snapshotRouter.get('/full', async (c) => {
         if (row.bank_name) acc.bankName = row.bank_name;
         if (row.card_last_four) acc.cardLastFour = row.card_last_four;
         acc.hidden = Boolean(row.hidden);
+        acc.excludeFromTotal = Boolean(row.exclude_from_total);
         return acc;
       });
 
@@ -589,6 +591,22 @@ snapshotRouter.get('/full', async (c) => {
       snapshotCachePut(ledger.id, cacheKey, snapshot);
     }
 
+    // 非 Owner 成员不得窥探 Owner 真实期初余额；浅拷贝外层与 accounts，绝不污染缓存
+    let snapshotOut = snapshot;
+    if (ledgerRole !== 'owner') {
+      const cachedAccounts = Array.isArray((snapshot as Record<string, unknown>).accounts)
+        ? (snapshot as Record<string, unknown>).accounts as unknown[]
+        : [];
+      snapshotOut = {
+        ...(snapshot as Record<string, unknown>),
+        accounts: cachedAccounts.map((acc) =>
+          acc && typeof acc === 'object' && !Array.isArray(acc)
+            ? { ...(acc as Record<string, unknown>), initialBalance: 0.0 }
+            : acc
+        ),
+      };
+    }
+
     return c.json({
       ledger_id: ledgerId,
       latest_cursor: latestCursor,
@@ -598,7 +616,7 @@ snapshotRouter.get('/full', async (c) => {
         entity_type: 'ledger_snapshot',
         entity_sync_id: ledger.external_id,
         action: 'upsert',
-        payload: { content: JSON.stringify(snapshot), metadata: { source: 'lazy_rebuild' } },
+        payload: { content: JSON.stringify(snapshotOut), metadata: { source: 'lazy_rebuild' } },
         updated_at: toPydanticUtcIso(new Date().toISOString()),
         updated_by_device_id: null,
         scope: 'ledger',

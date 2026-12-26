@@ -483,6 +483,7 @@ export async function loadLedgerContext(
   let ledgerCurrency = fallback;
   // 字典归属：单账本共享时用 owner（对齐原版 get_accessible_ledger_by_external_id 覆写）
   let dictionaryOwner = userId;
+  let ledgerRole = 'owner';
 
   if (ledgerId) {
     const ledger = await db
@@ -500,6 +501,13 @@ export async function loadLedgerContext(
     if (!ledger) return { categories: [], categoryHierarchy: {}, accounts: [], ledgerCurrency: fallback };
     ledgerIntIds = [ledger.id];
     dictionaryOwner = ledger.user_id;
+    if (ledger.user_id !== userId) {
+      const member = await db
+        .prepare('SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
+        .bind(ledger.id, userId)
+        .first<{ role: string | null }>();
+      ledgerRole = member?.role ?? 'viewer';
+    }
     ledgerCurrency = (ledger.currency || fallback).trim().toUpperCase();
   } else {
     const all = await db
@@ -560,14 +568,22 @@ export async function loadLedgerContext(
     categoryHierarchy[kind] = list;
   }
 
-  // account 排除隐藏（#240）：隐藏账户不作为新交易记账目标；共享账本用 owner 账户
-  const acctRows = await db
-    .prepare('SELECT name, currency, hidden FROM user_account_projection WHERE user_id = ?')
-    .bind(dictionaryOwner)
-    .all<{ name: string | null; currency: string | null; hidden: number | null }>();
+  // account 排除隐藏（#240）；共享账本非 Owner 还排除不计入总资产的私人账户
+  let acctRows: { results: Array<{ name: string | null; currency: string | null; hidden: number | null; exclude_from_total: number | null }> };
+  try {
+    acctRows = await db
+      .prepare('SELECT name, currency, hidden, exclude_from_total FROM user_account_projection WHERE user_id = ?')
+      .bind(dictionaryOwner)
+      .all<{ name: string | null; currency: string | null; hidden: number | null; exclude_from_total: number | null }>();
+  } catch {
+    acctRows = await db
+      .prepare('SELECT name, currency, hidden FROM user_account_projection WHERE user_id = ?')
+      .bind(dictionaryOwner)
+      .all<{ name: string | null; currency: string | null; hidden: number | null; exclude_from_total: number | null }>();
+  }
   const acctSet = new Map<string, string | null>();
   for (const a of acctRows.results) {
-    if (a.name && !a.hidden) {
+    if (a.name && !a.hidden && (ledgerRole === 'owner' || !a.exclude_from_total)) {
       acctSet.set(a.name, (a.currency || '').trim().toUpperCase() || null);
     }
   }

@@ -6,6 +6,7 @@
 import { revision as calcRevision } from './query-context';
 import { listLiveLedgers } from './transaction-service';
 import type { McpContext } from './types';
+import { ValueError } from '../lib/value-error';
 
 interface AccountRow {
   sync_id: string;
@@ -68,12 +69,13 @@ export async function history(
   const accPlaceholders = ownersSet.map(() => '?').join(',');
   const accounts = await db.prepare(
     `SELECT sync_id, user_id, name, account_type, currency, initial_balance
-     FROM user_account_projection WHERE user_id IN (${accPlaceholders})`
+     FROM user_account_projection WHERE user_id IN (${accPlaceholders})
+       AND exclude_from_total = 0`
   ).bind(...ownersSet).all<AccountRow>();
   const accountMap = new Map(accounts.results.map(a => [`${a.user_id}:${a.sync_id}`, a]));
   const balances = new Map<string, number>();
   for (const a of accounts.results) balances.set(`${a.user_id}:${a.sync_id}`, Number(a.initial_balance ?? 0));
-  const currencies = new Set(accounts.results.map(a => (a.currency || 'CNY').toUpperCase()));
+  const currencies = new Set(accounts.results.map(a => String(a.currency || 'CNY').trim().toUpperCase() || 'CNY'));
 
   const baselineOwner = ownersSet.length === 1 ? ownersSet[0] : userId;
   const ledgerPlaceholders = ledgers.map(() => '?').join(',');
@@ -86,7 +88,9 @@ export async function history(
 
   const owner = ownersSet.length === 1 ? ownersSet[0] : userId;
   const profile = await db.prepare('SELECT primary_currency FROM user_profiles WHERE user_id = ?').bind(owner).first<{ primary_currency: string | null }>();
-  const base = (args.base_currency || profile?.primary_currency || (currencies.size === 1 ? [...currencies][0] : '') || '').toUpperCase();
+  const base = String(args.base_currency || '').trim().length > 0
+    ? String(args.base_currency).trim().toUpperCase()
+    : String(profile?.primary_currency || (currencies.size === 1 ? [...currencies][0] : '') || '').trim().toUpperCase();
 
   // 汇率：base=1 + cache + override
   const rates: Record<string, number> = base ? { [base]: 1.0 } : {};
@@ -118,7 +122,7 @@ export async function history(
     for (const [key, balance] of balances) {
       const account = accountMap.get(key);
       if (!account) continue;
-      const cur = (account.currency || 'CNY').toUpperCase();
+      const cur = String(account.currency || 'CNY').trim().toUpperCase() || 'CNY';
       const slot = totals[cur] ?? (totals[cur] = { assets: 0, liabilities: 0, net_worth: 0 });
       if (account.account_type === 'credit_card' || account.account_type === 'loan') {
         slot.assets += Math.max(0, balance);
@@ -219,8 +223,16 @@ export async function history(
 
 async function requireLedgerLocal(c: McpContext, ledgerId: string): Promise<{ id: string; user_id: string; external_id: string; name: string | null; currency: string | null }> {
   const ledgers = await listLiveLedgers(c.db, c.userId, ledgerId);
-  if (ledgers.length === 0) throw new Error('Ledger not found');
-  return ledgers[0];
+  if (ledgers.length === 0) throw new ValueError('Ledger not found');
+  const ledger = ledgers[0];
+  if (ledger.user_id !== c.userId) {
+    const member = await c.db
+      .prepare('SELECT role FROM ledger_members WHERE ledger_id = ? AND user_id = ?')
+      .bind(ledger.id, c.userId)
+      .first<{ role: string | null }>();
+    if ((member?.role ?? null) !== 'owner') throw new ValueError('Insufficient ledger role');
+  }
+  return ledger;
 }
 
 /** 月份分桶：给了 time_zone 就按该时区真实日历（含 DST），否则按固定偏移 */

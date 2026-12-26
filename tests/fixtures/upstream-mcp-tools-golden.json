@@ -1833,6 +1833,18 @@
                 ],
                 "default": null,
                 "title": "Hidden"
+              },
+              "exclude_from_total": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Exclude From Total"
               }
             },
             "title": "AccountFields",

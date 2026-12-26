@@ -200,6 +200,10 @@
       "hidden": {
         "required": false,
         "type": "bool"
+      },
+      "exclude_from_total": {
+        "required": false,
+        "type": "bool"
       }
     },
     "tagCreate": {

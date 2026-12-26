@@ -179,7 +179,7 @@ describe('CRUD - Accounts', () => {
       },
       body: JSON.stringify({ base_change_id: 0,
         name: '更新后账户',
-        account_type: 'credit_card',
+        account_type: 'bank_card',
         initial_balance: 50,
         note: 'after',
       }),
@@ -194,7 +194,7 @@ describe('CRUD - Accounts', () => {
     expect(payload).toMatchObject({
       syncId: acctId,
       name: '更新后账户',
-      type: 'credit_card',
+      type: 'bank_card',
       currency: 'CNY',
       initialBalance: 50,
       note: 'after',

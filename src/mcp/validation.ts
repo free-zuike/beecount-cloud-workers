@@ -136,6 +136,7 @@ export function validateManageData(
     rejectUnknownKeys(data, [
       'name', 'account_type', 'currency', 'initial_balance', 'note', 'credit_limit',
       'billing_day', 'payment_due_day', 'bank_name', 'card_last_four', 'hidden',
+      'exclude_from_total',
     ], 'account fields');
     optionalString(data.name, 'name', { minLength: 1, maxLength: 255 });
     optionalNumber(data.credit_limit, 'credit_limit', { ge: 0 });

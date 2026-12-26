@@ -3,7 +3,7 @@
  * 每次变更下方 DDL（新建表/加列/索引/迁移）时必须递增，
  * 否则已初始化的库不会重放 DDL。
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 // 迁移失败后的重试退避：避免每次冷启动重跑全量 DDL + 数据复制，
 // 把 D1 免费版每日 10 万行写入配额瞬间烧光（曾经 1 小时烧穿）。
 const MIGRATION_RETRY_BACKOFF_MS = 30 * 60 * 1000;
@@ -690,6 +690,8 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
         bank_name TEXT,
         card_last_four TEXT,
         hidden INTEGER NOT NULL DEFAULT 0,
+        -- v10（#180 / 上游 alembic 0029）：不计入总资产(BeeCount #651)
+        exclude_from_total INTEGER NOT NULL DEFAULT 0,
         -- v9（#155 / 上游 alembic 0028）：信用卡账单日当天消费归属偏好
         -- 'next_cycle' | 'current_cycle' | NULL（未设置时 Web 端回退 next_cycle）
         billing_day_rule TEXT,
@@ -883,6 +885,10 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     // 迁移：user_account_projection 添加 hidden 列（用于隐藏/归档账户）
     try {
       await db.prepare("ALTER TABLE user_account_projection ADD COLUMN hidden INTEGER DEFAULT 0").run();
+    } catch { /* 列已存在则忽略 */ }
+    // 迁移：user_account_projection 添加 exclude_from_total 列（#180 / 上游 0029）
+    try {
+      await db.prepare("ALTER TABLE user_account_projection ADD COLUMN exclude_from_total INTEGER NOT NULL DEFAULT 0").run();
     } catch { /* 列已存在则忽略 */ }
 
     // 迁移：user_category_projection 添加 parent_sync_id 列（用于子分类展开）

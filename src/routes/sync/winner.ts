@@ -181,7 +181,7 @@ export async function mergeUserProjectionRow(
       const row = await db
         .prepare(
           `SELECT sync_id, name, account_type, currency, initial_balance, note, credit_limit,
-                  billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden
+                  billing_day, payment_due_day, billing_day_rule, bank_name, card_last_four, hidden, exclude_from_total
            FROM user_account_projection WHERE user_id = ? AND sync_id = ?`
         )
         .bind(userId, syncId)
@@ -201,6 +201,7 @@ export async function mergeUserProjectionRow(
         bankName: row.bank_name,
         cardLastFour: row.card_last_four,
         hidden: !!row.hidden,
+        excludeFromTotal: !!row.exclude_from_total,
       };
     }
     case 'category': {
