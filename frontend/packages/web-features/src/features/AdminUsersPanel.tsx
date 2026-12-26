@@ -50,9 +50,11 @@ type AdminUsersPanelProps = {
   onStatusFilterChange: (value: 'enabled' | 'disabled' | 'all') => void
   createEmail: string
   createPassword: string
+  createIsAdmin: boolean
   createIsEnabled: boolean
   onCreateEmailChange: (value: string) => void
   onCreatePasswordChange: (value: string) => void
+  onCreateIsAdminChange: (value: boolean) => void
   onCreateIsEnabledChange: (value: boolean) => void
   onCreate: () => Promise<boolean> | boolean
 }
@@ -84,9 +86,11 @@ export function AdminUsersPanel({
   onStatusFilterChange,
   createEmail,
   createPassword,
+  createIsAdmin,
   createIsEnabled,
   onCreateEmailChange,
   onCreatePasswordChange,
+  onCreateIsAdminChange,
   onCreateIsEnabledChange,
   onCreate
 }: AdminUsersPanelProps) {
@@ -144,7 +148,7 @@ export function AdminUsersPanel({
       }
       return { ...prev, is_enabled: fresh.is_enabled, is_admin: fresh.is_admin }
     })
-  }, [rowById, edit?.userId])
+  }, [rowById, edit])
 
   const doSaveEdit = async () => {
     if (!edit) return
@@ -175,7 +179,7 @@ export function AdminUsersPanel({
       )
       return
     }
-    if (newPassword.length < 8) {
+    if (newPassword.length < 6) {
       setPasswordDialog((prev) =>
         prev ? { ...prev, error: t('admin.users.password.error.tooShort') } : prev
       )
