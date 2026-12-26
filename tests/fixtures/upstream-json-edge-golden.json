@@ -1,0 +1,852 @@
+[
+  {
+    "body_hex": "",
+    "status": 422,
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body"
+        ],
+        "msg": "Field required",
+        "input": null
+      }
+    ]
+  },
+  {
+    "body_hex": "20",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "2020200a09",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          5
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "5b5d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": []
+      }
+    ]
+  },
+  {
+    "body_hex": "6e756c6c",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": null
+      }
+    ]
+  },
+  {
+    "body_hex": "74727565",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": true
+      }
+    ]
+  },
+  {
+    "body_hex": "66616c7365",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": false
+      }
+    ]
+  },
+  {
+    "body_hex": "313233",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": 123
+      }
+    ]
+  },
+  {
+    "body_hex": "22686922",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": "hi"
+      }
+    ]
+  },
+  {
+    "body_hex": "312e35",
+    "status": 422,
+    "expected": [
+      {
+        "type": "model_attributes_type",
+        "loc": [
+          "body"
+        ],
+        "msg": "Input should be a valid dictionary or object to extract fields from",
+        "input": 1.5
+      }
+    ]
+  },
+  {
+    "body_hex": "7b",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting property name enclosed in double quotes"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "5b",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "5d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b626164",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting property name enclosed in double quotes"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a7d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          5
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a312c7d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          7
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting property name enclosed in double quotes"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "5b312c5d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          3
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "5b3120325d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          3
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b22782220317d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          5
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ':' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a31202279223a327d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          7
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "22756e7465726d696e61746564",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Unterminated string starting at"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "226162635c",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Unterminated string starting at"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "225c7822",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Invalid \\escape"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "225c75313222",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          2
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Invalid \\uXXXX escape"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "225c7531327a7a22",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          2
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Invalid \\uXXXX escape"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a2201227d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          6
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Invalid control character at"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "747275",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "66616c73",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "6e756c",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7472756578",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          4
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Extra data"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "313233616263",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          3
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Extra data"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "312e",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Extra data"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "3165",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Extra data"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "3031",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          1
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Extra data"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "2d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "2d78",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a30317d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          6
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a31657d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          6
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "5b31",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          2
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a31",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          6
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a317d20747261696c696e67",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          8
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Extra data"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a2b317d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          5
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a2e357d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          5
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a312e7d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          6
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "2f2f636f6d6d656e740a7b7d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          0
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting value"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a22610a62227d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          7
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Invalid control character at"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a22610962227d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          7
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Invalid control character at"
+        }
+      }
+    ]
+  },
+  {
+    "body_hex": "7b2278223a307831307d",
+    "status": 422,
+    "expected": [
+      {
+        "type": "json_invalid",
+        "loc": [
+          "body",
+          6
+        ],
+        "msg": "JSON decode error",
+        "input": {},
+        "ctx": {
+          "error": "Expecting ',' delimiter"
+        }
+      }
+    ]
+  }
+]

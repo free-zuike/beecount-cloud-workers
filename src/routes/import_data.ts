@@ -12,7 +12,6 @@
  */
 
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { newSyncId } from '../lib/sync-id';
@@ -37,7 +36,8 @@ import { ensureMaterialCategoryIcon } from '../services/category_icon';
 import { serverLogger } from '../lib/logger';
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
-import { zodIssuesToPydantic } from '../lib/api-validator';
+import { formFileValue, formIntValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
+import { pydanticJsonValidator } from '../lib/api-validator';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 
@@ -110,7 +110,7 @@ const FieldMappingSchema = z.object({
   datetime_format: z.string().nullable().optional(),
   strip_currency_symbols: z.boolean().optional(),
   expense_is_negative: z.boolean().optional(),
-  tz_offset_minutes: z.number().nullable().optional(),
+  tz_offset_minutes: z.number().int().nullable().optional(),
 });
 
 const ImportPreviewSchema = z.object({
@@ -128,10 +128,7 @@ const ImportExecuteSchema = z.object({
 });
 
 function importJsonValidator<T extends z.ZodTypeAny>(schema: T) {
-  return zValidator('json', schema, (result, c) => {
-    if (result.success) return;
-    return validationError(c, zodIssuesToPydantic(result.error.issues, 'body') as any);
-  });
+  return pydanticJsonValidator(schema);
 }
 
 // ==================== Helpers ====================
@@ -453,15 +450,14 @@ importRouter.post('/upload', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
 
-  const formData = await c.req.formData();
-  const file = formData.get('file') as File | null;
-  // 对齐原版 File(...) 必填：缺失 → 422 验证 envelope
-  if (!file) return validationError(c, [{
-    type: 'missing',
-    loc: ['body', 'file'],
-    msg: 'Field required',
-    input: null,
-  }]);
+  const { formData, error: formError } = await readFormDataSafe(c);
+  if (formError) return c.json({ detail: formError }, 400);
+  const fileResult = formFileValue(formData.get('file'), 'file');
+  const targetResult = formStringValue(formData.get('target_ledger_id'), 'target_ledger_id', false);
+  const tzResult = formIntValue(formData.get('tz_offset_minutes'), 'tz_offset_minutes');
+  const formIssues = [...fileResult.issues, ...targetResult.issues, ...tzResult.issues];
+  if (formIssues.length) return validationError(c, formIssues);
+  const file = fileResult.value!;
 
   const fileName = file.name || 'import.csv';
   const fileBuffer = await file.arrayBuffer();
@@ -486,12 +482,11 @@ importRouter.post('/upload', async (c) => {
   }
 
   // 读取前端的 target_ledger_id（原版 Python 支持从 formData 获取）
-  const rawTargetLedgerId = formData.get('target_ledger_id');
-  const formTargetLedgerId = typeof rawTargetLedgerId === 'string' && rawTargetLedgerId.trim()
-    ? rawTargetLedgerId.trim()
+  const formTargetLedgerId = targetResult.value && targetResult.value.trim()
+    ? targetResult.value.trim()
     : null;
   // 客户端本地时区相对 UTC 的分钟偏移（东为正，UTC+8 = 480）— issue #314
-  const formTzOffset = (formData.get('tz_offset_minutes') as string) || null;
+  const formTzOffset = tzResult.value;
 
   const isXlsx = fileName.toLowerCase().endsWith('.xlsx') ||
     (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04);
@@ -563,17 +558,8 @@ importRouter.post('/upload', async (c) => {
 
   // 把客户端时区偏移写进 suggested_mapping — sample_transactions / 后续
   // preview / execute 全程继承（对齐原版 endpoints.py upload）
-  if (formTzOffset !== null && String(formTzOffset).trim() !== '') {
-    const rawTz = String(formTzOffset).trim();
-    const tzNum = Number(rawTz);
-    if (!Number.isFinite(tzNum) || !Number.isInteger(tzNum)) {
-      return validationError(c, [{
-        type: 'int_parsing',
-        loc: ['body', 'tz_offset_minutes'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-      }]);
-    }
-    importData.suggestedMapping.tzOffsetMinutes = tzNum;
+  if (formTzOffset !== null) {
+    importData.suggestedMapping.tzOffsetMinutes = formTzOffset;
   }
 
   const token = `imp_${randomUUID().replace(/-/g, '').slice(0, 24)}`;

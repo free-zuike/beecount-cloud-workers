@@ -16,6 +16,7 @@
 
 import { Hono } from 'hono';
 import { validationError } from '../lib/http-error';
+import { queryInt } from '../lib/pydantic-query';
 import { requireAnyScopes } from '../middleware/scope';
 import { toPythonUtcIso } from '../lib/datetime';
 
@@ -53,44 +54,10 @@ mcpCallsRouter.get('/', async (c) => {
   const toolName = c.req.query('tool_name') ?? null;
   const status = c.req.query('status') ?? null;
   const patId = c.req.query('pat_id') ?? null;
-  const parseIntQuery = (name: string, def: number): number | Response => {
-    const raw = c.req.query(name);
-    if (raw === undefined) return def;
-    const trimmed = raw.trim();
-    if (!/^[+-]?\d+$/.test(trimmed)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', name],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-        input: raw,
-      }]);
-    }
-    return Number(trimmed);
-  };
-  const limitParsed = parseIntQuery('limit', 50);
+  const limitParsed = queryInt(c, 'limit', 50, 1, 200);
   if (limitParsed instanceof Response) return limitParsed;
-  const offsetParsed = parseIntQuery('offset', 0);
+  const offsetParsed = queryInt(c, 'offset', 0, 0);
   if (offsetParsed instanceof Response) return offsetParsed;
-  if (limitParsed < 1) {
-    return validationError(c, [{
-      type: 'greater_than_equal', loc: ['query', 'limit'],
-      msg: 'Input should be greater than or equal to 1',
-      input: String(limitParsed),
-    }]);
-  }
-  if (limitParsed > 200) {
-    return validationError(c, [{
-      type: 'less_than_equal', loc: ['query', 'limit'],
-      msg: 'Input should be less than or equal to 200',
-      input: String(limitParsed),
-    }]);
-  }
-  if (offsetParsed < 0) {
-    return validationError(c, [{
-      type: 'greater_than_equal', loc: ['query', 'offset'],
-      msg: 'Input should be greater than or equal to 0',
-      input: String(offsetParsed),
-    }]);
-  }
   const limit = limitParsed;
   const offset = offsetParsed;
   if (status !== null && status !== 'ok' && status !== 'error') {
@@ -100,6 +67,7 @@ mcpCallsRouter.get('/', async (c) => {
       loc: ['query', 'status'],
       msg: "String should match pattern '^(ok|error)$'",
       input: status,
+      ctx: { pattern: '^(ok|error)$' },
     }]);
   }
 

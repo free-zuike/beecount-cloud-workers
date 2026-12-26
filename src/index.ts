@@ -121,25 +121,21 @@ app.use('*', async (c, next) => {
   return cors({ origin: corsOrigins, exposeHeaders: ['Retry-After'] })(c, next);
 });
 
-// FastAPI 兼容：畸形 JSON 在请求体解析阶段直接 422 json_invalid（而不是 Hono
-// 抛 HTTPException 400 落到通用错误处理）。空 body 留给各 validator/onError 处理。
+// FastAPI/Starlette QueryParams.get 对重复查询参数取最后一个值；Hono 的 c.req.query
+// 默认返回第一个，这里统一为“最后一个”，保证业务值与参数校验输入一致。
 app.use('*', async (c, next) => {
-  const method = c.req.method;
-  const ct = c.req.header('content-type') || '';
-  const isJson = /^application\/([a-z-\.]+\+)?json(;\s*[a-zA-Z0-9\-]+=([^;]+))*$/i.test(ct);
-  if (isJson && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    let text = '';
-    try { text = await c.req.text(); } catch { text = ''; }
-    if (text.trim()) {
-      try { JSON.parse(text); } catch (err) {
-        return validationError(c, [{
-          type: 'json_invalid', loc: ['body', 1], msg: 'JSON decode error', input: {},
-          ctx: { error: err instanceof Error ? err.message : 'Invalid JSON' },
-        }]);
-      }
-    }
+  const req = c.req as any;
+  if (!req.__pydanticLastQuery) {
+    const origQuery = req.query.bind(req);
+    req.query = (key?: string) => {
+      if (!key) return origQuery(key);
+      const values = req.queries?.(key);
+      if (Array.isArray(values) && values.length > 0) return values[values.length - 1];
+      return undefined;
+    };
+    req.__pydanticLastQuery = true;
   }
-  return next();
+  await next();
 });
 
 app.use('*', async (c, next) => {

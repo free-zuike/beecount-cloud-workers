@@ -22,6 +22,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
+import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { sweepDuplicateAttachments } from '../lib/attachment-dedup';
 import { detectSafeImageMime } from '../lib/image-mime';
 import { pngToThumbnailJpeg } from '../lib/image-thumbnail';
@@ -127,24 +128,18 @@ const handleUpload = async (c: any) => {
     const db = c.env.DB;
 
     try {
-        const formData = await c.req.formData();
-        const file = formData.get('file') as File | null;
-        const ledgerExternalId = formData.get('ledger_id') as string | null;
+        const { formData, error: formError } = await readFormDataSafe(c);
+        if (formError) return c.json({ detail: formError }, 400);
+        const ledgerResult = formStringValue(formData.get('ledger_id'), 'ledger_id', true);
+        const fileResult = formFileValue(formData.get('file'), 'file');
+        const issues = [...ledgerResult.issues, ...fileResult.issues];
+        if (issues.length) return validationError(c, issues);
+        const file = fileResult.value!;
+        const ledgerExternalId = ledgerResult.value!;
 
         serverLogger.info('src.routers.attachments', '[ATTACHMENT] Upload request received');
         serverLogger.info('src.routers.attachments', '[ATTACHMENT] File:', file?.name, 'Size:', file?.size);
         serverLogger.info('src.routers.attachments', '[ATTACHMENT] Ledger ID:', ledgerExternalId);
-
-        if (!file || typeof file === 'string') {
-            return validationError(c, [{
-                type: 'missing', loc: ['body', 'file'], msg: 'Field required', input: null,
-            }]);
-        }
-        if (ledgerExternalId === null || ledgerExternalId === undefined) {
-            return validationError(c, [{
-                type: 'missing', loc: ['body', 'ledger_id'], msg: 'Field required', input: null,
-            }]);
-        }
 
         // 对齐上游 upload_attachment：先解析账本（不存在/无权 → 404），再校验内容
         let ledger = await db
@@ -537,14 +532,11 @@ attachmentsRouter.post('/category-icons/upload', async (c) => {
     const db = c.env.DB;
 
     try {
-        const formData = await c.req.formData();
-        const file = formData.get('file') as File | null;
-
-        if (!file || typeof file === 'string') {
-            return validationError(c, [{
-                type: 'missing', loc: ['body', 'file'], msg: 'Field required', input: null,
-            }]);
-        }
+        const { formData, error: formError } = await readFormDataSafe(c);
+        if (formError) return c.json({ detail: formError }, 400);
+        const fileResult = formFileValue(formData.get('file'), 'file');
+        if (fileResult.issues.length) return validationError(c, fileResult.issues);
+        const file = fileResult.value!;
 
         const fileBuffer = await file.arrayBuffer();
         if (!fileBuffer.byteLength) {

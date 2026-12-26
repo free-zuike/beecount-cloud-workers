@@ -64,7 +64,12 @@ function describeZod(schema: any): Record<string, FieldInfo> {
   for (const [k, raw] of Object.entries(shape)) {
     let z: any = raw;
     let optional = false;
+    let markerType: string | undefined;
     while (z && z._def) {
+      if (typeof z.__pydanticType === 'string') {
+        markerType = z.__pydanticType;
+        break;
+      }
       const tn = z._def.typeName as string;
       if (tn === 'ZodOptional' || tn === 'ZodDefault') optional = true;
       if (tn === 'ZodArray') break; // 不展开数组元素类型（z.array(z.record(...)) 仍视为 array）
@@ -72,7 +77,9 @@ function describeZod(schema: any): Record<string, FieldInfo> {
       if (!inner || inner === z) break;
       z = inner;
     }
-    let typeName = (z?._def?.typeName as string) ?? 'unknown';
+    let typeName = markerType === 'datetime' || markerType === 'date'
+      ? 'ZodDate'
+      : (z?._def?.typeName as string) ?? 'unknown';
     // union 成员判定：含 date → datetime；含 array → array；否则 union
     if (typeName === 'ZodUnion') {
       const opts: any[] = z._def.options ?? [];

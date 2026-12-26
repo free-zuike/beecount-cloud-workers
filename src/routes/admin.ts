@@ -31,6 +31,7 @@ import { requireAnyScopes } from '../middleware/scope';
 import { parseUtcMs, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
 import { resolveApiPrefix } from '../lib/api-prefix';
 import { apiValidator } from '../lib/api-validator';
+import { queryBool, queryInt } from '../lib/pydantic-query';
 import { rebuildProjectionFromSnapshot } from '../lib/projection-rebuild';
 import { snapshotCache } from './sync/snapshot';
 
@@ -59,11 +60,23 @@ function normalizeAdminEmail(value: string): string | null {
 }
 
 /** 创建用户请求（对齐 UserAdminCreateRequest） */
+const invalidEmailIssue = {
+  pydantic: {
+    type: 'value_error',
+    msg: 'Value error, Invalid email format',
+    ctx: { error: 'Invalid email format' },
+  },
+};
+
 export const AdminUserCreateSchema = z.object({
   email: z.string().transform((value, ctx) => {
     const normalized = normalizeAdminEmail(value);
     if (!normalized || normalized === '__INVALID__') {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid email format' });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Value error, Invalid email format',
+        params: invalidEmailIssue,
+      });
       return z.NEVER;
     }
     return normalized;
@@ -75,13 +88,18 @@ export const AdminUserCreateSchema = z.object({
 
 /** 更新用户请求（对齐 UserAdminPatchRequest） */
 export const AdminUserPatchSchema = z.object({
-  email: z.preprocess(
-    (value) => (typeof value === 'string' ? normalizeAdminEmail(value) : value),
-    z.union([
-      z.string().refine((v) => v !== '__INVALID__', 'Invalid email format'),
-      z.null(),
-    ]).optional(),
-  ),
+  email: z.string().transform((value, ctx) => {
+    const normalized = normalizeAdminEmail(value);
+    if (normalized === '__INVALID__') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Value error, Invalid email format',
+        params: invalidEmailIssue,
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  }).nullable().optional(),
   is_enabled: z.boolean().nullable().optional(),
 });
 
@@ -120,51 +138,11 @@ function pyJsonTruthy(value: unknown): boolean {
 function parseAdminInt(
   c: any, name: string, def: number, min?: number, max?: number,
 ): number | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return def;
-  const trimmed = String(raw).trim();
-  const intMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (() => {
-    const m = /^([+-]?\d+)\.0+$/.exec(trimmed);
-    return m ? m[1] : null;
-  })();
-  if (intMatch === null) {
-    return validationError(c, [{
-      type: 'int_parsing', loc: ['query', name],
-      msg: 'Input should be a valid integer, unable to parse string as an integer', input: raw,
-    }]);
-  }
-  const parsed = Number(intMatch);
-  if (!Number.isFinite(parsed)) {
-    return validationError(c, [{
-      type: 'int_parsing', loc: ['query', name],
-      msg: 'Input should be a valid integer, unable to parse string as an integer', input: raw,
-    }]);
-  }
-  if (min !== undefined && parsed < min) {
-    return validationError(c, [{
-      type: 'greater_than_equal', loc: ['query', name],
-      msg: `Input should be greater than or equal to ${min}`, input: parsed, ctx: { ge: min },
-    }]);
-  }
-  if (max !== undefined && parsed > max) {
-    return validationError(c, [{
-      type: 'less_than_equal', loc: ['query', name],
-      msg: `Input should be less than or equal to ${max}`, input: parsed, ctx: { le: max },
-    }]);
-  }
-  return parsed;
+  return queryInt(c, name, def, min, max);
 }
 
 function parseAdminBool(c: any, name: string, def: boolean): boolean | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return def;
-  const value = String(raw).toLowerCase();
-  if (['true', '1', 'yes', 'on', 'y', 't'].includes(value)) return true;
-  if (['false', '0', 'no', 'off', 'n', 'f'].includes(value)) return false;
-  return validationError(c, [{
-    type: 'bool_parsing', loc: ['query', name],
-    msg: 'Input should be a valid boolean, unable to interpret input', input: raw,
-  }]);
+  return queryBool(c, name, def);
 }
 
 interface AdminUserRow {
@@ -392,6 +370,7 @@ adminRouter.get('/users', async (c) => {
       return validationError(c, [{
         type: 'literal_error', loc: ['query', 'status'],
         msg: "Input should be 'enabled', 'disabled' or 'all'", input: statusRaw,
+        ctx: { expected: "'enabled', 'disabled' or 'all'" },
       }]);
     }
     status = statusRaw;
@@ -770,36 +749,18 @@ adminRouter.post('/users/:id/password', apiValidator('json', AdminUserPasswordCh
 
 // ---------------------------------------------------------------------------
 adminRouter.get('/logs', async (c) => {
-  const rawLimit = c.req.query('limit');
-  let limit = 200;
-  if (rawLimit !== undefined) {
-    const trimmed = String(rawLimit).trim();
-    const limitMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (/^([+-]?\d+)\.0+$/.exec(trimmed)?.[1] ?? null);
-    if (limitMatch === null || !Number.isFinite(Number(limitMatch))) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', 'limit'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
-      }]);
-    }
-    const parsed = Number(limitMatch);
-    if (parsed < 1) return validationError(c, [{ type: 'greater_than_equal', loc: ['query', 'limit'], msg: 'Input should be greater than or equal to 1', input: String(parsed) }]);
-    if (parsed > 1000) return validationError(c, [{ type: 'less_than_equal', loc: ['query', 'limit'], msg: 'Input should be less than or equal to 1000', input: String(parsed) }]);
-    limit = parsed;
-  }
+  const limitParsed = parseAdminInt(c, 'limit', 200, 1, 1000);
+  if (limitParsed instanceof Response) return limitParsed;
+  const limit = limitParsed;
   const level = c.req.query('level');
   const q = c.req.query('q');
   const source = c.req.query('source');
   const rawSince = c.req.query('since_seq');
   let sinceSeq: number | null = null;
   if (rawSince !== undefined) {
-    const trimmed = String(rawSince).trim();
-    const sinceMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (/^([+-]?\d+)\.0+$/.exec(trimmed)?.[1] ?? null);
-    if (sinceMatch === null || !Number.isFinite(Number(sinceMatch))) {
-      return validationError(c, [{ type: 'int_parsing', loc: ['query', 'since_seq'], msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawSince }]);
-    }
-    const parsed = Number(sinceMatch);
-    if (parsed < 0) return validationError(c, [{ type: 'greater_than_equal', loc: ['query', 'since_seq'], msg: 'Input should be greater than or equal to 0', input: String(parsed) }]);
-    sinceSeq = parsed;
+    const sinceParsed = parseAdminInt(c, 'since_seq', 0, 0);
+    if (sinceParsed instanceof Response) return sinceParsed;
+    sinceSeq = sinceParsed;
   }
 
   const doId = c.env.BEECOUNT_DO.idFromName('log-global');
@@ -849,39 +810,22 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-async function parseJsonObjectBody(c: any): Promise<Record<string, unknown> | Response> {
-  let data: unknown;
-  try {
-    data = await c.req.json();
-  } catch {
-    return validationError(c, [{
-      type: 'json_invalid', loc: ['body'], msg: 'JSON decode error', input: {},
-    }]);
-  }
-  if (!isPlainObject(data)) {
-    return validationError(c, [{
-      type: 'model_attributes_type', loc: ['body'],
-      msg: 'Input should be a valid dictionary or object to extract fields from', input: data,
-    }]);
-  }
-  return data;
-}
+const DataCleanupRecordSchema = z.object({
+  type: z.string(),
+  title: z.string(),
+  subtitle: z.string(),
+  user_id: z.string().nullable().optional(),
+  row_id: z.string().nullable().optional(),
+  sync_id: z.string().nullable().optional(),
+  file_path: z.string().nullable().optional(),
+  size_bytes: z.number().int().nullable().optional(),
+  can_clean: z.boolean().default(true),
+  extra: z.record(z.any()).nullable().optional(),
+});
 
-function requiredStringIssue(
-  c: any, body: Record<string, unknown>, field: string,
-): { value: string } | Response {
-  if (!(field in body)) {
-    return validationError(c, [{
-      type: 'missing', loc: ['body', field], msg: 'Field required',
-    }]);
-  }
-  if (typeof body[field] !== 'string') {
-    return validationError(c, [{
-      type: 'string_type', loc: ['body', field], msg: 'Input should be a valid string', input: body[field],
-    }]);
-  }
-  return { value: body[field] as string };
-}
+const DataCleanupRequestSchema = z.object({
+  records: z.array(DataCleanupRecordSchema),
+});
 
 async function findAccessibleLedger(
   db: D1Database, userId: string, ledgerExternalId: string,
@@ -900,23 +844,12 @@ export const BackupCreateSchema = z.object({
   note: z.string().nullable().optional(),
 });
 
-adminRouter.post('/backups/create', async (c) => {
+adminRouter.post('/backups/create', apiValidator('json', BackupCreateSchema), async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  const parsed = await parseJsonObjectBody(c);
-  if (parsed instanceof Response) return parsed;
-  const ledgerIdParsed = requiredStringIssue(c, parsed, 'ledger_id');
-  if (ledgerIdParsed instanceof Response) return ledgerIdParsed;
-  const ledgerId = ledgerIdParsed.value;
-  let note: string | null = null;
-  if ('note' in parsed && parsed.note !== null) {
-    if (typeof parsed.note !== 'string') {
-      return validationError(c, [{
-        type: 'string_type', loc: ['body', 'note'], msg: 'Input should be a valid string', input: parsed.note,
-      }]);
-    }
-    note = parsed.note;
-  }
+  const parsed = c.req.valid('json') as z.infer<typeof BackupCreateSchema>;
+  const ledgerId = parsed.ledger_id;
+  const note = parsed.note ?? null;
 
   const ledger = await findAccessibleLedger(db, userId, ledgerId);
   if (!ledger) {
@@ -970,7 +903,6 @@ adminRouter.get('/backups/artifacts', async (c) => {
   const userId = c.get('userId');
   const ledgerId = c.req.query('ledger_id');
   const rawKind = c.req.query('kind');
-  const rawLimit = c.req.query('limit');
 
   let kind: string | null = null;
   if (rawKind !== undefined) {
@@ -978,41 +910,14 @@ adminRouter.get('/backups/artifacts', async (c) => {
       return validationError(c, [{
         type: 'literal_error', loc: ['query', 'kind'],
         msg: "Input should be 'db' or 'snapshot'", input: rawKind,
+        ctx: { expected: "'db' or 'snapshot'" },
       }]);
     }
     kind = rawKind;
   }
-  let limit = 100;
-  if (rawLimit !== undefined) {
-    const trimmed = String(rawLimit).trim();
-    const limitMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (/^([+-]?\d+)\.0+$/.exec(trimmed)?.[1] ?? null);
-    if (limitMatch === null) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', 'limit'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
-      }]);
-    }
-    const parsedLimit = Number(limitMatch);
-    if (!Number.isFinite(parsedLimit)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', 'limit'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawLimit,
-      }]);
-    }
-    if (parsedLimit < 1) {
-      return validationError(c, [{
-        type: 'greater_than_equal', loc: ['query', 'limit'],
-        msg: 'Input should be greater than or equal to 1', input: String(parsedLimit),
-      }]);
-    }
-    if (parsedLimit > 500) {
-      return validationError(c, [{
-        type: 'less_than_equal', loc: ['query', 'limit'],
-        msg: 'Input should be less than or equal to 500', input: String(parsedLimit),
-      }]);
-    }
-    limit = parsedLimit;
-  }
+  const limitParsed = parseAdminInt(c, 'limit', 100, 1, 500);
+  if (limitParsed instanceof Response) return limitParsed;
+  const limit = limitParsed;
 
   let q = `SELECT a.id, a.user_id, a.ledger_id, a.kind, a.file_name, a.content_type,
                   a.checksum_sha256, a.size_bytes, a.metadata_json, a.created_at,
@@ -1077,24 +982,12 @@ export const BackupRestoreSchema = z.object({
   device_id: z.string().nullable().optional(),
 });
 
-adminRouter.post('/backups/restore', async (c) => {
+adminRouter.post('/backups/restore', apiValidator('json', BackupRestoreSchema), async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  const parsed = await parseJsonObjectBody(c);
-  if (parsed instanceof Response) return parsed;
-  const snapshotIdParsed = requiredStringIssue(c, parsed, 'snapshot_id');
-  if (snapshotIdParsed instanceof Response) return snapshotIdParsed;
-  const snapshotId = snapshotIdParsed.value;
-  let deviceId: string | null = null;
-  if ('device_id' in parsed && parsed.device_id !== null) {
-    if (typeof parsed.device_id !== 'string') {
-      return validationError(c, [{
-        type: 'string_type', loc: ['body', 'device_id'],
-        msg: 'Input should be a valid string', input: parsed.device_id,
-      }]);
-    }
-    deviceId = parsed.device_id;
-  }
+  const parsed = c.req.valid('json') as z.infer<typeof BackupRestoreSchema>;
+  const snapshotId = parsed.snapshot_id;
+  const deviceId = parsed.device_id ?? null;
 
   const snapshot = await db.prepare(
     `SELECT id, user_id, ledger_id, snapshot_json FROM backup_snapshots WHERE id = ?`,
@@ -1318,23 +1211,10 @@ adminRouter.get('/data-cleanup/scan', async (c) => {
 // POST /admin/data-cleanup/clean - 清理孤立数据
 // ---------------------------------------------------------------------------
 
-adminRouter.post('/data-cleanup/clean', async (c) => {
+adminRouter.post('/data-cleanup/clean', apiValidator('json', DataCleanupRequestSchema), async (c) => {
   const db = c.env.DB;
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return validationError(c, [{
-      type: 'json_invalid', loc: ['body'], msg: 'JSON decode error', input: {},
-    }]);
-  }
-  if (!body || typeof body !== 'object' || Array.isArray(body)
-    || !Array.isArray((body as Record<string, unknown>).records)) {
-    return validationError(c, [{
-      type: 'missing', loc: ['body', 'records'], msg: 'Field required',
-    }]);
-  }
-  const records = (body as { records: Array<Record<string, unknown>> }).records;
+  const body = c.req.valid('json') as z.infer<typeof DataCleanupRequestSchema>;
+  const records = body.records as Array<Record<string, unknown>>;
   const knownTypes = new Set([
     'tx_missing_category', 'tx_missing_account', 'tx_missing_from_account',
     'tx_missing_to_account', 'budget_missing_category', 'category_missing_parent',
@@ -1342,14 +1222,7 @@ adminRouter.post('/data-cleanup/clean', async (c) => {
     'disk_file_no_row', 'tx_ref_broken_attachment', 'attachment_dup_ref',
   ]);
   for (const record of records) {
-    const type = record && typeof record === 'object' ? String(record.type ?? '') : '';
-    if (!record || typeof record !== 'object' || Array.isArray(record)
-      || typeof record.type !== 'string' || typeof record.title !== 'string'
-      || typeof record.subtitle !== 'string') {
-      return validationError(c, [{
-        type: 'missing', loc: ['body', 'records'], msg: 'Field required',
-      }]);
-    }
+    const type = String(record.type ?? '');
     if (!knownTypes.has(type)) {
       return httpError(c, 400, `unknown orphan type: ${type}`);
     }

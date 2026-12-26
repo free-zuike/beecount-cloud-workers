@@ -27,7 +27,7 @@ import { insertAuditRecord } from '../lib/audit';
 import { idempotencyMiddleware } from '../lib/idempotency';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
 import { apiValidator } from '../lib/api-validator';
-import { isValidPydanticDatetimeString } from '../lib/datetime';
+import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
 import { toPydanticUtcIso } from '../lib/datetime';
 
 // ===========================
@@ -200,7 +200,7 @@ const BatchTransactionCreateSchema = z.object({
   transactions: z.array(z.object({
     tx_type: z.string().default('expense'),
     amount: z.number(),
-    happened_at: z.string().refine(isValidPydanticDatetimeString, 'Input should be a valid datetime').or(z.date()),
+    happened_at: pydanticDatetimeSchema(),
     note: z.string().nullable().optional(),
     category_name: z.string().nullable().optional(),
     category_kind: z.string().nullable().optional(),
@@ -211,27 +211,23 @@ const BatchTransactionCreateSchema = z.object({
     account_id: z.string().nullable().optional(),
     from_account_id: z.string().nullable().optional(),
     to_account_id: z.string().nullable().optional(),
-    tags: z.union([z.string(), z.array(z.string())]).nullable().optional(),
+    tags: z.array(z.string()).nullable().optional(),
+    currency_code: z.string().nullable().optional(),
+    native_amount: z.number().nullable().optional(),
     tag_ids: z.array(z.string()).nullable().optional(),
     attachments: z.array(z.record(z.any())).nullable().optional(),
     exclude_from_stats: z.boolean().default(false),
     exclude_from_budget: z.boolean().default(false),
-    currency_code: z.string().nullable().optional(),
-    currencyCode: z.string().nullable().optional(),
-    native_amount: z.number().nullable().optional(),
-    nativeAmount: z.number().nullable().optional(),
   })).min(1).max(50),
   auto_ai_tag: z.boolean().default(true),
   extra_tag_name: z.string().nullable().optional(),
   attach_image_id: z.string().nullable().optional(),
   locale: z.string().default('zh'),
-  device_id: z.string().optional(),
 });
 
 const BatchTransactionDeleteSchema = z.object({
-  base_change_id: z.number().int().min(0).default(0),
   tx_ids: z.array(z.string()).min(1).max(200),
-  device_id: z.string().optional(),
+  base_change_id: z.number().int().min(0).default(0),
 });
 
 // ===========================
@@ -439,7 +435,7 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
   const userId = c.get('userId') as string;
   const req = c.req.valid('json') as Record<string, any>;
   const serverNow = nowUtc();
-  const deviceId = c.req.header('X-Device-ID') || req.device_id || 'web-console';
+  const deviceId = c.req.header('X-Device-ID') || 'web-console';
 
   const ledger = await findWriteLedger(db, userId, ledgerExternalId);
   if (!ledger) return httpError(c, 404, 'Ledger not found');
@@ -544,8 +540,8 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
       amount: pyFloat(tx.amount),
       happenedAt: toIso8601(tx.happened_at),
     };
-    const currencyCode = tx.currency_code ?? tx.currencyCode;
-    const nativeAmount = tx.native_amount ?? tx.nativeAmount;
+    const currencyCode = tx.currency_code;
+    const nativeAmount = tx.native_amount;
     if (currencyCode != null) item.currencyCode = String(currencyCode).toUpperCase();
     if (nativeAmount != null) item.nativeAmount = pyFloat(nativeAmount);
     if (tx.note != null) item.note = String(tx.note);

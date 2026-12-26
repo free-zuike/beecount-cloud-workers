@@ -18,6 +18,7 @@ import { Hono } from 'hono';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { listSyncFailures } from '../services/sync-health';
 import { httpError, validationError } from '../lib/http-error';
+import { queryInt, queryLiteral } from '../lib/pydantic-query';
 import { parseUtcMs, toPydanticUtcIso } from '../lib/datetime';
 
 // ===========================
@@ -98,42 +99,12 @@ devicesRouter.get('/', async (c) => {
   if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
-  const viewRaw = c.req.query('view');
-  if (viewRaw !== undefined && viewRaw !== 'deduped' && viewRaw !== 'sessions') {
-    return validationError(c, [{
-      type: 'literal_error', loc: ['query', 'view'],
-      msg: "Input should be 'deduped' or 'sessions'",
-    }]);
-  }
-  const view = viewRaw ?? 'deduped';
-  const daysRaw = c.req.query('active_within_days');
-  let activeWithinDays = 30;
-  if (daysRaw !== undefined) {
-    const trimmedDays = String(daysRaw).trim();
-    if (!/^[+-]?\d+$/.test(trimmedDays)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', 'active_within_days'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-        input: daysRaw,
-      }]);
-    }
-    const parsed = Number(trimmedDays);
-    if (!Number.isFinite(parsed)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', 'active_within_days'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-        input: daysRaw,
-      }]);
-    }
-    if (parsed < 0) {
-      return validationError(c, [{
-        type: 'greater_than_equal', loc: ['query', 'active_within_days'],
-        msg: 'Input should be greater than or equal to 0',
-        input: parsed, ctx: { ge: 0 },
-      }]);
-    }
-    activeWithinDays = parsed;
-  }
+  const viewParsed = queryLiteral(c, 'view', ['deduped', 'sessions'] as const, 'deduped');
+  if (viewParsed instanceof Response) return viewParsed;
+  const view = viewParsed;
+  const daysParsed = queryInt(c, 'active_within_days', 30, 0);
+  if (daysParsed instanceof Response) return daysParsed;
+  const activeWithinDays = daysParsed;
 
   // 计算活跃时间窗口（0 表示不过滤，与原版对齐）；按解析后的 datetime 比较，
   // 兼容 naive `YYYY-MM-DD HH:MM:SS` 与带时区 ISO 混存。

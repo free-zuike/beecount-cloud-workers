@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { upsertDevice } from '../lib/device-upsert';
@@ -105,7 +104,7 @@ import { hashPassword, verifyPassword, createAccessToken, createRefreshToken, va
 import { isRateLimitedDistributed } from '../lib/rate-limit';
 import twoFactorRouter from './two_factor';
 import { httpError } from '../lib/http-error';
-import { zodIssuesToPydantic } from '../lib/api-validator';
+import { pydanticJsonValidator } from '../lib/api-validator';
 import { envBool } from '../lib/env';
 
 function nowUtc(): string { return new Date().toISOString(); }
@@ -135,18 +134,7 @@ const NormalizedEmailSchema = z.string()
   });
 
 function authJsonValidator<T extends z.ZodTypeAny>(schema: T) {
-  return zValidator('json', schema, (result, c) => {
-    if (result.success) return;
-    return c.json({
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Request validation failed',
-        request_id: c.req.header('cf-ray') || '',
-      },
-      detail: 'Request validation failed',
-      validation: zodIssuesToPydantic(result.error.issues, 'body'),
-    }, 422);
-  });
+  return pydanticJsonValidator(schema);
 }
 
 const AuthDeviceFields = {

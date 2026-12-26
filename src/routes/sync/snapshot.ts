@@ -11,6 +11,7 @@ import {
 } from './shared';
 import { buildWinner, isoUtcOrOriginal, normalizeWinnerAccounts } from './winner';
 import { httpError, validationError } from '../../lib/http-error';
+import { queryInt } from '../../lib/pydantic-query';
 import { requireAnyScopes } from '../../middleware/scope';
 import { incMetric } from '../../lib/metrics';
 import { toPydanticUtcIso, toPythonUtcIso } from '../../lib/datetime';
@@ -53,42 +54,9 @@ snapshotRouter.get('/pull', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   
-  const parsePullInt = (name: string, def: number, min: number, max?: number): number | Response => {
-    const raw = c.req.query(name);
-    if (raw === undefined) return def;
-    const trimmed = String(raw).trim();
-    if (!/^[+-]?\d+$/.test(trimmed)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', name],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-        input: raw,
-      }]);
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', name],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-        input: raw,
-      }]);
-    }
-    if (parsed < min) {
-      return validationError(c, [{
-        type: 'greater_than_equal', loc: ['query', name],
-        msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
-      }]);
-    }
-    if (max !== undefined && parsed > max) {
-      return validationError(c, [{
-        type: 'less_than_equal', loc: ['query', name],
-        msg: `Input should be less than or equal to ${max}`, input: String(parsed),
-      }]);
-    }
-    return parsed;
-  };
-  const sinceParsed = parsePullInt('since', 0, 0);
+  const sinceParsed = queryInt(c, 'since', 0, 0);
   if (sinceParsed instanceof Response) return sinceParsed;
-  const limitParsed = parsePullInt('limit', 1000, 1, 5000);
+  const limitParsed = queryInt(c, 'limit', 1000, 1, 5000);
   if (limitParsed instanceof Response) return limitParsed;
   const since = sinceParsed;
   const limit = limitParsed;

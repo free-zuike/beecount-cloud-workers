@@ -52,6 +52,10 @@ const EXPECTED_GOLDENS = [
   'upstream-workspace-write-golden.json',
   'upstream-notifications-golden.json',
   'upstream-move-golden.json',
+  'upstream-validation-golden.json',
+  'upstream-param-golden.json',
+  'upstream-multipart-golden.json',
+  'upstream-json-edge-golden.json',
 ];
 
 const MANAGED_RE = /^upstream-.*golden\.json$/;
@@ -167,7 +171,7 @@ function main() {
     upstreamDir,
     upstreamRef: opts.upstreamRef || null,
     startedAt: new Date().toISOString(),
-    generator: { ran: !opts.skipGenerate, exitCode: null, warnings: [], missingGoldens: [] },
+    generator: { ran: !opts.skipGenerate, exitCode: null, warnings: [], missingGoldens: [], validation: [] },
     tests: { ran: false, files: [], failed: [], skippedFiles: [], missingFiles: [], exitCode: null },
     goldenDrift: [],
     coverage: null,
@@ -221,6 +225,30 @@ function main() {
         }
         for (const line of report.generator.warnings) {
           errors.push(`生成器存在跳过/异常输出: ${line.trim()}`);
+        }
+
+        const validationScripts = [
+          'gen_validation_body.py',
+          'gen_validation_params.py',
+          'gen_validation_multipart.py',
+          'gen_validation_json_edges.py',
+        ];
+        report.generator.validation = [];
+        for (const script of validationScripts) {
+          const vres = run(opts.python, [path.join(ROOT, 'scripts', 'parity', script), FIXTURES_DIR], {
+            cwd: upstreamDir,
+            env: { ...baseEnv, DATABASE_URL: dbUrl(dbPath) },
+          });
+          const output = `${vres.stdout}\n${vres.stderr}`;
+          report.generator.validation.push({ script, exitCode: vres.status });
+          if (vres.error) errors.push(`无法启动校验矩阵生成器 ${script}: ${vres.error.message}`);
+          if (vres.status !== 0) {
+            errors.push(`校验矩阵生成失败 ${script}（exit=${vres.status}）`);
+            const tail = output.trim().split(/\r?\n/).slice(-20).join('\n');
+            if (tail) console.error(tail);
+          } else if (/Traceback \(most recent call last\)/.test(output)) {
+            errors.push(`校验矩阵生成器 ${script} 输出 Traceback`);
+          }
         }
 
         const expected = [...new Set([...EXPECTED_GOLDENS, ...originalFixtures.keys()])]

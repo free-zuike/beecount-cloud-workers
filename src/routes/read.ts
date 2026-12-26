@@ -36,6 +36,8 @@ import { z } from 'zod';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
 import { isValidPydanticDatetimeString, toPydanticUtcIso } from '../lib/datetime';
+import { pydanticDatetimeError } from '../lib/pydantic-validation';
+import { queryBool, queryDateTime, queryFloat, queryInt } from '../lib/pydantic-query';
 import {
   currentPeriodRange,
   parseUsageTimezone,
@@ -64,82 +66,19 @@ function nowUtc(): string {
 
 /** 严格解析 query integer（对齐 FastAPI/Pydantic 422 验证 envelope）。 */
 function parseQueryInt(c: any, name: string, def: number, min?: number, max?: number): number | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return def;
-  const trimmed = String(raw).trim();
-  const intMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (() => {
-    const m = /^([+-]?\d+)\.0+$/.exec(trimmed);
-    return m ? m[1] : null;
-  })();
-  if (intMatch === null) {
-    return validationError(c, [{
-      type: 'int_parsing', loc: ['query', name],
-      msg: 'Input should be a valid integer, unable to parse string as an integer',
-      input: raw,
-    }]);
-  }
-  const parsed = Number(intMatch);
-  if (!Number.isFinite(parsed)) {
-    return validationError(c, [{
-      type: 'int_parsing', loc: ['query', name],
-      msg: 'Input should be a valid integer, unable to parse string as an integer',
-      input: raw,
-    }]);
-  }
-  if (min !== undefined && parsed < min) {
-    return validationError(c, [{
-      type: 'greater_than_equal', loc: ['query', name],
-      msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
-    }]);
-  }
-  if (max !== undefined && parsed > max) {
-    return validationError(c, [{
-      type: 'less_than_equal', loc: ['query', name],
-      msg: `Input should be less than or equal to ${max}`, input: String(parsed),
-    }]);
-  }
-  return parsed;
+  return queryInt(c, name, def, min, max);
 }
 
 function parseQueryFloat(c: any, name: string): number | null | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return null;
-  const trimmed = String(raw).trim();
-  const parsed = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)
-    ? Number(trimmed) : Number.NaN;
-  if (!trimmed || !Number.isFinite(parsed)) {
-    return validationError(c, [{
-      type: 'float_parsing', loc: ['query', name],
-      msg: 'Input should be a valid number, unable to parse string as a number',
-      input: raw,
-    }]);
-  }
-  return parsed;
+  return queryFloat(c, name);
 }
 
 function parseQueryDateTime(c: any, name: string): string | null | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return null;
-  const trimmed = String(raw);
-  if (!isValidPydanticDatetimeString(trimmed)) {
-    return validationError(c, [{
-      type: 'datetime_parsing', loc: ['query', name],
-      msg: 'Input should be a valid datetime, invalid date or time', input: raw,
-    }]);
-  }
-  return trimmed;
+  return queryDateTime(c, name);
 }
 
 function parseQueryBool(c: any, name: string, def: boolean): boolean | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return def;
-  const value = String(raw).toLowerCase();
-  if (['true', '1', 't', 'yes', 'y', 'on'].includes(value)) return true;
-  if (['false', '0', 'f', 'no', 'n', 'off'].includes(value)) return false;
-  return validationError(c, [{
-    type: 'bool_parsing', loc: ['query', name],
-    msg: 'Input should be a valid boolean, unable to interpret input', input: raw,
-  }]);
+  return queryBool(c, name, def);
 }
 
 /**
@@ -1901,31 +1840,11 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
     return validationError(c, [{
       type: 'string_too_long', loc: ['query', 'time_zone'],
       msg: 'String should have at most 100 characters', input: rawTimeZone,
+      ctx: { max_length: 100 },
     }]);
   }
-  const rawTzOffset = c.req.query('tz_offset_minutes');
-  if (rawTzOffset !== undefined) {
-    const trimmedOffset = String(rawTzOffset).trim();
-    if (!/^[+-]?\d+$/.test(trimmedOffset)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', 'tz_offset_minutes'],
-        msg: 'Input should be a valid integer, unable to parse string as an integer', input: rawTzOffset,
-      }]);
-    }
-    const offsetNum = Number(trimmedOffset);
-    if (offsetNum < -720) {
-      return validationError(c, [{
-        type: 'greater_than_equal', loc: ['query', 'tz_offset_minutes'],
-        msg: 'Input should be greater than or equal to -720', input: offsetNum, ctx: { ge: -720 },
-      }]);
-    }
-    if (offsetNum > 840) {
-      return validationError(c, [{
-        type: 'less_than_equal', loc: ['query', 'tz_offset_minutes'],
-        msg: 'Input should be less than or equal to 840', input: offsetNum, ctx: { le: 840 },
-      }]);
-    }
-  }
+  const tzOffsetParsed = queryInt(c, 'tz_offset_minutes', 0, -720, 840);
+  if (tzOffsetParsed instanceof Response) return tzOffsetParsed;
   let usageTz;
   try {
     usageTz = parseUsageTimezone(c.req.query('time_zone'), c.req.query('tz_offset_minutes'));
@@ -2073,12 +1992,18 @@ readRouter.get('/exchange-rate-overrides', async (c) => {
 readRouter.get('/exchange-rates', async (c) => {
   const base = c.req.query('base');
   // 对齐原版 Query(pattern=r"^[A-Za-z]{3,8}$")：缺失/非法 base 都是 422 验证 envelope
-  if (!base || !/^[A-Za-z]{3,8}$/.test(base)) {
+  if (base === undefined) {
+    return validationError(c, [{
+      type: 'missing', loc: ['query', 'base'], msg: 'Field required', input: null,
+    }]);
+  }
+  if (!/^[A-Za-z]{3,8}$/.test(base)) {
     return validationError(c, [{
       type: 'string_pattern_mismatch',
       loc: ['query', 'base'],
       msg: "String should match pattern '^[A-Za-z]{3,8}$'",
-      input: base ?? null,
+      input: base,
+      ctx: { pattern: '^[A-Za-z]{3,8}$' },
     }]);
   }
 
@@ -2184,12 +2109,15 @@ readRouter.get('/workspace/attachments', async (c) => {
 
   const ledgerExternalId = c.req.query('ledger_id') ?? null;
   if (ledgerExternalId === null) {
-    return validationError(c, [{ type: 'missing', loc: ['query', 'ledger_id'], msg: 'Field required' }]);
+    return validationError(c, [{
+      type: 'missing', loc: ['query', 'ledger_id'], msg: 'Field required', input: null,
+    }]);
   }
   if (ledgerExternalId.length < 1) {
     return validationError(c, [{
       type: 'string_too_short', loc: ['query', 'ledger_id'],
       msg: 'String should have at least 1 character', input: ledgerExternalId,
+      ctx: { min_length: 1 },
     }]);
   }
   const q = c.req.query('q') ?? null;
@@ -2197,6 +2125,7 @@ readRouter.get('/workspace/attachments', async (c) => {
     return validationError(c, [{
       type: 'string_too_long', loc: ['query', 'q'],
       msg: 'String should have at most 200 characters', input: q,
+      ctx: { max_length: 200 },
     }]);
   }
   const categorySyncId = c.req.query('category_sync_id') ?? null;
@@ -2213,37 +2142,10 @@ readRouter.get('/workspace/attachments', async (c) => {
   if (dateToParsed instanceof Response) return dateToParsed;
   const dateTo = dateToParsed;
 
-  const parseIntQuery = (name: string, def: number): number | Response => {
-    const raw = c.req.query(name);
-    if (raw === undefined) return def;
-    const trimmed = raw.trim();
-    if (!/^[+-]?\d+$/.test(trimmed)) {
-      return validationError(c, [{
-        type: 'int_parsing', loc: ['query', name],
-        msg: 'Input should be a valid integer, unable to parse string as an integer',
-        input: raw,
-      }]);
-    }
-    return Number(trimmed);
-  };
-  const limitParsed = parseIntQuery('limit', 40);
+  const limitParsed = queryInt(c, 'limit', 40, 1, 100);
   if (limitParsed instanceof Response) return limitParsed;
-  const offsetParsed = parseIntQuery('offset', 0);
+  const offsetParsed = queryInt(c, 'offset', 0, 0);
   if (offsetParsed instanceof Response) return offsetParsed;
-  if (limitParsed < 1 || limitParsed > 100) {
-    return validationError(c, [{
-      type: limitParsed < 1 ? 'greater_than_equal' : 'less_than_equal',
-      loc: ['query', 'limit'],
-      msg: limitParsed < 1 ? 'Input should be greater than or equal to 1' : 'Input should be less than or equal to 100',
-      input: String(limitParsed),
-    }]);
-  }
-  if (offsetParsed < 0) {
-    return validationError(c, [{
-      type: 'greater_than_or_equal', loc: ['query', 'offset'],
-      msg: 'Input should be greater than or equal to 0', input: String(offsetParsed),
-    }]);
-  }
   const limit = limitParsed;
   const offset = offsetParsed;
 

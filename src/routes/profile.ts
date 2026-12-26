@@ -4,11 +4,12 @@
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { z } from 'zod';
-import { zValidator } from '@hono/zod-validator';
 import { DEFAULT_AI_CONFIG } from '../lib/defaults';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { resolveApiPrefix } from '../lib/api-prefix';
 import { httpError, validationError } from '../lib/http-error';
+import { pydanticJsonValidator } from '../lib/api-validator';
+import { formFileValue, readFormDataSafe } from '../lib/pydantic-form';
 import { requireAnyScopes } from '../middleware/scope';
 
 type Bindings = {
@@ -169,50 +170,7 @@ profileRouter.get('/me', async (c) => {
 
 // PATCH /me
 // 校验失败返回 422 + FastAPI VALIDATION_ERROR 格式(对齐原版 Pydantic 422)
-profileRouter.patch('/me', zValidator('json', ProfilePatchSchema, (result, c) => {
-  if (result.success) return;
-  return c.json({
-    error: {
-      code: 'VALIDATION_ERROR',
-      message: 'Request validation failed',
-      request_id: c.req.header('cf-ray') || '',
-    },
-    detail: 'Request validation failed',
-    validation: result.error.issues.map((i) => {
-      const field = String(i.path[0] ?? '');
-      if (field === 'primary_currency') {
-        return {
-          type: 'string_pattern_mismatch',
-          loc: ['body', ...i.path.map(p => String(p))],
-          msg: "String should match pattern '^[A-Za-z]{3,8}$'",
-          input: (i as any).input,
-          ctx: { pattern: '^[A-Za-z]{3,8}$' },
-        };
-      }
-      if (field === 'recording_category_sort') {
-        return {
-          type: 'literal_error',
-          loc: ['body', ...i.path.map(p => String(p))],
-          msg: "Input should be 'custom', 'count' or 'recent'",
-          input: (i as any).input,
-        };
-      }
-      if (field === 'income_is_red') {
-        return {
-          type: 'bool_parsing',
-          loc: ['body', ...i.path.map(p => String(p))],
-          msg: 'Input should be a valid boolean',
-          input: (i as any).input,
-        };
-      }
-      return {
-        loc: ['body', ...i.path.map(p => String(p))],
-        msg: i.message,
-        type: 'value_error',
-      };
-    }),
-  }, 422);
-}), async (c) => {
+profileRouter.patch('/me', pydanticJsonValidator(ProfilePatchSchema), async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_write', 'ops_write'], []);
   if (denied) return denied;
   const userId = c.get('userId');
@@ -304,11 +262,11 @@ profileRouter.post('/avatar', async (c) => {
   if (!userId) return httpError(c, 401, 'Not authenticated');
 
   try {
-    const formData = await c.req.formData();
-    const file = formData.get('file') as File | null;
-    if (!file) return validationError(c, [{
-      type: 'missing', loc: ['body', 'file'], msg: 'Field required',
-    }]);
+    const { formData, error: formError } = await readFormDataSafe(c);
+    if (formError) return c.json({ detail: formError }, 400);
+    const fileResult = formFileValue(formData.get('file'), 'file');
+    if (fileResult.issues.length) return validationError(c, fileResult.issues);
+    const file = fileResult.value!;
 
     const mimeLower = (file.type || '').trim().toLowerCase();
     const fileName = (file.name || '').toLowerCase();

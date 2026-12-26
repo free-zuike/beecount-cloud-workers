@@ -42,6 +42,8 @@ import { apiValidator, coercePydanticInt } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
 import { roundCurrencyAmount } from '../lib/money';
 import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { pydanticDatetimeError } from '../lib/pydantic-validation';
+import { queryBool, queryDateTime, queryFloat, queryInt } from '../lib/pydantic-query';
 import { serverLogger } from '../lib/logger';
 import { incLabeledMetric, incMetric } from '../lib/metrics';
 import {
@@ -57,41 +59,7 @@ import {
 function parseQueryInt(
   c: any, name: string, def: number, min?: number, max?: number,
 ): number | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return def;
-  const trimmed = String(raw).trim();
-  const intMatch = /^[+-]?\d+$/.test(trimmed) ? trimmed : (() => {
-    const m = /^([+-]?\d+)\.0+$/.exec(trimmed);
-    return m ? m[1] : null;
-  })();
-  if (intMatch === null) {
-    return validationError(c, [{
-      type: 'int_parsing', loc: ['query', name],
-      msg: 'Input should be a valid integer, unable to parse string as an integer',
-      input: raw,
-    }]);
-  }
-  const parsed = Number(intMatch);
-  if (!Number.isFinite(parsed)) {
-    return validationError(c, [{
-      type: 'int_parsing', loc: ['query', name],
-      msg: 'Input should be a valid integer, unable to parse string as an integer',
-      input: raw,
-    }]);
-  }
-  if (min !== undefined && parsed < min) {
-    return validationError(c, [{
-      type: 'greater_than_equal', loc: ['query', name],
-      msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
-    }]);
-  }
-  if (max !== undefined && parsed > max) {
-    return validationError(c, [{
-      type: 'less_than_equal', loc: ['query', name],
-      msg: `Input should be less than or equal to ${max}`, input: String(parsed),
-    }]);
-  }
-  return parsed;
+  return queryInt(c, name, def, min, max);
 }
 
 /** 严格解析 Pydantic bool query；非法返回 null。 */
@@ -122,44 +90,11 @@ function parseTagsList(csv: string | null): string[] {
 }
 
 function parseQueryFloat(c: any, name: string, min?: number, max?: number): number | null | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return null;
-  const trimmed = String(raw).trim();
-  const parsed = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)
-    ? Number(trimmed) : Number.NaN;
-  if (!trimmed || !Number.isFinite(parsed)) {
-    return validationError(c, [{
-      type: 'float_parsing', loc: ['query', name],
-      msg: 'Input should be a valid number, unable to parse string as a number',
-      input: raw,
-    }]);
-  }
-  if (min !== undefined && parsed < min) {
-    return validationError(c, [{
-      type: 'greater_than_equal', loc: ['query', name],
-      msg: `Input should be greater than or equal to ${min}`, input: String(parsed),
-    }]);
-  }
-  if (max !== undefined && parsed > max) {
-    return validationError(c, [{
-      type: 'less_than_equal', loc: ['query', name],
-      msg: `Input should be less than or equal to ${max}`, input: String(parsed),
-    }]);
-  }
-  return parsed;
+  return queryFloat(c, name, min, max);
 }
 
 function parseQueryDateTimeRaw(c: any, name: string): string | null | Response {
-  const raw = c.req.query(name);
-  if (raw === undefined) return null;
-  const trimmed = String(raw);
-  if (!isValidPydanticDatetimeString(trimmed)) {
-    return validationError(c, [{
-      type: 'datetime_parsing', loc: ['query', name],
-      msg: 'Input should be a valid datetime, invalid date or time', input: raw,
-    }]);
-  }
-  return trimmed;
+  return queryDateTime(c, name);
 }
 
 /** Python datetime.isoformat() 风格 UTC（+00:00，毫秒非 0 补 6 位） */
@@ -1388,12 +1323,14 @@ workspaceRouter.get('/analytics', async (c) => {
     return validationError(c, [{
       type: 'literal_error', loc: ['query', 'scope'],
       msg: "Input should be 'month', 'year' or 'all'", input: scope,
+      ctx: { expected: "'month', 'year' or 'all'" },
     }]);
   }
   if (!['expense', 'income', 'balance'].includes(metric)) {
     return validationError(c, [{
       type: 'literal_error', loc: ['query', 'metric'],
       msg: "Input should be 'expense', 'income' or 'balance'", input: metric,
+      ctx: { expected: "'expense', 'income' or 'balance'" },
     }]);
   }
   const tzParsed = parseQueryInt(c, 'tz_offset_minutes', 0, -720, 840);

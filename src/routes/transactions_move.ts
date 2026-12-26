@@ -15,7 +15,8 @@
  */
 
 import { Hono } from 'hono';
-import { apiValidator } from '../lib/api-validator';
+import { apiValidator, decodeJsonBodyState, validateDecodedJsonState } from '../lib/api-validator';
+import { pydanticUuidStringError } from '../lib/pydantic-validation';
 import { httpError, validationError } from '../lib/http-error';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
@@ -390,9 +391,40 @@ moveRouter.post(
 // POST /write/ledgers/:ledgerId/transactions/batch/move
 // ---------------------------------------------------------------------------
 
+const moveBodyValidator = async (c: any, next: any) => {
+  const state = await decodeJsonBodyState(c, MoveSchema);
+  if (state.kind === 'fatal') return state.response;
+  const rawOperationId = c.req.header('Idempotency-Key');
+  const deviceId = c.req.header('X-Device-ID');
+  const headerIssues: Array<{ type: string; loc: (string | number)[]; msg: string; input?: unknown; ctx?: Record<string, unknown> }> = [];
+  if (rawOperationId === undefined) {
+    headerIssues.push({ type: 'missing', loc: ['header', 'Idempotency-Key'], msg: 'Field required', input: null });
+  } else {
+    const detail = pydanticUuidStringError(rawOperationId);
+    if (detail) {
+      headerIssues.push({
+        type: 'uuid_parsing', loc: ['header', 'Idempotency-Key'],
+        msg: `Input should be a valid UUID, ${detail}`,
+        input: rawOperationId,
+        ctx: { error: detail },
+      });
+    }
+  }
+  if (deviceId === undefined) {
+    headerIssues.push({ type: 'missing', loc: ['header', 'X-Device-ID'], msg: 'Field required', input: null });
+  }
+  const { issues: bodyIssues, data } = await validateDecodedJsonState(c, MoveSchema, state);
+  const issues = [...headerIssues, ...bodyIssues];
+  if (issues.length) return validationError(c, issues);
+  (c.req as any).addValidatedData('json', data);
+  await next();
+};
+
+const moveValidatorType = apiValidator('json', MoveSchema);
+
 moveRouter.post(
   '/ledgers/:ledgerId/transactions/batch/move',
-  apiValidator('json', MoveSchema),
+  moveBodyValidator as unknown as typeof moveValidatorType,
   async (c) => {
     const userId = c.get('userId');
     const db = c.env.DB;
@@ -400,29 +432,15 @@ moveRouter.post(
     const req = c.req.valid('json');
     const serverNow = nowUtc();
 
-    const rawOperationId = c.req.header('Idempotency-Key');
-    const deviceId = c.req.header('X-Device-ID');
-    const headerIssues: Array<{ type: string; loc: string[]; msg: string; input?: unknown }> = [];
-    if (!rawOperationId) {
-      headerIssues.push({ type: 'missing', loc: ['header', 'idempotency-key'], msg: 'Field required' });
-    } else if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(rawOperationId)
-      && !/^[0-9a-fA-F]{32}$/.test(rawOperationId)) {
-      headerIssues.push({
-        type: 'uuid_parsing', loc: ['header', 'idempotency-key'],
-        msg: 'Input should be a valid UUID', input: rawOperationId,
-      });
-    }
-    if (!deviceId) {
-      headerIssues.push({ type: 'missing', loc: ['header', 'x-device-id'], msg: 'Field required' });
-    }
-    if (headerIssues.length) return validationError(c, headerIssues);
-    const hex = rawOperationId!.replace(/-/g, '').toLowerCase();
+    const rawOperationId = c.req.header('Idempotency-Key') ?? '';
+    const deviceId = c.req.header('X-Device-ID') ?? '';
+    const hex = rawOperationId.replace(/-/g, '').toLowerCase();
     const operationId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 
     // 设备身份校验（pull 协议同样用它跳过本设备事件）
     const device = await db
       .prepare('SELECT id FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
-      .bind(deviceId!, userId)
+      .bind(deviceId, userId)
       .first();
     if (!device) return c.json({ detail: 'Invalid device' }, 401);
 

@@ -53,13 +53,22 @@ summaryRouter.get('/', async (c) => {
   const db = injectedDb ?? c.env.DB;
   const ledgerExternalId = c.req.query('ledger_id');
 
-  if (!ledgerExternalId) {
+  if (ledgerExternalId === undefined) {
     // 对齐原版 Query(..., min_length=1)：缺失 ledger_id 是 422 验证 envelope
     return validationError(c, [{
       type: 'missing',
       loc: ['query', 'ledger_id'],
       msg: 'Field required',
       input: null,
+    }]);
+  }
+  if (ledgerExternalId.length < 1) {
+    return validationError(c, [{
+      type: 'string_too_short',
+      loc: ['query', 'ledger_id'],
+      msg: 'String should have at least 1 character',
+      input: ledgerExternalId,
+      ctx: { min_length: 1 },
     }]);
   }
 

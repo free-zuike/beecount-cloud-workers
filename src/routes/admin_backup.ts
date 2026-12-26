@@ -28,7 +28,6 @@ import { boundedInt } from '../lib/query-params';
 
 import { Hono, type MiddlewareHandler } from 'hono';
 import { serverLogger } from '../lib/logger';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { getFirstEnabledS3Config } from './sys_config';
@@ -37,27 +36,12 @@ import { performBackupFanOut, calculateNextRun, validateCronExpression, resolveA
 import { refreshAccessToken, listOAuth2Files } from '../lib/oauth2-storage';
 import { insertAuditLog, insertAuditRecord } from '../lib/audit';
 import { httpError, validationError } from '../lib/http-error';
+import { pathInt, pathIntIssues } from '../lib/pydantic-query';
+import { coercePydanticInt } from '../lib/pydantic-validation';
+import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { requireAnyScopes } from '../middleware/scope';
 import { toPydanticUtcIso } from '../lib/datetime';
-import { zodIssuesToPydantic } from '../lib/api-validator';
-
-/**
- * �?FastAPI 兼容错误格式�?zValidator 包装
- */
-function apiValidator<T extends z.ZodTypeAny>(target: 'json' | 'query' | 'form', schema: T) {
-  return zValidator(target, schema, (result, c) => {
-    if (result.success) return;
-    return c.json({
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Request validation failed',
-        request_id: c.req.header('cf-ray') || '',
-      },
-      detail: 'Request validation failed',
-      validation: zodIssuesToPydantic(result.error.issues, target === 'query' ? 'query' : 'body'),
-    }, 422);
-  });
-}
+import { apiValidator, decodeJsonBodyState, validateDecodedJsonState } from '../lib/api-validator';
 
 /**
  * 安全解析 config_summary，兼容旧的非 JSON 格式（如 {key:value}�?
@@ -558,6 +542,23 @@ async function testS3Connection(
 // Schema 定义
 // ===========================
 
+function pathJsonValidator<T extends z.ZodTypeAny>(
+  paramName: string, alias: string, schema: T,
+) {
+  const validator = apiValidator('json', schema);
+  const middleware = async (c: any, next: any) => {
+    const state = await decodeJsonBodyState(c, schema);
+    if (state.kind === 'fatal') return state.response;
+    const pathIssues = pathIntIssues(c.req.param(paramName), alias);
+    const { issues: bodyIssues, data } = await validateDecodedJsonState(c, schema, state);
+    const issues = [...pathIssues, ...bodyIssues];
+    if (issues.length) return validationError(c, issues);
+    (c.req as any).addValidatedData('json', data);
+    await next();
+  };
+  return middleware as unknown as typeof validator;
+}
+
 const RemoteCreateSchema = z.object({
   name: z.string().min(1).max(64).regex(/^[A-Za-z0-9_\-]+$/),
   backend_type: z.string().min(1).max(32),
@@ -577,7 +578,7 @@ const RemoteTestSchema = z.object({
   config: z.record(z.any()),
 });
 
-const remoteIdInt = z.union([z.number().int(), z.string().regex(/^[+-]?\d+$/).transform(Number)]);
+const remoteIdInt = z.preprocess((v) => coercePydanticInt(v), z.number().int());
 const ScheduleCreateSchema = z.object({
   name: z.string().min(1).max(128),
   cron_expr: z.string().min(1).max(64),
@@ -900,13 +901,12 @@ backupRouter.post('/remotes', apiValidator('json', RemoteCreateSchema), async (c
 /**
  * 更新备份远程配置
  */
-backupRouter.patch('/remotes/:id', apiValidator('json', RemoteUpdateSchema), async (c) => {
+backupRouter.patch('/remotes/:id', pathJsonValidator('id', 'remote_id', RemoteUpdateSchema), async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
-  if (!/^[+-]?\d+$/.test(remoteId.trim())) {
-    return validationError(c, [{ type: 'int_parsing', loc: ['path', 'remote_id'], msg: 'Input should be a valid integer, unable to parse string as an integer', input: remoteId }]);
-  }
+  const remoteIdParsed = pathInt(c, 'id', 'remote_id');
+  if (remoteIdParsed instanceof Response) return remoteIdParsed;
   const req = c.req.valid('json') as {
     config?: Record<string, string> | null; encrypted?: boolean | null; age_passphrase?: string | null;
   };
@@ -980,6 +980,8 @@ backupRouter.patch('/remotes/:id', apiValidator('json', RemoteUpdateSchema), asy
  * 删除备份远程配置
  */
 backupRouter.delete('/remotes/:id', async (c) => {
+  const _pathId = pathInt(c, 'id', 'remote_id');
+  if (_pathId instanceof Response) return _pathId;
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
@@ -1009,6 +1011,8 @@ backupRouter.delete('/remotes/:id', async (c) => {
  * 显示备份远程配置完整信息（解密后�?
  */
 backupRouter.get('/remotes/:id/reveal', async (c) => {
+  const _pathId = pathInt(c, 'id', 'remote_id');
+  if (_pathId instanceof Response) return _pathId;
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
@@ -1060,6 +1064,8 @@ backupRouter.get('/remotes/:id/reveal', async (c) => {
  * 测试指定备份远程配置连通�?
  */
 backupRouter.post('/remotes/:id/test', async (c) => {
+  const _pathId = pathInt(c, 'id', 'remote_id');
+  if (_pathId instanceof Response) return _pathId;
   const db = c.env.DB;
   const userId = c.get('userId');
   const remoteId = c.req.param('id');
@@ -1522,7 +1528,9 @@ backupRouter.post('/schedules', apiValidator('json', ScheduleCreateSchema), asyn
 /**
  * 更新备份调度
  */
-backupRouter.patch('/schedules/:id', apiValidator('json', ScheduleUpdateSchema), async (c) => {
+backupRouter.patch('/schedules/:id', pathJsonValidator('id', 'schedule_id', ScheduleUpdateSchema), async (c) => {
+  const _pathId = pathInt(c, 'id', 'schedule_id');
+  if (_pathId instanceof Response) return _pathId;
   const db = c.env.DB;
   const scheduleId = c.req.param('id');
   const userId = c.get('userId');
@@ -1626,6 +1634,8 @@ backupRouter.patch('/schedules/:id', apiValidator('json', ScheduleUpdateSchema),
  * 删除备份调度
  */
 backupRouter.delete('/schedules/:id', async (c) => {
+  const _pathId = pathInt(c, 'id', 'schedule_id');
+  if (_pathId instanceof Response) return _pathId;
   const db = c.env.DB;
   const scheduleId = c.req.param('id');
   const userId = c.get('userId');
@@ -1648,6 +1658,8 @@ backupRouter.delete('/schedules/:id', async (c) => {
  * 手动触发备份调度运行
  */
 backupRouter.post('/schedules/:id/run-now', async (c) => {
+  const _pathId = pathInt(c, 'id', 'schedule_id');
+  if (_pathId instanceof Response) return _pathId;
   const db = c.env.DB;
   const scheduleId = c.req.param('id');
   const userId = c.get('userId');
@@ -2497,32 +2509,21 @@ adminBackupsRouter.post('/backups/upload-db', async (c) => {
   const db = c.env.DB;
   const r2 = c.env.R2;
 
-  let formData: FormData;
-  try {
-    formData = await c.req.formData();
-  } catch {
-    return validationError(c, [{
-      type: 'missing', loc: ['body'], msg: 'Field required',
-    }]);
-  }
-  const rawLedgerId = formData.get('ledger_id');
-  if (typeof rawLedgerId !== 'string' || rawLedgerId === '') {
-    if (rawLedgerId === null) {
-      return validationError(c, [{
-        type: 'missing', loc: ['body', 'ledger_id'], msg: 'Field required',
-      }]);
-    }
-    return validationError(c, [{
-      type: 'string_type', loc: ['body', 'ledger_id'], msg: 'Input should be a valid string',
-    }]);
-  }
-  const rawFile = formData.get('file');
-  if (!rawFile || typeof rawFile === 'string' || typeof (rawFile as Blob).arrayBuffer !== 'function') {
-    return validationError(c, [{
-      type: 'missing', loc: ['body', 'file'], msg: 'Field required',
-    }]);
-  }
-  const file = rawFile as File;
+  const { formData, error: formError } = await readFormDataSafe(c);
+  if (formError) return c.json({ detail: formError }, 400);
+  const ledgerResult = formStringValue(formData.get('ledger_id'), 'ledger_id', true);
+  const fileResult = formFileValue(formData.get('file'), 'file');
+  const noteResult = formStringValue(formData.get('note'), 'note', false);
+  const metadataResult = formStringValue(formData.get('metadata'), 'metadata', false);
+  const formIssues = [
+    ...ledgerResult.issues,
+    ...fileResult.issues,
+    ...noteResult.issues,
+    ...metadataResult.issues,
+  ];
+  if (formIssues.length) return validationError(c, formIssues);
+  const rawLedgerId = ledgerResult.value!;
+  const file = fileResult.value!;
 
   const ledger = await findAccessibleLedgerForBackup(db, userId, rawLedgerId);
   if (!ledger) {
@@ -2538,7 +2539,7 @@ adminBackupsRouter.post('/backups/upload-db', async (c) => {
   }
 
   const metadataObj: Record<string, unknown> = {};
-  const rawMetadata = formData.get('metadata');
+  const rawMetadata = metadataResult.value;
   if (typeof rawMetadata === 'string' && rawMetadata.trim()) {
     let parsedMeta: unknown;
     try {
@@ -2551,7 +2552,7 @@ adminBackupsRouter.post('/backups/upload-db', async (c) => {
     }
     Object.assign(metadataObj, parsedMeta);
   }
-  const rawNote = formData.get('note');
+  const rawNote = noteResult.value;
   if (typeof rawNote === 'string' && rawNote) {
     metadataObj.note = rawNote;
   }

@@ -40,6 +40,8 @@ import { EmbeddingNotConfiguredError, embedQuery, getRagService } from '../servi
 import type { RetrievedChunk } from '../services/rag-index';
 import { serverLogger } from '../lib/logger';
 import { httpErrorPayload, validationError } from '../lib/http-error';
+import { queryBool } from '../lib/pydantic-query';
+import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { apiValidator } from '../lib/api-validator';
 import { parseSafeExternalHttpsUrl, readResponseBodyLimited } from '../lib/external-url';
 import { bytesToBase64 } from '../lib/base64';
@@ -609,22 +611,17 @@ export const AiParseTxTextSchema = z.object({
 });
 
 export const AiTestProviderSchema = z.object({
-  provider: z.union([
-    z.string(),
-    z.object({
-      id: z.string().optional(),
-      apiKey: z.string(),
-      baseUrl: z.string(),
-      textModel: z.string().optional(),
-      visionModel: z.string().optional(),
-      audioModel: z.string().optional(),
-      name: z.string().optional(),
-    }),
-  ]),
-  capability: z.enum(['text', 'vision', 'speech']).optional(),
-  model: z.string().optional(),
-  api_key: z.string().optional(),
-  base_url: z.string().optional(),
+  provider: z.object({
+    id: z.string().nullable().optional(),
+    name: z.string().nullable().optional(),
+    isBuiltIn: z.boolean().default(false),
+    apiKey: z.string().default(''),
+    baseUrl: z.string().default(''),
+    textModel: z.string().default(''),
+    visionModel: z.string().default(''),
+    audioModel: z.string().default(''),
+  }),
+  capability: z.enum(['text', 'vision', 'speech']),
 });
 
 export const AiSpeechToTextSchema = z.object({
@@ -662,7 +659,9 @@ const aiRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 aiRouter.get('/docs-index/status', async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
   if (denied) return denied;
-  const checkLatest = c.req.query('check_latest') === 'true';
+  const checkLatestParsed = queryBool(c, 'check_latest', false);
+  if (checkLatestParsed instanceof Response) return checkLatestParsed;
+  const checkLatest = checkLatestParsed;
   const service = getRagService(c.env);
   await service.init();
   const status = checkLatest ? await service.checkLatest() : service.statusValue();
@@ -799,20 +798,18 @@ aiRouter.post('/parse-tx-image', async (c) => {
   const db = c.env.DB;
 
   // 1. multipart FormData 解析
-  const formData = await c.req.formData();
-  const imageFile = formData.get('image') as File | null;
-  const ledgerId = (formData.get('ledger_id') as string | null) || undefined;
-  const locale = (formData.get('locale') as string | null) || 'zh';
-
-  if (!imageFile) {
-    // 对齐原版 File(...) 必填：缺失 → 422 验证 envelope
-    return validationError(c, [{
-      type: 'missing',
-      loc: ['body', 'image'],
-      msg: 'Field required',
-      input: null,
-    }]);
+  const { formData, error: formError } = await readFormDataSafe(c);
+  if (formError) {
+    return c.json({ detail: formError }, 400);
   }
+  const imageResult = formFileValue(formData.get('image'), 'image');
+  const ledgerResult = formStringValue(formData.get('ledger_id'), 'ledger_id', false);
+  const localeResult = formStringValue(formData.get('locale'), 'locale', false);
+  const formIssues = [...imageResult.issues, ...ledgerResult.issues, ...localeResult.issues];
+  if (formIssues.length) return validationError(c, formIssues);
+  const imageFile = imageResult.value!;
+  const ledgerId = ledgerResult.value || undefined;
+  const locale = localeResult.value ?? 'zh';
 
   // 2. 校验 mime + size（对齐原版 5MB / jpg-png-webp-gif）
   const mime = (imageFile.type || '').toLowerCase();
@@ -1225,7 +1222,6 @@ export function resetRateLimitsForTest(): void {
  */
 aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), async (c) => {
   const userId = c.get('userId');
-  const db = c.env.DB;
   const req = c.req.valid('json');
   const startTime = Date.now();
 
@@ -1240,74 +1236,27 @@ aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), asyn
     }, 429);
   }
 
-  let apiKey = req.api_key ?? '';
-  let baseUrl = req.base_url ?? '';
-  let model = req.model ?? '';
-  const capability = req.capability || 'text';
-  let providerId: string;
-  
-  // 处理 provider 字段：可以是字符串 ID 或完整对象
-  if (typeof req.provider === 'object' && req.provider !== null) {
-    // provider 是对象，直接使用其中的配置
-    const providerObj = req.provider as {
-      id?: string;
-      apiKey: string;
-      baseUrl: string;
-      textModel?: string;
-      visionModel?: string;
-      audioModel?: string;
-    };
-    providerId = providerObj.id || 'unknown';
-    apiKey = apiKey || providerObj.apiKey;
-    baseUrl = baseUrl || providerObj.baseUrl;
-    
-    // 根据 capability 选择模型（对齐原版，model 为空时后续检查 MISSING_FIELDS）
-    if (capability === 'vision') {
-      model = model || providerObj.visionModel || '';
-    } else if (capability === 'speech') {
-      model = model || providerObj.audioModel || '';
-    } else {
-      model = model || providerObj.textModel || '';
-    }
-  } else {
-    // provider 是字符串 ID，从数据库配置中查找
-    providerId = req.provider as string;
-    
-    const profile = await db
-      .prepare('SELECT ai_config_json FROM user_profiles WHERE user_id = ?')
-      .bind(userId)
-      .first<{ ai_config_json: string | null }>();
-
-    const aiConfig = parseAiConfig(profile?.ai_config_json ?? null);
-    
-    if (!apiKey || !baseUrl) {
-      const provider = aiConfig.providers?.find(p => p.id === providerId);
-      if (provider) {
-        apiKey = apiKey || provider.apiKey;
-        baseUrl = baseUrl || provider.baseUrl;
-        // 根据 capability 选对应模型字段（对齐原版）
-        if (capability === 'vision') {
-          model = model || provider.visionModel || '';
-        } else if (capability === 'speech') {
-          model = model || provider.audioModel || '';
-        } else {
-          model = model || provider.textModel || '';
-        }
-      }
-    }
-  }
+  const p = req.provider;
+  const capability = req.capability;
+  const providerId = p.id || 'unknown';
+  const apiKey = p.apiKey;
+  const baseUrl = p.baseUrl;
 
   if (!apiKey || !baseUrl) {
     return c.json({
       success: false,
       error_code: 'AI_TEST_MISSING_FIELDS',
-      error_message: `Missing API key or base URL for provider: ${providerId}`,
+      error_message: 'apiKey or baseUrl empty',
       latency_ms: Date.now() - startTime,
       preview: '',
     });
   }
 
-  // 模型为空时返回 MISSING_FIELDS（对齐原版）
+  const model = capability === 'vision'
+    ? p.visionModel
+    : capability === 'speech'
+      ? p.audioModel
+      : p.textModel;
   if (!model) {
     return c.json({
       success: false,
@@ -1334,7 +1283,7 @@ aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), asyn
       ];
       content = await callAiChatJson(baseUrl, apiKey, model, messages, 10000, false, 16, providerId);
     }
-    
+
     return c.json({
       success: true,
       latency_ms: Date.now() - startTime,
@@ -1342,7 +1291,7 @@ aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), asyn
     });
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : 'Connection failed';
-    
+
     let errorCode = 'AI_TEST_UNKNOWN';
     if (errorMsg.includes('401') || errorMsg.includes('403') || errorMsg.includes('auth') || errorMsg.includes('API key')) {
       errorCode = 'AI_TEST_AUTH';
@@ -1357,7 +1306,7 @@ aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), asyn
     } else if (errorMsg.includes('network') || errorMsg.includes('fetch') || errorMsg.includes('ECONNREFUSED')) {
       errorCode = 'AI_TEST_NETWORK';
     }
-    
+
     return c.json({
       success: false,
       error_code: errorCode,

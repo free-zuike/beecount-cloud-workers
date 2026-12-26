@@ -13,7 +13,7 @@ import { apiValidator } from '../lib/api-validator';
 import { z } from 'zod';
 import { httpError } from '../lib/http-error';
 import { ValueError } from '../lib/value-error';
-import { isValidPydanticDateString } from '../lib/datetime';
+import { coercePydanticInt, pydanticDateSchema, pydanticPositiveFloatSchema, pydanticUuidSchema } from '../lib/pydantic-validation';
 
 import { requireAnyScopes } from '../middleware/scope';
 import { lastImportedDates } from '../services/recurring-handoff';
@@ -45,7 +45,7 @@ function mcpContext(c: { env: { DB: D1Database; JWT_SECRET: string }; get(key: s
 
 const LocalOccurrenceSchema = z.object({
   sync_id: z.string().min(1).max(255),
-  date: z.string().refine(isValidPydanticDateString, 'Input should be a valid date'),
+  date: pydanticDateSchema(),
 });
 
 const PydanticStrictBool = z.preprocess((v) => {
@@ -71,18 +71,16 @@ const PydanticFloatNumber = z.preprocess((v) => {
   return v;
 }, z.number().finite());
 
-const PydanticIntNumber = z.preprocess((v) => {
-  if (typeof v === 'string') {
-    const t = v.trim();
-    if (/^[+-]?\d+$/.test(t)) return Number(t);
-    const m = /^([+-]?\d+)\.0+$/.exec(t);
-    if (m) return Number(m[1]);
-  }
-  return v;
-}, z.number().int());
+const PydanticIntNumber = z.preprocess((v) => coercePydanticInt(v), z.number().int());
+
+function PydanticIntRange(min: number, max?: number) {
+  let n = z.number().int().min(min);
+  if (max !== undefined) n = n.max(max);
+  return z.preprocess((v) => coercePydanticInt(v), n);
+}
 
 const RecurringTxItemSchema = z.object({
-  amount: PydanticFloatNumber.refine((v) => v > 0 && !Number.isNaN(v), 'Input should be greater than 0'),
+  amount: pydanticPositiveFloatSchema({ rejectBoolean: true }),
   tx_type: z.enum(['expense', 'income', 'transfer']).default('expense'),
   happened_at: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
@@ -97,10 +95,7 @@ const RecurringTxItemSchema = z.object({
   to_account_id: z.string().nullable().optional(),
   from_account: z.string().nullable().optional(),
   to_account: z.string().nullable().optional(),
-  native_amount: z.union([
-    PydanticFloatNumber.refine((v) => v > 0, 'Input should be greater than 0'),
-    z.null(),
-  ]).optional(),
+  native_amount: pydanticPositiveFloatSchema().nullable().optional(),
   exclude_from_stats: PydanticStrictBool.default(false),
   exclude_from_budget: PydanticStrictBool.default(false),
   attachments: z.array(z.string()).nullable().optional(),
@@ -110,12 +105,12 @@ const RecurringDataSchema = z.object({
   name: z.string().min(1).max(255),
   transaction: RecurringTxItemSchema,
   frequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']),
-  interval: PydanticIntNumber.refine((v) => v >= 1 && v <= 365, 'Input should be between 1 and 365').default(1),
+  interval: PydanticIntRange(1, 365).default(1),
   starts_at: z.string(),
   time_zone: z.string(),
-  day_of_month: PydanticIntNumber.refine((v) => v >= 1 && v <= 31, 'Input should be between 1 and 31').nullable().optional(),
-  day_of_week: PydanticIntNumber.refine((v) => v >= 1 && v <= 7, 'Input should be between 1 and 7').nullable().optional(),
-  month_of_year: PydanticIntNumber.refine((v) => v >= 1 && v <= 12, 'Input should be between 1 and 12').nullable().optional(),
+  day_of_month: PydanticIntRange(1, 31).nullable().optional(),
+  day_of_week: PydanticIntRange(1, 7).nullable().optional(),
+  month_of_year: PydanticIntRange(1, 12).nullable().optional(),
   ends_at: z.string().nullable().optional(),
   enabled: PydanticStrictBool.default(true),
   allow_backfill: PydanticStrictBool.default(false),
@@ -127,14 +122,14 @@ const RuleChangeSchema = z.object({
   data: RecurringDataSchema.nullable().optional(),
   // 旧 MCP 写入的规则 ID 不是 UUID 格式 —— 上游 REST 路由也不校验 uuid，
   // 只要求非空；宽松为普通字符串
-  record_id: z.string().uuid().nullable().optional(),
-  expected_revision: PydanticIntNumber.refine((v) => v >= 1, 'Input should be greater than or equal to 1').nullable().optional(),
-  client_id: z.string().uuid().nullable().optional(),
+  record_id: pydanticUuidSchema().nullable().optional(),
+  expected_revision: PydanticIntRange(1).nullable().optional(),
+  client_id: pydanticUuidSchema().nullable().optional(),
   confirm: PydanticStrictBool.default(false),
   migrate: PydanticStrictBool.default(false),
   automatic: PydanticStrictBool.default(false),
-  consumed_through: z.string().refine(isValidPydanticDateString, 'Input should be a valid date').nullable().optional(),
-  last_generated_date: z.string().refine(isValidPydanticDateString, 'Input should be a valid date').nullable().optional(),
+  consumed_through: pydanticDateSchema().nullable().optional(),
+  last_generated_date: pydanticDateSchema().nullable().optional(),
   distinct: PydanticStrictBool.default(false),
   local_transactions: z.array(LocalOccurrenceSchema).max(50000).default([]),
   reviewed_mapping: z.string().nullable().optional(),

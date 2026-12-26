@@ -33,6 +33,7 @@ import { ensureMaterialCategoryIcon } from '../../services/category_icon';
 import { httpError, httpErrorPayload, validationError } from '../../lib/http-error';
 import { requireAnyScopes } from '../../middleware/scope';
 import { apiValidator } from '../../lib/api-validator';
+import { pydanticDatetimeSchema } from '../../lib/pydantic-validation';
 import { incMetric } from '../../lib/metrics';
 
 export const pushRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -55,8 +56,8 @@ export const SyncPushRequestSchema = z.object({
       entity_type: z.string(),
       entity_sync_id: z.string(),
       action: z.enum(['upsert', 'delete']),
-      payload: z.any().nullable().optional().default({}),
-      updated_at: z.string().or(z.date()),
+      payload: z.record(z.any()),
+      updated_at: pydanticDatetimeSchema(),
       scope: z.string().optional().nullable(),
     })
   ),

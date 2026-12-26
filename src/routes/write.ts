@@ -26,6 +26,7 @@
  * @module routes/write
  */
 import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
 
 import { Hono } from 'hono';
 
@@ -632,6 +633,7 @@ const WriteLedgerCreateSchema = z.object({
 /** 更新账本元信息请求 */
 const WriteLedgerMetaUpdateSchema = z.object({
   base_change_id: z.number().int().min(0),
+  request_id: z.string().max(128).nullable().optional(),
   ledger_name: z.string().min(1).max(255).nullable().optional(),
   currency: z.string().min(1).max(16).nullable().optional(),
   month_start_day: z.number().int().min(1).max(28).nullable().optional(),
@@ -640,7 +642,7 @@ const WriteLedgerMetaUpdateSchema = z.object({
 /** 基础写请求（包含 base_change_id） */
 const WriteBaseSchema = z.object({
   base_change_id: z.number().int().min(0),
-  request_id: z.string().max(128).optional(),
+  request_id: z.string().max(128).nullable().optional(),
 });
 
 /** 删除交易请求（expected_revision 对齐原版 _commit_write_fast_tx 乐观锁） */
@@ -653,7 +655,7 @@ const WriteTransactionCreateSchema = WriteBaseSchema.extend({
   ledger_id: z.string().optional(),
   tx_type: z.enum(['expense', 'income', 'transfer']).default('expense'),
   amount: z.number(),
-  happened_at: z.string().refine(isValidPydanticDatetimeString, 'Input should be a valid datetime').or(z.date()),
+  happened_at: pydanticDatetimeSchema(),
   note: z.string().nullable().optional(),
   category_name: z.string().nullable().optional(),
   category_kind: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
@@ -679,7 +681,7 @@ const WriteTransactionCreateSchema = WriteBaseSchema.extend({
 const WriteTransactionUpdateSchema = WriteBaseSchema.extend({
   tx_type: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
   amount: z.number().nullable().optional(),
-  happened_at: z.string().refine(isValidPydanticDatetimeString, 'Input should be a valid datetime').or(z.date()).nullable().optional(),
+  happened_at: pydanticDatetimeSchema().nullable().optional(),
   note: z.string().nullable().optional(),
   category_name: z.string().nullable().optional(),
   category_kind: z.enum(['expense', 'income', 'transfer']).nullable().optional(),
@@ -3020,12 +3022,12 @@ writeRouter.delete('/exchange-rate-overrides', async (c) => {
   const serverNow = nowUtc();
   const deviceId = writeDeviceId(c);
 
-  const queryIssues: Array<{ type: string; loc: string[]; msg: string }> = [];
+  const queryIssues: Array<{ type: string; loc: string[]; msg: string; input?: unknown }> = [];
   if (rawBase === undefined) {
-    queryIssues.push({ type: 'missing', loc: ['query', 'base_currency'], msg: 'Field required' });
+    queryIssues.push({ type: 'missing', loc: ['query', 'base_currency'], msg: 'Field required', input: null });
   }
   if (rawQuote === undefined) {
-    queryIssues.push({ type: 'missing', loc: ['query', 'quote_currency'], msg: 'Field required' });
+    queryIssues.push({ type: 'missing', loc: ['query', 'quote_currency'], msg: 'Field required', input: null });
   }
   if (queryIssues.length) return validationError(c, queryIssues);
 

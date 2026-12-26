@@ -20,7 +20,6 @@
 import { toNaiveUtcIso } from '../lib/datetime';
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { validateAccessToken, validateSignedToken, createAccessToken, createRefreshToken, verifyPassword, sha256 } from '../auth';
@@ -37,7 +36,7 @@ function nowUtc(): string {
 
 import * as OTPAuth from 'otpauth';
 import { httpError, validationError } from '../lib/http-error';
-import { zodIssuesToPydantic } from '../lib/api-validator';
+import { pydanticJsonValidator } from '../lib/api-validator';
 
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = '';
@@ -255,8 +254,8 @@ const TwoFAConfirmSchema = z.object({
 
 const TwoFAVerifySchema = z.object({
   challenge_token: z.string(),
-  code: z.string(),
   method: z.enum(['totp', 'recovery_code']).default('totp'),
+  code: z.string(),
   device_id: z.string().nullable().optional(),
   device_name: z.string().nullable().optional(),
   platform: z.string().nullable().optional(),
@@ -276,10 +275,7 @@ const TwoFARegenerateSchema = z.object({
 });
 
 function twoFAJsonValidator<T extends z.ZodTypeAny>(schema: T) {
-  return zValidator('json', schema, (result, c) => {
-    if (result.success) return;
-    return validationError(c, zodIssuesToPydantic(result.error.issues, 'body') as any);
-  });
+  return pydanticJsonValidator(schema);
 }
 
 /** 导出 2FA 写请求 schema 供契约差分测试内省（与上游 pydantic 模型比对必填性/类型）。 */

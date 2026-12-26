@@ -16,11 +16,10 @@
  */
 
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { httpError, validationError } from '../lib/http-error';
-import { coercePydanticInt, zodIssuesToPydantic } from '../lib/api-validator';
+import { coercePydanticInt, pydanticJsonValidator } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
 import { toPythonUtcIso } from '../lib/datetime';
 
@@ -79,10 +78,7 @@ const PatUpdateSchema = z.object({
 });
 
 function patJsonValidator<T extends z.ZodTypeAny>(schema: T) {
-  return zValidator('json', schema, (result, c) => {
-    if (result.success) return;
-    return validationError(c, zodIssuesToPydantic(result.error.issues, 'body') as any);
-  });
+  return pydanticJsonValidator(schema);
 }
 
 /** 对齐 Python json.dumps(list[str]) 的 scopes_json 存储格式。 */
