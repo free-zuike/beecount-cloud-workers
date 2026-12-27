@@ -36,11 +36,12 @@ describe('list_operations 输出契约（对齐上游 operation_out）', () => {
     });
     const c = mcpCtx(h, 'u1');
     (c as unknown as { env: { DB: unknown } }).env = { DB: h.db };
-    const res = (await listOperations(c, { ledger_id: 'L1', limit: 10 })) as unknown as { operations: Record<string, unknown>[] };
+    // 对齐上游 list_operations：裸数组（不是 {operations: [...]}）
+    const res = (await listOperations(c, { ledger_id: 'L1', limit: 10 })) as unknown as Record<string, unknown>[];
 
-    expect(Array.isArray(res.operations)).toBe(true);
-    expect(res.operations).toHaveLength(1);
-    const op = res.operations[0];
+    expect(Array.isArray(res)).toBe(true);
+    expect(res).toHaveLength(1);
+    const op = res[0];
     expect(op.operation_id).toBe('op-1');
     expect(op.status).toBe('completed');
     expect(op.kind).toBe('import_plan');
@@ -67,9 +68,9 @@ describe('list_operations 输出契约（对齐上游 operation_out）', () => {
     seed(h);
     const c = mcpCtx(h, 'u1');
     (c as unknown as { env: { DB: unknown } }).env = { DB: h.db };
-    const res = (await listOperations(c, { ledger_id: 'L1', limit: 999 })) as unknown as { operations: unknown[] };
-    expect(Array.isArray(res.operations)).toBe(true);
-    expect(res.operations).toHaveLength(0);
+    const res = (await listOperations(c, { ledger_id: 'L1', limit: 999 })) as unknown as unknown[];
+    expect(Array.isArray(res)).toBe(true);
+    expect(res).toHaveLength(0);
   });
 });
 

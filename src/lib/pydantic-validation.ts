@@ -7,6 +7,7 @@
  * - Pydantic v2 风格的 validation[]（type/loc/msg/input/ctx）映射与 union 分支错误。
  */
 import { z } from 'zod';
+import { pyFloat, pyInt } from './py-repr';
 
 export interface PydanticIssue {
   type: string;
@@ -34,7 +35,16 @@ function jsonErr(pos: number, msg: string): JsonError {
   return { __jsonError: true, pos, msg };
 }
 
-export function decodeJsonFastApi(text: string): { ok: true; value: unknown } | { ok: false; pos: number; msg: string } {
+/**
+ * pythonNumbers：按 Python json.loads 的值语义返回数字 —— 整数字面量是 PyInt（保留任意精度），
+ * 带小数点/指数的是 PyFloat，并接受 NaN / Infinity / -Infinity 常量。默认关闭（FastAPI 422 路径
+ * 只关心错误位置，不需要区分 int/float）。
+ */
+export function decodeJsonFastApi(
+  text: string,
+  opts: { pythonNumbers?: boolean } = {},
+): { ok: true; value: unknown } | { ok: false; pos: number; msg: string } {
+  const pythonNumbers = opts.pythonNumbers === true;
   let i = 0;
   const n = text.length;
   const skipWs = () => {
@@ -79,7 +89,7 @@ export function decodeJsonFastApi(text: string): { ok: true; value: unknown } | 
     throw jsonErr(start, 'Unterminated string starting at');
   };
 
-  const parseNumber = (): number => {
+  const parseNumber = (): unknown => {
     const start = i;
     if (text[i] === '-') {
       i++;
@@ -105,9 +115,14 @@ export function decodeJsonFastApi(text: string): { ok: true; value: unknown } | 
         while (isDigit(text[i])) i++;
       }
     }
-    const num = Number(text.slice(start, i));
-    if (!Number.isFinite(num)) throw jsonErr(start, 'Expecting value');
-    return num;
+    const token = text.slice(start, i);
+    if (pythonNumbers) {
+      // Python json.loads：整数字面量是任意精度 int，浮点字面量溢出得到 inf（不报错）
+      if (/^-?\d+$/.test(token)) return pyInt(/^-0+$/.test(token) ? '0' : token);
+      return pyFloat(Number(token));
+    }
+    // Python 浮点字面量溢出（1e400）得到 inf，下溢得到 0.0；这里不能当成解析错误
+    return Number(token);
   };
 
   const parseValue = (): unknown => {
@@ -159,6 +174,9 @@ export function decodeJsonFastApi(text: string): { ok: true; value: unknown } | 
     if (text.startsWith('true', i)) { i += 4; return true; }
     if (text.startsWith('false', i)) { i += 5; return false; }
     if (text.startsWith('null', i)) { i += 4; return null; }
+    if (pythonNumbers && text.startsWith('NaN', i)) { i += 3; return pyFloat(Number.NaN); }
+    if (pythonNumbers && text.startsWith('Infinity', i)) { i += 8; return pyFloat(Infinity); }
+    if (pythonNumbers && text.startsWith('-Infinity', i)) { i += 9; return pyFloat(-Infinity); }
     if (ch === '-' || isDigit(ch)) return parseNumber();
     throw jsonErr(i, 'Expecting value');
   };

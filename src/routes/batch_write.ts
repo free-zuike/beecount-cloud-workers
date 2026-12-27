@@ -29,6 +29,7 @@ import { httpError, httpErrorPayload, validationError } from '../lib/http-error'
 import { apiValidator } from '../lib/api-validator';
 import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
 import { toPydanticUtcIso } from '../lib/datetime';
+import { getRequestId } from '../lib/request-id';
 
 // ===========================
 // 辅助函数
@@ -446,7 +447,7 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
     const txType = String(tx.tx_type ?? 'expense');
     if (!['expense', 'income', 'transfer'].includes(txType)) {
       return c.json({
-        ...httpErrorPayload(400, 'write validation failed: invalid transaction type', c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(400, 'write validation failed: invalid transaction type', getRequestId(c)),
         error_code: 'BATCH_TX_INVALID',
         failed_index: i,
       }, 400);
@@ -477,7 +478,7 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return c.json({
-        ...httpErrorPayload(400, message, c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(400, message, getRequestId(c)),
         error_code: 'BATCH_TX_INVALID',
         failed_index: i,
       }, 400);

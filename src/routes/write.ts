@@ -26,6 +26,7 @@
  * @module routes/write
  */
 import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { noteLedgerAccessDenied } from '../lib/ledger-access-metric';
 import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
 
 import { Hono } from 'hono';
@@ -45,6 +46,7 @@ import { idempotencyMiddleware } from '../lib/idempotency';
 import { apiValidator } from '../lib/api-validator';
 import { httpError, validationError } from '../lib/http-error';
 import { getRateSnapshot } from '../mcp/exchange-rate';
+import { getRequestId } from '../lib/request-id';
 
 /** 空串/undefined/null 统一归一为 null —— 对齐原版：无值字段是 NULL 而非空字符串 */
 function nullOr(v: unknown): unknown {
@@ -315,6 +317,7 @@ async function findLedger(
                                WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
        )`
   ).bind(ledgerId, userId).first<{ id: string; external_id: string } & Record<string, unknown>>();
+  if (!row) await noteLedgerAccessDenied(db, ledgerId, true);
   return row ?? null;
 }
 
@@ -869,7 +872,7 @@ writeRouter.use('*', async (c, next) => {
       error: {
         code: 'WRITE_CONFLICT',
         message: 'Write conflict',
-        request_id: c.req.header('cf-ray') || '',
+        request_id: getRequestId(c),
       },
       detail: 'Write conflict',
       latest_change_id: latest?.m ?? 0,

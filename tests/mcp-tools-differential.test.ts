@@ -115,14 +115,10 @@ describe.skipIf(!hasGolden)('mcp tools/list catalog differential vs upstream', (
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
         Authorization: `Bearer ${token}`,
-        'MCP-Protocol-Version': '2026-07-28',
-        'Mcp-Method': 'tools/list',
       },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'tools/list',
-        params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } },
-      }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     }, { DB: h.db, JWT_SECRET: 'test-secret' } as never);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { result: { tools: Array<{ name: string }> } };
@@ -139,14 +135,10 @@ describe.skipIf(!hasGolden)('mcp tools/list catalog differential vs upstream', (
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
         Authorization: `Bearer ${token}`,
-        'MCP-Protocol-Version': '2026-07-28',
-        'Mcp-Method': 'tools/list',
       },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 2, method: 'tools/list',
-        params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } },
-      }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     }, { DB: h.db, JWT_SECRET: 'test-secret' } as never);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { result: { tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> } };
@@ -156,7 +148,8 @@ describe.skipIf(!hasGolden)('mcp tools/list catalog differential vs upstream', (
       const lt = localTools.get(gt.name);
       expect(lt, `本地缺少工具 ${gt.name}`).toBeDefined();
       const uDefs = (gt.inputSchema?.$defs as Record<string, any>) || {};
-      diffToolSchema(gt.name, lt!.inputSchema, {}, gt.inputSchema, uDefs, mismatches);
+      const lDefs = (lt!.inputSchema?.$defs as Record<string, any>) || {};
+      diffToolSchema(gt.name, lt!.inputSchema, lDefs, gt.inputSchema, uDefs, mismatches);
     }
     expect(mismatches, `inputSchema 漂移:\n${mismatches.join('\n')}`).toEqual([]);
   });

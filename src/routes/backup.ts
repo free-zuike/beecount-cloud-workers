@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { httpError, httpErrorPayload } from '../lib/http-error';
+import { getRequestId } from '../lib/request-id';
 
 type Bindings = {
   DB: D1Database;
@@ -211,7 +212,7 @@ backupRouter.delete('/clear-data', async (c) => {
     serverLogger.error('src.routers.admin', '[BACKUP] Clear data error:', error);
     // fork 扩展端点：envelope + message 额外字段保留原始错误摘要
     return c.json({
-      ...httpErrorPayload(500, 'Clear data failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(500, 'Clear data failed', getRequestId(c)),
       message: error instanceof Error ? error.message : String(error),
     }, 500);
   }

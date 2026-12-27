@@ -48,6 +48,7 @@ import { bytesToBase64 } from '../lib/base64';
 import { buildAskMessages, buildParseTxImageMessages, buildParseTxTextMessages, type CategoryHierarchyHint } from '../services/ai/prompts';
 import { buildOwnerHierarchy, type CategoryRow } from '../lib/category-hierarchy';
 import { requireAnyScopes } from '../middleware/scope';
+import { getRequestId } from '../lib/request-id';
 
 function nowUtc(): string {
   return new Date().toISOString();
@@ -697,7 +698,7 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
   } catch (exc) {
     // 对齐原版：NoChatProviderError → 400 + dict detail（message=str(exc)）
     return c.json({
-      ...httpErrorPayload(400, (exc as Error).message, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, (exc as Error).message, getRequestId(c)),
       error_code: 'AI_NO_CHAT_PROVIDER',
     }, 400);
   }
@@ -708,7 +709,7 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
   if (!docsIdx || docsIdx.is_empty) {
     // 对齐原版：503 + dict detail（message 带 !r 引号）
     return c.json({
-      ...httpErrorPayload(503, `docs index for lang='${req.locale}' not loaded; check server data dir`, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(503, `docs index for lang='${req.locale}' not loaded; check server data dir`, getRequestId(c)),
       error_code: 'AI_DOCS_INDEX_EMPTY',
     }, 503);
   }
@@ -721,7 +722,7 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
     if (err instanceof EmbeddingNotConfiguredError) {
       // 对齐原版：503 + dict detail message=str(exc)
       return c.json({
-        ...httpErrorPayload(503, err.message, c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(503, err.message, getRequestId(c)),
         error_code: 'AI_EMBEDDING_UNAVAILABLE',
       }, 503);
     }
@@ -817,7 +818,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
   if (!_ALLOWED_MIMES.has(mime)) {
     // 对齐原版：message 带 {mime!r} 引号 + sorted(_ALLOWED_MIMES) 列表
     return c.json({
-      ...httpErrorPayload(400, `unsupported image type: '${mime}'; allowed: ['image/gif', 'image/jpeg', 'image/png', 'image/webp']`, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, `unsupported image type: '${mime}'; allowed: ['image/gif', 'image/jpeg', 'image/png', 'image/webp']`, getRequestId(c)),
       error_code: 'AI_IMAGE_TYPE_INVALID',
     }, 400);
   }
@@ -825,7 +826,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
   if (imageFile.size > _MAX_IMAGE_BYTES) {
     // 对齐原版：413 + dict detail message
     return c.json({
-      ...httpErrorPayload(413, `image size ${imageFile.size} exceeds 5MB`, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(413, `image size ${imageFile.size} exceeds 5MB`, getRequestId(c)),
       error_code: 'AI_IMAGE_TOO_LARGE',
     }, 413);
   }
@@ -843,7 +844,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
   } catch (exc) {
     // 对齐原版：NoVisionProviderError → 400 + dict detail（message=str(exc)）
     return c.json({
-      ...httpErrorPayload(400, (exc as Error).message, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, (exc as Error).message, getRequestId(c)),
       error_code: 'AI_NO_VISION_PROVIDER',
     }, 400);
   }
@@ -882,7 +883,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
     if (err instanceof JsonParseFailedError) {
       // 对齐原版 JsonParseFailedError → 422 AI_PARSE_FAILED（message 截 200，raw 回传 1000）
       return c.json({
-        ...httpErrorPayload(422, err.message.slice(0, 200), c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(422, err.message.slice(0, 200), getRequestId(c)),
         error_code: 'AI_PARSE_FAILED',
         raw: err.rawContent.slice(0, 1000),
       }, 422);
@@ -890,7 +891,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
     // 对齐原版 ChatProviderError → 502 AI_PROVIDER_ERROR
     const errorMsg = err instanceof Error ? err.message : 'AI parsing failed';
     return c.json({
-      ...httpErrorPayload(502, errorMsg.slice(0, 200), c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(502, errorMsg.slice(0, 200), getRequestId(c)),
       error_code: 'AI_PROVIDER_ERROR',
     }, 502);
   }
@@ -900,7 +901,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
   if (parsed === null) {
     // 防御兜底：理论上不可达（解析失败已在 callAiChatJson 内重试并抛 JsonParseFailedError）
     return c.json({
-      ...httpErrorPayload(422, `LLM did not return parseable JSON; raw[:120]='${content.slice(0, 120)}'`, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(422, `LLM did not return parseable JSON; raw[:120]='${content.slice(0, 120)}'`, getRequestId(c)),
       error_code: 'AI_PARSE_FAILED',
       raw: content.slice(0, 1000),
     }, 422);
@@ -913,7 +914,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
     if (!(err instanceof SchemaInvalidError)) throw err;
     // 对齐原版：raw = 解析成功但 schema 不对的 JSON dump（限长 1000）
     return c.json({
-      ...httpErrorPayload(422, (err as Error).message, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(422, (err as Error).message, getRequestId(c)),
       error_code: 'AI_SCHEMA_INVALID',
       raw: JSON.stringify(parsed).slice(0, 1000),
     }, 422);
@@ -975,7 +976,7 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
   } catch (exc) {
     // 对齐原版：NoChatProviderError → 400 + dict detail（message=str(exc)）
     return c.json({
-      ...httpErrorPayload(400, (exc as Error).message, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, (exc as Error).message, getRequestId(c)),
       error_code: 'AI_NO_CHAT_PROVIDER',
     }, 400);
   }
@@ -1012,7 +1013,7 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
     if (err instanceof JsonParseFailedError) {
       // 对齐原版 JsonParseFailedError → 422 AI_PARSE_FAILED（message 截 200，raw 回传 1000）
       return c.json({
-        ...httpErrorPayload(422, err.message.slice(0, 200), c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(422, err.message.slice(0, 200), getRequestId(c)),
         error_code: 'AI_PARSE_FAILED',
         raw: err.rawContent.slice(0, 1000),
       }, 422);
@@ -1020,7 +1021,7 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
     // 对齐原版 ChatProviderError → 502 AI_PROVIDER_ERROR
     const errorMsg = err instanceof Error ? err.message : 'AI parsing failed';
     return c.json({
-      ...httpErrorPayload(502, errorMsg.slice(0, 200), c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(502, errorMsg.slice(0, 200), getRequestId(c)),
       error_code: 'AI_PROVIDER_ERROR',
     }, 502);
   }
@@ -1030,7 +1031,7 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
   if (parsed === null) {
     // 防御兜底：理论上不可达（解析失败已在 callAiChatJson 内重试并抛 JsonParseFailedError）
     return c.json({
-      ...httpErrorPayload(422, `LLM did not return parseable JSON; raw[:120]='${content.slice(0, 120)}'`, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(422, `LLM did not return parseable JSON; raw[:120]='${content.slice(0, 120)}'`, getRequestId(c)),
       error_code: 'AI_PARSE_FAILED',
       raw: content.slice(0, 1000),
     }, 422);
@@ -1043,7 +1044,7 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
     if (!(err instanceof SchemaInvalidError)) throw err;
     // 对齐原版：raw = 解析成功但 schema 不对的 JSON dump（限长 1000）
     return c.json({
-      ...httpErrorPayload(422, (err as Error).message, c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(422, (err as Error).message, getRequestId(c)),
       error_code: 'AI_SCHEMA_INVALID',
       raw: JSON.stringify(parsed).slice(0, 1000),
     }, 422);

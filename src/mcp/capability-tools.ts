@@ -8,6 +8,7 @@
  * 统一复用生产 write 路由（selfCall）+ 持久化操作计划（operations.ts）。
  */
 import { ValueError } from '../lib/value-error';
+import { pyFloat } from '../lib/py-repr';
 import { executeOperation, getOperation as opsGetOperation, listOperations as opsListOperations } from './operations';
 import { saveOperation } from './operations';
 import { encodeCursor, decodeCursor, fingerprint, uuid4, parseDateBoundary, revision as calcRevision } from './query-context';
@@ -17,6 +18,9 @@ import { serializeTx, listTags } from './tools/read-tools';
 import type { McpContext, LedgerInfo } from './types';
 
 // ── 角色校验（对齐上游 require_ledger）──
+
+/** 输出字段标记为 Python float（MCP content 文本与 JSON 保留 `.0`）。 */
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
 
 export async function requireLedger(
   c: McpContext,
@@ -316,12 +320,13 @@ export async function retryOperation(c: McpContext, args: { operation_id: string
   return executeOperation(db, row as never, userId, selfCallAdapter(c));
 }
 
+/** 对齐上游 list_operations：直接返回操作列表（裸数组，不是 {operations: [...]} 信封） */
 export async function listOperations(
   c: McpContext,
   args: { ledger_id: string; limit?: number },
-): Promise<{ operations: unknown[] }> {
+): Promise<unknown[]> {
   const ledger = await requireLedger(c, args.ledger_id);
-  return { operations: await opsListOperations(c.db, c.userId, ledger.id, args.limit ?? 30) };
+  return opsListOperations(c.db, c.userId, ledger.id, args.limit ?? 30);
 }
 
 /** 增量变更（含删除 tombstone），签名游标（对齐上游 list_changes） */
@@ -466,9 +471,20 @@ export async function getAccountBalances(
     }
     total.net_worth = total.assets - total.liabilities;
   }
+  const floatAccounts = [...slots.values()].map((slot) => ({
+    ...slot,
+    initial_balance: pf(slot.initial_balance),
+    income: pf(slot.income),
+    expense: pf(slot.expense),
+    transfer_in: pf(slot.transfer_in),
+    transfer_out: pf(slot.transfer_out),
+    balance: pf(slot.balance),
+  }));
+  const floatTotals: Record<string, { assets: unknown; liabilities: unknown; net_worth: unknown }> = {};
+  for (const [cur, t] of Object.entries(totals)) floatTotals[cur] = { assets: pf(t.assets), liabilities: pf(t.liabilities), net_worth: pf(t.net_worth) };
   return {
-    accounts: [...slots.values()],
-    totals_by_currency: totals,
+    accounts: floatAccounts,
+    totals_by_currency: floatTotals,
     at: args.at ?? null,
     coverage: {
       ledger_ids: scopeLedgers.map(l => l.external_id),

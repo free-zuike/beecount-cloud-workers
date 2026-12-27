@@ -24,6 +24,7 @@ import {
 } from '../src/mcp/tools/read-tools';
 import { createTransaction, createTransactions, updateTransaction, setSelfCall, type SelfCallFn } from '../src/mcp/tools/write-tools';
 import { loadLedgerContext } from '../src/routes/ai';
+import { toPlainJson } from '../src/lib/py-repr';
 
 let sqlite: DatabaseSync;
 let db: D1Database;
@@ -298,7 +299,7 @@ describe('MCP workflows（移植上游 test_mcp_workflows.py）', () => {
       rule: { frequency: 'daily', interval: 1, time_zone: 'America/New_York', dst_policy: 'first' },
     };
     const first = rules.occurrence(ambiguous, 1);
-    asObj<{ rule: Record<string, unknown> }>(ambiguous).rule.dst_policy = 'second';
+    (ambiguous.rule as Record<string, unknown>).dst_policy = 'second';
     const second = rules.occurrence(ambiguous, 1);
     expect((new Date(second!).getTime() - new Date(first!).getTime()) / 1000).toBe(3600);
   });
@@ -381,7 +382,7 @@ describe('MCP workflows（移植上游 test_mcp_workflows.py）', () => {
     const memberCtx = { db, userId: 'u2', jwtSecret: 'test-secret', baseUrl: 'https://beecount.example.com' };
     const ledgerCtx = await loadLedgerContext(db, 'u2', 'L1');
     expect(ledgerCtx.accounts.some(([name]) => name === 'Shared owner cash')).toBe(true);
-    const accounts = await listAccounts(memberCtx, { ledger_id: 'L1' });
+    const accounts = toPlainJson(await listAccounts(memberCtx, { ledger_id: 'L1' })) as Array<Record<string, any>>;
     const shared = accounts.find((a: any) => a.id === aid) as any;
     expect(shared).toBeDefined();
     expect(shared.initial_balance).toBe(0.0);

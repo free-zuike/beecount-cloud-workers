@@ -424,7 +424,7 @@ authRouter.post('/logout', authJsonValidator(z.object({ refresh_token: z.string(
   // 手动验证 token（authMiddleware 跳过 /api/v1/auth 路由）
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return httpError(c, 401, 'Not authenticated');
+    return httpError(c, 401, 'Not authenticated', { 'WWW-Authenticate': 'Bearer' });
   }
   const logoutToken = authHeader.slice(7);
   if (logoutToken.startsWith('bcmcp_')) {

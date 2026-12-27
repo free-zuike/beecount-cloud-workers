@@ -7,6 +7,7 @@
  */
 import { decodeCursor, encodeCursor, fingerprint, revision as calcRevision, parseDateBoundary } from '../query-context';
 import { listLiveLedgers } from '../transaction-service';
+import { pyFloat } from '../../lib/py-repr';
 import { analyticsRange, bucketKey, computeAnomalyMonths } from '../../routes/workspace';
 import {
   buildCategoryFilterSql,
@@ -41,6 +42,20 @@ export function pyIsoformat(value: string | number | Date): string {
   return ms === 0 ? `${base}+00:00` : `${base}.${String(ms).padStart(3, '0')}000+00:00`;
 }
 
+/** 输出字段标记为 Python float（MCP content 文本与 JSON 保留 `.0`）。 */
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
+
+/**
+ * 等价 SQLAlchemy(SQLite) 读回 naive datetime 的 isoformat()：无时区后缀，微秒为 0 时省略
+ * （上游裸 `r.created_at.isoformat()` 字段的格式）。
+ */
+export function pyIsoformatNaive(value: string | number | Date): string {
+  const d = new Date(value);
+  const ms = d.getUTCMilliseconds();
+  const base = d.toISOString().slice(0, 19);
+  return ms === 0 ? base : `${base}.${String(ms).padStart(3, '0')}000`;
+}
+
 /** 序列化交易行（对齐上游 _serialize_tx） */
 export function serializeTx(row: TxRow, categoryName?: string | null): Record<string, unknown> {
   // 对齐原版：happened_at 用 dt.isoformat()。Python 在微秒为 0 时**不带**小数点，
@@ -55,7 +70,7 @@ export function serializeTx(row: TxRow, categoryName?: string | null): Record<st
     // 对齐原版：revision 就是 source_change_id，无值时为 null（不是 0）
     revision: row.source_change_id ?? null,
     tx_type: row.tx_type,
-    amount: Number(row.amount ?? 0),
+    amount: pf(Number(row.amount ?? 0)),
     happened_at: happened,
     note: row.note,
     category_name: categoryName ?? row.category_name,
@@ -69,7 +84,7 @@ export function serializeTx(row: TxRow, categoryName?: string | null): Record<st
     tags: row.tags_csv ?? '',
     tag_ids: tagIds,
     currency_code: row.currency_code,
-    native_amount: row.native_amount,
+    native_amount: pf(row.native_amount),
     exclude_from_stats: Boolean(row.exclude_from_stats),
     exclude_from_budget: Boolean(row.exclude_from_budget),
     created_by_user_id: row.created_by_user_id,
@@ -92,7 +107,7 @@ async function resolveLedger(c: McpContext, ledgerId?: string | null): Promise<L
 /** 当前用户可见账本列表（含共享成员，排除软删），对齐上游 list_ledgers 字段 */
 export async function listLedgers(c: McpContext): Promise<Array<Record<string, unknown>>> {
   const ledgers = await listLiveLedgers(c.db, c.userId);
-  // 对齐上游 list_ledgers：name/currency 原样（不回落），created_at 用 isoformat(+00:00)
+  // 对齐上游 list_ledgers：name/currency 原样（不回落），created_at 用 naive isoformat()
   return ledgers.map(l => ({
     id: l.external_id,
     name: l.name ?? null,
@@ -100,7 +115,7 @@ export async function listLedgers(c: McpContext): Promise<Array<Record<string, u
     month_start_day: l.month_start_day ?? null,
     owner_user_id: l.user_id,
     shared: l.user_id !== c.userId,
-    created_at: l.created_at ? `${new Date(String(l.created_at)).toISOString().replace(/Z$/, '+00:00')}` : null,
+    created_at: l.created_at ? pyIsoformatNaive(String(l.created_at)) : null,
   }));
 }
 
@@ -414,16 +429,21 @@ export async function listAccounts(
     if (!seen.has(key)) seen.set(key, r);
   }
   return [...seen.values()]
-    .sort((a, b) => String(a.name ?? '').toLowerCase().localeCompare(String(b.name ?? '').toLowerCase()))
+    .sort((a, b) => {
+      // Python str.lower() 排序按码点；不能用 localeCompare（中文会按拼音排）
+      const x = String(a.name ?? '').toLowerCase();
+      const y = String(b.name ?? '').toLowerCase();
+      return x < y ? -1 : x > y ? 1 : 0;
+    })
     .map(r => ({
       id: r.sync_id, name: r.name, account_type: r.account_type ?? null,
       currency: r.currency ?? null,
-      initial_balance: isOwner ? Number(r.initial_balance ?? 0) : 0.0,
+      initial_balance: pf(isOwner ? Number(r.initial_balance ?? 0) : 0.0),
       hidden: Boolean(r.hidden),
       exclude_from_total: Boolean(r.exclude_from_total),
       bank_name: r.bank_name ?? null,
       card_last_four: r.card_last_four ?? null,
-      credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : Number(r.credit_limit),
+      credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : pf(Number(r.credit_limit)),
       billing_day: r.billing_day ?? null, payment_due_day: r.payment_due_day ?? null,
       billing_day_rule: (r.billing_day_rule as string | null) ?? null,
     }));
@@ -447,7 +467,12 @@ export async function listTags(c: McpContext, opts: { ledger_id?: string | null 
     if (!seen.has(key)) seen.set(key, r);
   }
   return [...seen.values()]
-    .sort((a, b) => String(a.name ?? '').toLowerCase().localeCompare(String(b.name ?? '').toLowerCase()))
+    .sort((a, b) => {
+      // Python str.lower() 排序按码点；不能用 localeCompare（中文会按拼音排）
+      const x = String(a.name ?? '').toLowerCase();
+      const y = String(b.name ?? '').toLowerCase();
+      return x < y ? -1 : x > y ? 1 : 0;
+    })
     .map(r => ({ id: r.sync_id, name: r.name, color: r.color ?? null }));
 }
 
@@ -536,7 +561,7 @@ export async function listBudgets(
       type: (b.budget_type as string) || 'total',
       category_id: categoryId,
       category_name: categoryId ? catName.get(categoryId) ?? null : null,
-      amount,
+      amount: pf(amount),
       period: (b.period as string) || 'monthly',
       start_day: (b.start_day as number) ?? 1,
       enabled: Boolean(b.enabled),
@@ -545,9 +570,9 @@ export async function listBudgets(
       ledger_name: led.name ?? null,
       last_change_id: b.last_change_id ?? null,
       currency: led.currency,
-      spent,
-      remaining: Math.max(0, amount - spent),
-      percent_used: amount ? Math.round((spent / amount) * 1000) / 10 : 0,
+      spent: pf(spent),
+      remaining: pf(Math.max(0, amount - spent)),
+      percent_used: amount ? pf(Math.round((spent / amount) * 1000) / 10) : 0,
       exceeded: spent > amount,
     });
   }
@@ -711,13 +736,14 @@ export async function getAnalyticsSummary(
     .map((b) => ({
       category_id: b.category_id,
       name: b.category_name,
-      total: b.total,
+      total: pf(b.total),
       tx_count: b.tx_count,
-      direct_total: b.direct_total,
+      direct_total: pf(b.direct_total),
       direct_tx_count: b.direct_tx_count,
       sub_categories: [...b.subs.values()]
         .filter((sub) => sub.total > 0)
-        .sort((x, y) => y.total - x.total || codePointCompare(x.category_name, y.category_name)),
+        .sort((x, y) => y.total - x.total || codePointCompare(x.category_name, y.category_name))
+        .map((sub) => ({ ...sub, total: pf(sub.total) })),
     }));
   // 异常月份归因仅 scope=year（对齐上游：month 只有 1 个 bucket，all 跨年抖动大）
   const anomalyMonths = scope === 'year' ? computeAnomalyMonths(series, categoryByBucket) : [];
@@ -728,12 +754,12 @@ export async function getAnalyticsSummary(
     currency: led.currency,
     scope,
     period: normalizedPeriod,
-    income,
-    expense,
-    balance: income - expense,
+    income: pf(income),
+    expense: pf(expense),
+    balance: pf(income - expense),
     transaction_count: transactionCount,
     top_categories: topCategories,
-    series,
+    series: series.map((row) => ({ ...row, expense: pf(row.expense), income: pf(row.income), balance: pf(row.balance) })),
     anomaly_months: anomalyMonths,
     range: {
       scope,

@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createLedger, makeHarness, registerDevice, registerUser, type Harness } from './mcp-harness';
 import { execTool } from '../src/routes/mcp';
+import { toPlainJson } from '../src/lib/py-repr';
 
 const ENV = { JWT_SECRET: 'test-secret' } as never;
 const BASE_URL = 'https://beecount.example.com';
@@ -34,7 +35,7 @@ describe('MCP scope 与可见性（对齐上游）', () => {
     createLedger(h, 'u1', 'L1-i', 'L1', '主账本');
 
     const r = await execTool(h.db, ENV, BASE_URL, 'u1', ['mcp:read'], 'list_ledgers', {}, 'pat-1', 'bcmcp_test', 'Test PAT');
-    const parsed = JSON.parse(r.content[0].text) as Array<{ id: string; owner_user_id: string; shared: boolean }>;
+    const parsed = toPlainJson(r) as Array<{ id: string; owner_user_id: string; shared: boolean }>;
     expect(parsed).toHaveLength(1);
     expect(parsed[0].id).toBe('L1');
     expect(parsed[0].owner_user_id).toBe('u1');
@@ -75,7 +76,7 @@ describe('MCP scope 与可见性（对齐上游）', () => {
       .run();
 
     const r = await execTool(h.db, ENV, BASE_URL, 'u1', ['mcp:read'], 'get_operation', { operation_id: 'op-2' }, 'pat-1', 'bcmcp_test', 'Test PAT');
-    const parsed = JSON.parse(r.content[0].text) as { id?: string; status?: string };
+    const parsed = toPlainJson(r) as { id?: string; status?: string };
     expect(parsed.id ?? 'op-2').toBe('op-2');
   });
 });

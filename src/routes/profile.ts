@@ -259,7 +259,7 @@ profileRouter.post('/avatar', async (c) => {
   if (denied) return denied;
   const userId = c.get('userId');
   const db = c.env.DB;
-  if (!userId) return httpError(c, 401, 'Not authenticated');
+  if (!userId) return httpError(c, 401, 'Not authenticated', { 'WWW-Authenticate': 'Bearer' });
 
   try {
     const { formData, error: formError } = await readFormDataSafe(c);

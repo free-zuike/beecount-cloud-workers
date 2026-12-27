@@ -15,6 +15,7 @@ import * as capabilities from '../src/mcp/capability-tools';
 import * as rt from '../src/mcp/tools/read-tools';
 import * as workflows from '../src/mcp/workflow-tools';
 import { setSelfCall } from '../src/mcp/tools/write-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 // 移植上游 tests/test_account_exclude_from_total_sync.py（#180 统一账户体系 & 不计入总资产）。
 
@@ -416,7 +417,7 @@ describe('账户 excludeFromTotal 与统一账户体系（#180）', () => {
       expect(res.status).toBe('completed');
     }
 
-    const ownerList = await rt.listAccounts(owner, { ledger_id: 'L1' });
+    const ownerList = toPlainJson(await rt.listAccounts(owner, { ledger_id: 'L1' })) as Array<Record<string, any>>;
     const depListed = ownerList.find((a) => a.id === depId)!;
     expect(depListed.exclude_from_total).toBe(true);
     expect(depListed.initial_balance).toBe(5000);
@@ -437,7 +438,7 @@ describe('账户 excludeFromTotal 与统一账户体系（#180）', () => {
       data: { name: '编辑者现金', account_type: 'cash', currency: 'CNY', initial_balance: 500 },
     });
     const edAccId = (edAcc as any).sync_ids[0];
-    const edRead = await rt.listAccounts(editor, { ledger_id: 'L1' });
+    const edRead = toPlainJson(await rt.listAccounts(editor, { ledger_id: 'L1' })) as Array<Record<string, any>>;
     expect(edRead.map((a) => a.name).sort()).toEqual(['主银行卡', '招行信用卡', '结清溢缴贷'].sort());
     expect(edRead.every((a) => a.initial_balance === 0)).toBe(true);
     for (const scope of ['personal', 'visible']) {

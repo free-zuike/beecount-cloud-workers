@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
 import { getNetWorthHistory } from '../src/mcp/capability-tools';
 import { getAnalyticsSummary } from '../src/mcp/tools/read-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 function ctx(h: Harness) {
   return mcpCtx(h, 'u1');
@@ -21,7 +22,7 @@ describe('get_net_worth_history 语义（存量时序/分桶/缺失月前值/exc
   it('L1：首桶 2026-05、末桶当前月、每点 CNY net_worth=7792（含 t4、t6 原值 7.5）', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getNetWorthHistory(ctx(h), {
+    const res = toPlainJson(await getNetWorthHistory(ctx(h), {
       ledger_id: 'L1', tz_offset_minutes: 0, base_currency: 'CNY',
     })) as Record<string, unknown>;
     expect(res.currency).toBe('CNY');
@@ -60,14 +61,14 @@ describe('get_net_worth_history 语义（存量时序/分桶/缺失月前值/exc
   it('exclude_from_stats 不过滤历史（t4 计入）→ 7792，区别于 analytics 排除后的 7898.47', async () => {
     const h = makeHarness();
     seed(h);
-    const hist = (await getNetWorthHistory(ctx(h), {
+    const hist = toPlainJson(await getNetWorthHistory(ctx(h), {
       ledger_id: 'L1', tz_offset_minutes: 0, base_currency: 'CNY',
     })) as Record<string, unknown>;
     const last = (hist.series as Array<Record<string, unknown>>).slice(-1)[0];
     // 若 history 错误地按 exclude_from_stats 过滤 t4，净资产会是 7892；实际应为 7792（含 t4）
     expect(last.net_worth).toBe(7792);
 
-    const an = (await getAnalyticsSummary(ctx(h), {
+    const an = toPlainJson(await getAnalyticsSummary(ctx(h), {
       scope: 'month', period: '2026-05', ledger_id: 'L1', tz_offset_minutes: 0,
     })) as Record<string, unknown>;
     // analytics 排除 t4 + t6 用 native 1.03 → balance 7898.47；与 history 的 7792 形成工具间语义分歧（F 要锁死）

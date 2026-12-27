@@ -1,0 +1,3546 @@
+[
+ {
+  "tool": "get_ledger_stats",
+  "args": {},
+  "ok": true,
+  "values": "{'ledger_id': None}"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": 5
+  },
+  "ok": false,
+  "text": "1 validation error for get_ledger_statsArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": null
+  },
+  "ok": true,
+  "values": "{'ledger_id': None}"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": "x"
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'x'}"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": "null"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None}"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": "5"
+  },
+  "ok": true,
+  "values": "{'ledger_id': '5'}"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": "true"
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'true'}"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": [
+    1
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for get_ledger_statsArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value=[1], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": {
+    "a": 1
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for get_ledger_statsArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value={'a': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": {
+    "__float__": "1.0"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for get_ledger_statsArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value=1.0, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": true
+  },
+  "ok": false,
+  "text": "1 validation error for get_ledger_statsArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "ledger_id": {
+    "__int__": "1000000000000000000000000000000"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for get_ledger_statsArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value=1000000000000000000000000000000, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "get_ledger_stats",
+  "args": {
+   "bogus": 1
+  },
+  "ok": true,
+  "values": "{'ledger_id': None}"
+ },
+ {
+  "tool": "list_ledgers",
+  "args": null,
+  "ok": true,
+  "values": "{}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {},
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "abc"
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nlimit\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": {
+    "__float__": "1.5"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nlimit\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": true
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 1, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "50"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": " 50 "
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "5.0"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 5, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "5.5"
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nlimit\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='5.5', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": {
+    "__float__": "inf"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nlimit\n  Input should be a finite number [type=finite_number, input_value=inf, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": {
+    "__int__": "1000000000000000000000000000000"
+   }
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 1000000000000000000000000000000, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": null
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nlimit\n  Input should be a valid integer [type=int_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "-3"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': -3, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "+3"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 3, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": "1_000"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 1000, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": {
+    "__float__": "100.0"
+   }
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 100, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": 16
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 16, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "limit": {
+    "__float__": "1.0"
+   }
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 1, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": "x"
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ncategory_ids\n  Input should be a valid list [type=list_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": [
+    1
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ncategory_ids.0\n  Input should be a valid string [type=string_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": [
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a"
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ncategory_ids\n  List should have at most 100 items after validation, not 101 [type=too_long, input_value=['a', 'a', 'a', 'a', 'a',...'a', 'a', 'a', 'a', 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/too_long"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": [
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a"
+   ]
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': ['a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a'], 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": "[\"a\",\"b\"]"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': ['a', 'b'], 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": "null"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": {}
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ncategory_ids\n  Input should be a valid list [type=list_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": [
+    "a",
+    null
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ncategory_ids.1\n  Input should be a valid string [type=string_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": "[]"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': [], 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "category_ids": [
+    "x",
+    "y",
+    "z",
+    1,
+    2
+   ]
+  },
+  "ok": false,
+  "text": "2 validation errors for list_transactionsArguments\ncategory_ids.3\n  Input should be a valid string [type=string_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\ncategory_ids.4\n  Input should be a valid string [type=string_type, input_value=2, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": "abc"
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nmin_amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": null
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": "1.5"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': 1.5, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": "inf"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': inf, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": true
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': 1.0, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": "NaN"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': nan, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "min_amount": "1e5"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': 100000.0, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": "yes"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": 2
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ninclude_children\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value=2, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_parsing"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": 1
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": {
+    "__float__": "1.0"
+   }
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": {
+    "__float__": "1.5"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ninclude_children\n  Input should be a valid boolean [type=bool_type, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": "True"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": "TRUE"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": null
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ninclude_children\n  Input should be a valid boolean [type=bool_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": "on"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "include_children": " null "
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\ninclude_children\n  Input should be a valid boolean [type=bool_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "q": 5
+  },
+  "ok": false,
+  "text": "1 validation error for list_transactionsArguments\nq\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "q": "true"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': 'true', 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "date_from": ""
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': '', 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': None, 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "tx_type": "bogus"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'date_from': None, 'date_to': None, 'category': None, 'account': None, 'min_amount': None, 'max_amount': None, 'q': None, 'limit': 50, 'cursor': None, 'tx_type': 'bogus', 'category_id': None, 'category_ids': None, 'include_children': True, 'direct_only': False, 'include_excluded': True, 'account_id': None, 'tag_id': None, 'time_zone': None}"
+ },
+ {
+  "tool": "list_transactions",
+  "args": {
+   "ledger_id": "x",
+   "limit": "abc",
+   "q": 5,
+   "category_ids": "x"
+  },
+  "ok": false,
+  "text": "3 validation errors for list_transactionsArguments\nq\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\nlimit\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing\ncategory_ids\n  Input should be a valid list [type=list_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": true
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Value error, amount must be a number, not a boolean [type=value_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "abc"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 0
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be greater than 0 [type=greater_than, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": -5
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be greater than 0 [type=greater_than, input_value=-5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "0"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be greater than 0 [type=greater_than, input_value='0', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "5"
+  },
+  "ok": true,
+  "values": "{'amount': 5.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": {
+    "__float__": "38.5"
+   }
+  },
+  "ok": true,
+  "values": "{'amount': 38.5, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "38.5"
+  },
+  "ok": true,
+  "values": "{'amount': 38.5, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": " 38.5 "
+  },
+  "ok": true,
+  "values": "{'amount': 38.5, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": {
+    "__float__": "inf"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a finite number [type=finite_number, input_value=inf, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "1e400"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a finite number [type=finite_number, input_value='1e400', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "Infinity"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a finite number [type=finite_number, input_value='Infinity', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": {
+    "__float__": "inf"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a finite number [type=finite_number, input_value=inf, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": {
+    "__float__": "nan"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a finite number [type=finite_number, input_value=nan, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": null
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a valid number [type=float_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": [
+    1
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a valid number [type=float_type, input_value=[1], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": {
+    "__float__": "1e-07"
+   }
+  },
+  "ok": true,
+  "values": "{'amount': 1e-07, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": {
+    "__float__": "1e-05"
+   }
+  },
+  "ok": true,
+  "values": "{'amount': 1e-05, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 100
+  },
+  "ok": true,
+  "values": "{'amount': 100.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "native_amount": true
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\nnative_amount\n  Value error, amount must be a number, not a boolean [type=value_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "native_amount": -1
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\nnative_amount\n  Input should be greater than 0 [type=greater_than, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "native_amount": "0"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\nnative_amount\n  Input should be greater than 0 [type=greater_than, input_value='0', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "native_amount": null
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "native_amount": {
+    "__float__": "2.5"
+   }
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': 2.5, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": "x"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\ntags\n  Input should be a valid list [type=list_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": [
+    1
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\ntags.0\n  Input should be a valid string [type=string_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": "[\"a\"]"
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': ['a'], 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": "[]"
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': [], 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": "[\"a\", \"b\"]"
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': ['a', 'b'], 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": "\"x\""
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\ntags\n  Input should be a valid list [type=list_type, input_value='\"x\"', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": "5"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\ntags\n  Input should be a valid list [type=list_type, input_value='5', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tags": null
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "attachments": {}
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\nattachments\n  Input should be a valid list [type=list_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "tx_type": "bogus"
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'bogus', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "exclude_from_stats": 2
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\nexclude_from_stats\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value=2, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_parsing"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "exclude_from_stats": "TRUE"
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': True, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "exclude_from_stats": "true"
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': True, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "exclude_from_stats": 0
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "bogus": 1
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': None, 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": 1,
+   "currency": 5,
+   "note": [
+    "x"
+   ],
+   "ledger_id": {}
+  },
+  "ok": false,
+  "text": "3 validation errors for create_transactionArguments\nnote\n  Input should be a valid string [type=string_type, input_value=['x'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\nledger_id\n  Input should be a valid string [type=string_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\ncurrency\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "note": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionArguments\namount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='xxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxx', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "create_transaction",
+  "args": {
+   "amount": "1",
+   "note": "it's \"both\""
+  },
+  "ok": true,
+  "values": "{'amount': 1.0, 'tx_type': 'expense', 'category': None, 'account': None, 'happened_at': None, 'note': 'it\\'s \"both\"', 'tags': None, 'ledger_id': None, 'currency': None, 'time_zone': None, 'attachments': None, 'category_id': None, 'account_id': None, 'from_account_id': None, 'to_account_id': None, 'from_account': None, 'to_account': None, 'native_amount': None, 'exclude_from_stats': False, 'exclude_from_budget': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": 5
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions\n  Input should be a valid list [type=list_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    5
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0\n  Input should be a valid dictionary or instance of BatchTransactionItem [type=model_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "bogus": 1
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": true
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.amount\n  Value error, amount must be a number, not a boolean [type=value_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": -1
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.amount\n  Input should be greater than 0 [type=greater_than, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": {
+      "__float__": "inf"
+     }
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.amount\n  Input should be a finite number [type=finite_number, input_value=inf, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/finite_number"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "tx_type": "x"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.tx_type\n  Input should be 'expense', 'income' or 'transfer' [type=literal_error, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "exclude_from_stats": "yes"
+    }
+   ]
+  },
+  "ok": true,
+  "values": "{'transactions': [BatchTransactionItem(amount=1.0, tx_type='expense', happened_at=None, note=None, category=None, account=None, tags=None, tag_ids=None, currency=None, category_id=None, account_id=None, from_account_id=None, to_account_id=None, from_account=None, to_account=None, native_amount=None, exclude_from_stats=True, exclude_from_budget=False, attachments=None)], 'ledger_id': None, 'time_zone': None, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "tags": "[\"a\"]"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.tags\n  Input should be a valid list [type=list_type, input_value='[\"a\"]', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "native_amount": true
+    }
+   ]
+  },
+  "ok": true,
+  "values": "{'transactions': [BatchTransactionItem(amount=1.0, tx_type='expense', happened_at=None, note=None, category=None, account=None, tags=None, tag_ids=None, currency=None, category_id=None, account_id=None, from_account_id=None, to_account_id=None, from_account=None, to_account=None, native_amount=1.0, exclude_from_stats=False, exclude_from_budget=False, attachments=None)], 'ledger_id': None, 'time_zone': None, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "tag_ids": "x"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.tag_ids\n  Input should be a valid list [type=list_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "attachments": [
+      1
+     ]
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.attachments.0\n  Input should be a valid string [type=string_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": "5"
+    }
+   ]
+  },
+  "ok": true,
+  "values": "{'transactions': [BatchTransactionItem(amount=5.0, tx_type='expense', happened_at=None, note=None, category=None, account=None, tags=None, tag_ids=None, currency=None, category_id=None, account_id=None, from_account_id=None, to_account_id=None, from_account=None, to_account=None, native_amount=None, exclude_from_stats=False, exclude_from_budget=False, attachments=None)], 'ledger_id': None, 'time_zone': None, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": "abc"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {}
+   ]
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions.0.amount\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    5,
+    {
+     "amount": 1
+    },
+    {
+     "amount": "x"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "2 validation errors for create_transactionsArguments\ntransactions.0\n  Input should be a valid dictionary or instance of BatchTransactionItem [type=model_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\ntransactions.2.amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": "[]"
+  },
+  "ok": true,
+  "values": "{'transactions': [], 'ledger_id': None, 'time_zone': None, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": "[{\"amount\": 1}]"
+  },
+  "ok": true,
+  "values": "{'transactions': [BatchTransactionItem(amount=1.0, tx_type='expense', happened_at=None, note=None, category=None, account=None, tags=None, tag_ids=None, currency=None, category_id=None, account_id=None, from_account_id=None, to_account_id=None, from_account=None, to_account=None, native_amount=None, exclude_from_stats=False, exclude_from_budget=False, attachments=None)], 'ledger_id': None, 'time_zone': None, 'idempotency_key': None}"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": "{\"amount\": 1}"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions\n  Input should be a valid list [type=list_type, input_value={'amount': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": "null"
+  },
+  "ok": false,
+  "text": "1 validation error for create_transactionsArguments\ntransactions\n  Input should be a valid list [type=list_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "create_transactions",
+  "args": {
+   "transactions": [
+    {
+     "amount": 1,
+     "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  "ok": true,
+  "values": "{'transactions': [BatchTransactionItem(amount=1.0, tx_type='expense', happened_at=None, note='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', category=None, account=None, tags=None, tag_ids=None, currency=None, category_id=None, account_id=None, from_account_id=None, to_account_id=None, from_account=None, to_account=None, native_amount=None, exclude_from_stats=False, exclude_from_budget=False, attachments=None)], 'ledger_id': None, 'time_zone': None, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {},
+  "ok": false,
+  "text": "2 validation errors for manage_accountArguments\naction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\nledger_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "zzz"
+  },
+  "ok": false,
+  "text": "2 validation errors for manage_accountArguments\naction\n  Input should be 'create', 'update' or 'delete' [type=literal_error, input_value='zzz', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\nledger_id\n  Field required [type=missing, input_value={'action': 'zzz'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": 5
+  },
+  "ok": false,
+  "text": "2 validation errors for manage_accountArguments\naction\n  Input should be 'create', 'update' or 'delete' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\nledger_id\n  Field required [type=missing, input_value={'action': 5}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": null
+  },
+  "ok": false,
+  "text": "2 validation errors for manage_accountArguments\naction\n  Input should be 'create', 'update' or 'delete' [type=literal_error, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\nledger_id\n  Field required [type=missing, input_value={'action': None}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create"
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\nledger_id\n  Field required [type=missing, input_value={'action': 'create'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": 5
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\nledger_id\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L"
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': None, 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": 5
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata\n  Input should be a valid dictionary or instance of AccountFields [type=model_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": []
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata\n  Input should be a valid dictionary or instance of AccountFields [type=model_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {}
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': AccountFields(name=None, account_type=None, currency=None, initial_balance=None, note=None, credit_limit=None, billing_day=None, payment_due_day=None, bank_name=None, card_last_four=None, hidden=None, exclude_from_total=None), 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": ""
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.name\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": 5
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.name\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.name\n  String should have at most 255 characters [type=string_too_long, input_value='xxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxx', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_long"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "billing_day": 0
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.billing_day\n  Input should be greater than or equal to 1 [type=greater_than_equal, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "billing_day": 32
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.billing_day\n  Input should be less than or equal to 31 [type=less_than_equal, input_value=32, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "billing_day": {
+     "__float__": "1.5"
+    }
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.billing_day\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "billing_day": "5"
+   }
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': AccountFields(name=None, account_type=None, currency=None, initial_balance=None, note=None, credit_limit=None, billing_day=5, payment_due_day=None, bank_name=None, card_last_four=None, hidden=None, exclude_from_total=None), 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "credit_limit": -1
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.credit_limit\n  Input should be greater than or equal to 0 [type=greater_than_equal, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "card_last_four": "123456789"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.card_last_four\n  String should have at most 8 characters [type=string_too_long, input_value='123456789', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_long"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "hidden": "maybe"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.hidden\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value='maybe', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_parsing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "bogus": 1
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "initial_balance": "abc"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.initial_balance\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "initial_balance": 100
+   }
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': AccountFields(name=None, account_type=None, currency=None, initial_balance=100.0, note=None, credit_limit=None, billing_day=None, payment_due_day=None, bank_name=None, card_last_four=None, hidden=None, exclude_from_total=None), 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": "A",
+    "hidden": "true",
+    "initial_balance": "1.5"
+   }
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': AccountFields(name='A', account_type=None, currency=None, initial_balance=1.5, note=None, credit_limit=None, billing_day=None, payment_due_day=None, bank_name=None, card_last_four=None, hidden=True, exclude_from_total=None), 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": "null"
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': None, 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": "{\"name\": \"Cash\", \"billing_day\": 31, \"bogus\": 1}"
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": "Cash",
+    "billing_day": 31,
+    "bogus": 1
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_accountArguments\ndata.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "manage_account",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": "Cash",
+    "billing_day": 31,
+    "hidden": null,
+    "exclude_from_total": false
+   }
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'ledger_id': 'L', 'data': AccountFields(name='Cash', account_type=None, currency=None, initial_balance=None, note=None, credit_limit=None, billing_day=31, payment_due_day=None, bank_name=None, card_last_four=None, hidden=None, exclude_from_total=False), 'account_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_category",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "sort_order": "abc"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_categoryArguments\ndata.sort_order\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+ },
+ {
+  "tool": "manage_tag",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "name": ""
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_tagArguments\ndata.name\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+ },
+ {
+  "tool": "manage_budget",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "amount": "abc",
+    "period": 5
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for manage_budgetArguments\ndata.amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing\ndata.period\n  Input should be 'monthly', 'weekly' or 'yearly' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+ },
+ {
+  "tool": "manage_ledger",
+  "args": {
+   "action": "create",
+   "data": {
+    "month_start_day": 0
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for manage_ledgerArguments\ndata.month_start_day\n  Input should be greater than or equal to 1 [type=greater_than_equal, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal"
+ },
+ {
+  "tool": "manage_ledger",
+  "args": {
+   "action": "create"
+  },
+  "ok": true,
+  "values": "{'action': 'create', 'data': None, 'ledger_id': None, 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "manage_ledger",
+  "args": {
+   "action": "delete",
+   "ledger_id": "L",
+   "confirm": "no"
+  },
+  "ok": true,
+  "values": "{'action': 'delete', 'data': None, 'ledger_id': 'L', 'confirm': False, 'idempotency_key': None}"
+ },
+ {
+  "tool": "update_budget",
+  "args": {},
+  "ok": false,
+  "text": "2 validation errors for update_budgetArguments\nbudget_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\namount\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "update_budget",
+  "args": {
+   "amount": "abc"
+  },
+  "ok": false,
+  "text": "2 validation errors for update_budgetArguments\nbudget_id\n  Field required [type=missing, input_value={'amount': 'abc'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\namount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "update_budget",
+  "args": {
+   "budget_id": 5
+  },
+  "ok": false,
+  "text": "2 validation errors for update_budgetArguments\nbudget_id\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\namount\n  Field required [type=missing, input_value={'budget_id': 5}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "update_budget",
+  "args": {
+   "amount": true
+  },
+  "ok": false,
+  "text": "1 validation error for update_budgetArguments\nbudget_id\n  Field required [type=missing, input_value={'amount': True}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "update_budget",
+  "args": {
+   "budget_id": "B",
+   "amount": -1
+  },
+  "ok": true,
+  "values": "{'budget_id': 'B', 'amount': -1.0}"
+ },
+ {
+  "tool": "update_budget",
+  "args": {
+   "budget_id": "B",
+   "amount": "1e2"
+  },
+  "ok": true,
+  "values": "{'budget_id': 'B', 'amount': 100.0}"
+ },
+ {
+  "tool": "delete_transaction",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for delete_transactionArguments\nsync_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "delete_transaction",
+  "args": {
+   "sync_id": "S",
+   "confirm": "true"
+  },
+  "ok": true,
+  "values": "{'sync_id': 'S', 'confirm': True, 'ledger_id': None, 'expected_revision': None}"
+ },
+ {
+  "tool": "delete_transaction",
+  "args": {
+   "sync_id": "S",
+   "expected_revision": "abc"
+  },
+  "ok": false,
+  "text": "1 validation error for delete_transactionArguments\nexpected_revision\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\nledger_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": {
+    "min_amount": "x"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\nfilters.min_amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": {
+    "category_ids": "x"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\nfilters.category_ids\n  Input should be a valid list [type=list_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": {}
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'filters': TransactionFilter(date_from=None, date_to=None, tx_type=None, category_ids=[], include_children=True, direct_only=False, account_ids=[], tag_ids=[], member_user_ids=[], note_contains=None, min_amount=None, max_amount=None, include_excluded=False), 'group_by': 'month', 'category_level': 'leaf', 'time_zone': None, 'comparison': None, 'top_n': 100}"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": {
+    "category_ids": [
+     1
+    ]
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\nfilters.category_ids.0\n  Input should be a valid string [type=string_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": []
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\nfilters\n  Input should be a valid dictionary or instance of TransactionFilter [type=model_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": null
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'filters': None, 'group_by': 'month', 'category_level': 'leaf', 'time_zone': None, 'comparison': None, 'top_n': 100}"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "group_by": "x"
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\ngroup_by\n  Input should be 'none', 'day', 'week', 'month', 'category', 'account', 'tag', 'member' or 'type' [type=literal_error, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "top_n": "abc"
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\ntop_n\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "top_n": {
+    "__float__": "1.5"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\ntop_n\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "top_n": true
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'filters': None, 'group_by': 'month', 'category_level': 'leaf', 'time_zone': None, 'comparison': None, 'top_n': 1}"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "top_n": "100"
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'filters': None, 'group_by': 'month', 'category_level': 'leaf', 'time_zone': None, 'comparison': None, 'top_n': 100}"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "comparison": 5
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\ncomparison\n  Input should be a valid dictionary or instance of TransactionFilter [type=model_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": "[]"
+  },
+  "ok": false,
+  "text": "1 validation error for analyze_transactionsArguments\nfilters\n  Input should be a valid dictionary or instance of TransactionFilter [type=model_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": "{\"min_amount\": 1}"
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'filters': TransactionFilter(date_from=None, date_to=None, tx_type=None, category_ids=[], include_children=True, direct_only=False, account_ids=[], tag_ids=[], member_user_ids=[], note_contains=None, min_amount=1.0, max_amount=None, include_excluded=False), 'group_by': 'month', 'category_level': 'leaf', 'time_zone': None, 'comparison': None, 'top_n': 100}"
+ },
+ {
+  "tool": "analyze_transactions",
+  "args": {
+   "ledger_id": "L",
+   "filters": {
+    "min_amount": 1,
+    "max_amount": -2,
+    "include_children": "x"
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for analyze_transactionsArguments\nfilters.include_children\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_parsing\nfilters.max_amount\n  Input should be greater than or equal to 0 [type=greater_than_equal, input_value=-2, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "interval": 0
+   }
+  },
+  "ok": false,
+  "text": "5 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 0}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 0}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.interval\n  Input should be greater than or equal to 1 [type=greater_than_equal, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 0}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 0}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "interval": 400
+   }
+  },
+  "ok": false,
+  "text": "5 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 400}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 400}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.interval\n  Input should be less than or equal to 365 [type=less_than_equal, input_value=400, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 400}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 400}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "interval": "x"
+   }
+  },
+  "ok": false,
+  "text": "5 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 'x'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 'x'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.interval\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 'x'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', 'interval': 'x'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "day_of_week": 8
+   }
+  },
+  "ok": false,
+  "text": "5 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', 'day_of_week': 8}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction\n  Field required [type=missing, input_value={'frequency': 'weekly', 'day_of_week': 8}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', 'day_of_week': 8}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', 'day_of_week': 8}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.day_of_week\n  Input should be less than or equal to 7 [type=less_than_equal, input_value=8, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "name": ""
+   }
+  },
+  "ok": false,
+  "text": "4 validation errors for manage_recurring_ruleArguments\ndata.name\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short\ndata.transaction\n  Field required [type=missing, input_value={'frequency': 'weekly', 'name': ''}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', 'name': ''}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', 'name': ''}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "transaction": {
+     "amount": -1
+    }
+   }
+  },
+  "ok": false,
+  "text": "4 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', '...action': {'amount': -1}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction.amount\n  Input should be greater than 0 [type=greater_than, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', '...action': {'amount': -1}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', '...action': {'amount': -1}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "transaction": {
+     "amount": 1,
+     "bogus": 1
+    }
+   }
+  },
+  "ok": false,
+  "text": "4 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', '...amount': 1, 'bogus': 1}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', '...amount': 1, 'bogus': 1}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', '...amount': 1, 'bogus': 1}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly",
+    "transaction": "null"
+   }
+  },
+  "ok": false,
+  "text": "4 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly', 'transaction': 'null'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction\n  Input should be a valid dictionary or instance of BatchTransactionItem [type=model_type, input_value='null', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly', 'transaction': 'null'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly', 'transaction': 'null'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "manage_recurring_rule",
+  "args": {
+   "action": "create",
+   "ledger_id": "L",
+   "data": {
+    "frequency": "weekly"
+   }
+  },
+  "ok": false,
+  "text": "4 validation errors for manage_recurring_ruleArguments\ndata.name\n  Field required [type=missing, input_value={'frequency': 'weekly'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction\n  Field required [type=missing, input_value={'frequency': 'weekly'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.starts_at\n  Field required [type=missing, input_value={'frequency': 'weekly'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.time_zone\n  Field required [type=missing, input_value={'frequency': 'weekly'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "preview_import_file",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for preview_import_fileArguments\nfile_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "preview_import_file",
+  "args": {
+   "file_id": "F",
+   "mapping": {
+    "datetime_format": 5
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for preview_import_fileArguments\nmapping.datetime_format\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "preview_import_file",
+  "args": {
+   "file_id": "F",
+   "mapping": []
+  },
+  "ok": false,
+  "text": "1 validation error for preview_import_fileArguments\nmapping\n  Input should be a valid dictionary or instance of ImportMapping [type=model_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "preview_import_file",
+  "args": {
+   "file_id": "F",
+   "offset": -1
+  },
+  "ok": true,
+  "values": "{'file_id': 'F', 'mapping': None, 'source_system': 'file', 'source_id_column': None, 'time_zone': None, 'offset': -1, 'limit': 200}"
+ },
+ {
+  "tool": "preview_import_file",
+  "args": {
+   "file_id": "F",
+   "limit": {
+    "__float__": "1.5"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for preview_import_fileArguments\nlimit\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+ },
+ {
+  "tool": "preview_import_file",
+  "args": {
+   "file_id": "F",
+   "offset": "abc"
+  },
+  "ok": false,
+  "text": "1 validation error for preview_import_fileArguments\noffset\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+ },
+ {
+  "tool": "save_review_item",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "question": ""
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for save_review_itemArguments\ndata.question\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+ },
+ {
+  "tool": "save_review_item",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "transaction_ids": "[\"a\"]"
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for save_review_itemArguments\ndata.question\n  Field required [type=missing, input_value={'transaction_ids': '[\"a\"]'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.transaction_ids\n  Input should be a valid list [type=list_type, input_value='[\"a\"]', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+ },
+ {
+  "tool": "save_review_item",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "answer": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for save_review_itemArguments\ndata.question\n  Field required [type=missing, input_value={'answer': 'xxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxx'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.answer\n  String should have at most 8000 characters [type=string_too_long, input_value='xxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxx', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_long"
+ },
+ {
+  "tool": "save_review_item",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "question": "Q",
+    "status": "open",
+    "transaction_ids": [
+     "a",
+     "b"
+    ]
+   }
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'data': ReviewItem(question='Q', transaction_ids=['a', 'b'], answer=None, status='open'), 'record_id': None, 'expected_revision': None}"
+ },
+ {
+  "tool": "save_review_item",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "question": "Q",
+    "status": "bogus"
+   }
+  },
+  "ok": false,
+  "text": "1 validation error for save_review_itemArguments\ndata.status\n  Input should be 'open', 'answered', 'resolved' or 'dismissed' [type=literal_error, input_value='bogus', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+ },
+ {
+  "tool": "save_classification_rule",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "name": "N",
+    "min_amount": "x",
+    "max_amount": "y"
+   }
+  },
+  "ok": false,
+  "text": "3 validation errors for save_classification_ruleArguments\ndata.min_amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing\ndata.max_amount\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='y', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing\ndata.category_id\n  Field required [type=missing, input_value={'name': 'N', 'min_amount... 'x', 'max_amount': 'y'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "save_classification_rule",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "name": "N",
+    "note_contains": ""
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for save_classification_ruleArguments\ndata.note_contains\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short\ndata.category_id\n  Field required [type=missing, input_value={'name': 'N', 'note_contains': ''}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "save_classification_rule",
+  "args": {
+   "ledger_id": "L",
+   "data": {
+    "name": "N",
+    "except_sync_ids": [
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a",
+     "a"
+    ]
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for save_classification_ruleArguments\ndata.category_id\n  Field required [type=missing, input_value={'name': 'N', 'except_syn...a', 'a', 'a', 'a', 'a']}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ndata.except_sync_ids\n  List should have at most 1000 items after validation, not 1001 [type=too_long, input_value=['a', 'a', 'a', 'a', 'a',...'a', 'a', 'a', 'a', 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/too_long"
+ },
+ {
+  "tool": "reconcile_account",
+  "args": {},
+  "ok": false,
+  "text": "4 validation errors for reconcile_accountArguments\nledger_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\naccount_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\nat\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\nactual_balance\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "reconcile_account",
+  "args": {
+   "ledger_id": "L",
+   "account_id": "A",
+   "at": 5,
+   "actual_balance": "abc"
+  },
+  "ok": false,
+  "text": "2 validation errors for reconcile_accountArguments\nat\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\nactual_balance\n  Input should be a valid number, unable to parse string as a number [type=float_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_parsing"
+ },
+ {
+  "tool": "reconcile_account",
+  "args": {
+   "ledger_id": "L",
+   "account_id": "A",
+   "at": "2026-01-01",
+   "actual_balance": true
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'account_id': 'A', 'at': '2026-01-01', 'actual_balance': 1.0, 'time_zone': None}"
+ },
+ {
+  "tool": "save_reconciliation_checkpoint",
+  "args": {
+   "ledger_id": "L",
+   "account_id": "A",
+   "at": "2026-01-01",
+   "actual_balance": 1,
+   "source_system": ""
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'account_id': 'A', 'at': '2026-01-01', 'actual_balance': 1.0, 'source_system': '', 'coverage_from': None, 'time_zone': None, 'confirm': False}"
+ },
+ {
+  "tool": "preview_import",
+  "args": {
+   "ledger_id": "L",
+   "candidates": [
+    {
+     "source_system": "",
+     "source_id": "S"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "3 validation errors for preview_importArguments\ncandidates.0.transaction\n  Field required [type=missing, input_value={'source_system': '', 'source_id': 'S'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.0.source_system\n  Extra inputs are not permitted [type=extra_forbidden, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ncandidates.0.source_id\n  Extra inputs are not permitted [type=extra_forbidden, input_value='S', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "preview_import",
+  "args": {
+   "ledger_id": "L",
+   "candidates": [
+    {
+     "source_system": "S",
+     "source_id": "I",
+     "row_number": 0
+    }
+   ]
+  },
+  "ok": false,
+  "text": "4 validation errors for preview_importArguments\ncandidates.0.transaction\n  Field required [type=missing, input_value={'source_system': 'S', 's...': 'I', 'row_number': 0}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.0.source_system\n  Extra inputs are not permitted [type=extra_forbidden, input_value='S', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ncandidates.0.source_id\n  Extra inputs are not permitted [type=extra_forbidden, input_value='I', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ncandidates.0.row_number\n  Extra inputs are not permitted [type=extra_forbidden, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "preview_import",
+  "args": {
+   "ledger_id": "L",
+   "candidates": [
+    {
+     "source_system": "S",
+     "source_id": "I",
+     "file_sha256": "abc"
+    }
+   ]
+  },
+  "ok": false,
+  "text": "4 validation errors for preview_importArguments\ncandidates.0.transaction\n  Field required [type=missing, input_value={'source_system': 'S', 's...', 'file_sha256': 'abc'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.0.source_system\n  Extra inputs are not permitted [type=extra_forbidden, input_value='S', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ncandidates.0.source_id\n  Extra inputs are not permitted [type=extra_forbidden, input_value='I', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ncandidates.0.file_sha256\n  Extra inputs are not permitted [type=extra_forbidden, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "preview_import",
+  "args": {
+   "ledger_id": "L",
+   "candidates": "[]"
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'candidates': [], 'time_zone': None, 'plan_id': None, 'expected_revision': None}"
+ },
+ {
+  "tool": "preview_import",
+  "args": {
+   "ledger_id": "L",
+   "candidates": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+   ]
+  },
+  "ok": false,
+  "text": "21 validation errors for preview_importArguments\ncandidates.0.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.1.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.2.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.3.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.4.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.5.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.6.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.7.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.8.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.9.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.10.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.11.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.12.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.13.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.14.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.15.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.16.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.17.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.18.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.19.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.20.transaction\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "preview_import",
+  "args": {
+   "ledger_id": "L",
+   "candidates": [
+    {
+     "source_system": "S",
+     "source_id": "I",
+     "sources": [
+      {
+       "source_system": "S",
+       "source_id": "I"
+      },
+      {
+       "source_system": "S"
+      }
+     ]
+    }
+   ]
+  },
+  "ok": false,
+  "text": "4 validation errors for preview_importArguments\ncandidates.0.transaction\n  Field required [type=missing, input_value={'source_system': 'S', 's...{'source_system': 'S'}]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.0.sources.1.source_id\n  Field required [type=missing, input_value={'source_system': 'S'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncandidates.0.source_system\n  Extra inputs are not permitted [type=extra_forbidden, input_value='S', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\ncandidates.0.source_id\n  Extra inputs are not permitted [type=extra_forbidden, input_value='I', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+ },
+ {
+  "tool": "get_net_worth_history",
+  "args": {
+   "tz_offset_minutes": -721
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'tz_offset_minutes': -721, 'time_zone': None, 'base_currency': None}"
+ },
+ {
+  "tool": "get_net_worth_history",
+  "args": {
+   "tz_offset_minutes": 841
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'tz_offset_minutes': 841, 'time_zone': None, 'base_currency': None}"
+ },
+ {
+  "tool": "get_net_worth_history",
+  "args": {
+   "tz_offset_minutes": "480"
+  },
+  "ok": true,
+  "values": "{'ledger_id': None, 'tz_offset_minutes': 480, 'time_zone': None, 'base_currency': None}"
+ },
+ {
+  "tool": "search",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for searchArguments\nq\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "search",
+  "args": {
+   "q": 5
+  },
+  "ok": false,
+  "text": "1 validation error for searchArguments\nq\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+ },
+ {
+  "tool": "search",
+  "args": {
+   "q": "",
+   "limit": 0
+  },
+  "ok": true,
+  "values": "{'q': '', 'limit': 0}"
+ },
+ {
+  "tool": "upload_attachment",
+  "args": {},
+  "ok": false,
+  "text": "2 validation errors for upload_attachmentArguments\nfile_name\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\ncontent_base64\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "upload_attachment",
+  "args": {
+   "file_name": 5
+  },
+  "ok": false,
+  "text": "2 validation errors for upload_attachmentArguments\nfile_name\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\ncontent_base64\n  Field required [type=missing, input_value={'file_name': 5}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "upload_attachment",
+  "args": {
+   "file_name": "a.png"
+  },
+  "ok": false,
+  "text": "1 validation error for upload_attachmentArguments\ncontent_base64\n  Field required [type=missing, input_value={'file_name': 'a.png'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "parse_and_create_from_text",
+  "args": {
+   "text": ""
+  },
+  "ok": true,
+  "values": "{'text': '', 'ledger_id': None}"
+ },
+ {
+  "tool": "execute_import_plan",
+  "args": {
+   "plan_id": "P"
+  },
+  "ok": false,
+  "text": "1 validation error for execute_import_planArguments\nexpected_revision\n  Field required [type=missing, input_value={'plan_id': 'P'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "execute_import_plan",
+  "args": {
+   "plan_id": "P",
+   "expected_revision": "abc",
+   "confirm": "x"
+  },
+  "ok": false,
+  "text": "2 validation errors for execute_import_planArguments\nexpected_revision\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing\nconfirm\n  Input should be a valid boolean, unable to interpret input [type=bool_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_parsing"
+ },
+ {
+  "tool": "run_due_recurring_rules",
+  "args": {},
+  "ok": false,
+  "text": "1 validation error for run_due_recurring_rulesArguments\nledger_id\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+ },
+ {
+  "tool": "list_workflow_records",
+  "args": {
+   "ledger_id": "L",
+   "kind": "bogus"
+  },
+  "ok": false,
+  "text": "1 validation error for list_workflow_recordsArguments\nkind\n  Input should be 'import_plan', 'checkpoint', 'review_item', 'classification_rule', 'recurring_rule' or 'export' [type=literal_error, input_value='bogus', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+ },
+ {
+  "tool": "list_workflow_records",
+  "args": {
+   "ledger_id": "L",
+   "kind": "export",
+   "limit": "x",
+   "offset": {
+    "__float__": "1.5"
+   }
+  },
+  "ok": false,
+  "text": "2 validation errors for list_workflow_recordsArguments\nlimit\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing\noffset\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+ },
+ {
+  "tool": "link_transaction_source",
+  "args": {
+   "ledger_id": "L",
+   "sync_id": "S",
+   "source": "null"
+  },
+  "ok": false,
+  "text": "1 validation error for link_transaction_sourceArguments\nsource\n  Input should be a valid dictionary or instance of SourceInput [type=model_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+ },
+ {
+  "tool": "link_transaction_source",
+  "args": {
+   "ledger_id": "L",
+   "sync_id": "S",
+   "source": {
+    "source_system": "S",
+    "source_id": "I",
+    "row_number": "1"
+   }
+  },
+  "ok": true,
+  "values": "{'ledger_id': 'L', 'sync_id': 'S', 'source': SourceInput(source_system='S', source_id='I', order_id=None, file_sha256=None, row_number=1)}"
+ }
+]

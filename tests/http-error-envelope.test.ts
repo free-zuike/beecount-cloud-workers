@@ -47,10 +47,16 @@ describe('HTTP 错误 envelope（移植上游 error_handling.py）', () => {
     expect(body.detail).toBe('Not found');
   });
 
-  it('POST 未知 API 路径 → 404 envelope（非 500）', async () => {
+  it('POST 未知 API 路径 → 405 Method Not Allowed（上游 Starlette 语义：未知路径落到 GET 兜底路由 → 部分匹配）', async () => {
     const res = await authed('/api/v1/no-such-route', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     });
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('GET');
+    expect(await res.json()).toEqual({ detail: 'Method Not Allowed' });
+  });
+  it('GET 未知 API 路径 → 404 envelope（受保护前缀 api/ 不回落 SPA）', async () => {
+    const res = await authed('/api/v1/no-such-route');
     expect(res.status).toBe(404);
     const body = await res.json() as any;
     expect(body.error?.code).toBe('NOT_FOUND');

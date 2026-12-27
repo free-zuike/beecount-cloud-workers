@@ -40,6 +40,7 @@ import { formFileValue, formIntValue, formStringValue, readFormDataSafe } from '
 import { pydanticJsonValidator } from '../lib/api-validator';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
 import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { getRequestId } from '../lib/request-id';
 
 function nowUtc(): string { return new Date().toISOString(); }
 
@@ -192,7 +193,7 @@ async function importTargetLedgerAccessible(
 
 function importLedgerNotFound(c: any) {
   return c.json({
-    ...httpErrorPayload(404, 'Request failed', c.req.header('cf-ray') || ''),
+    ...httpErrorPayload(404, 'Request failed', getRequestId(c)),
     error_code: 'IMPORT_LEDGER_NOT_FOUND',
   }, 404);
 }
@@ -466,7 +467,7 @@ importRouter.post('/upload', async (c) => {
   // 对齐原版：空文件 → IMPORT_EMPTY_FILE（dict detail 无 message 键 → "Request failed"）
   if (!bytes.length) {
     return c.json({
-      ...httpErrorPayload(400, 'Request failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, 'Request failed', getRequestId(c)),
       error_code: 'IMPORT_EMPTY_FILE',
     }, 400);
   }
@@ -475,7 +476,7 @@ importRouter.post('/upload', async (c) => {
   // error_code 等作为顶层额外字段（_http_exception_handler 的 extra_fields 语义）
   if (bytes.length > 10 * 1024 * 1024) {
     return c.json({
-      ...httpErrorPayload(413, 'Request failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(413, 'Request failed', getRequestId(c)),
       error_code: 'IMPORT_FILE_TOO_LARGE',
       limit_bytes: 10 * 1024 * 1024,
     }, 413);
@@ -508,7 +509,7 @@ importRouter.post('/upload', async (c) => {
       // → envelope message 为异常原文
       serverLogger.warn('import.xlsx', `import.xlsx parse failed: ${(exc as Error).message}`);
       return c.json({
-        ...httpErrorPayload(400, (exc as Error).message, c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(400, (exc as Error).message, getRequestId(c)),
         error_code: 'IMPORT_XLSX_PARSE_FAILED',
       }, 400);
     }
@@ -525,7 +526,7 @@ importRouter.post('/upload', async (c) => {
       } catch {
         // 对齐原版：dict detail 无 message 键 → "Request failed"
         return c.json({
-          ...httpErrorPayload(400, 'Request failed', c.req.header('cf-ray') || ''),
+          ...httpErrorPayload(400, 'Request failed', getRequestId(c)),
           error_code: 'IMPORT_DECODE_FAILED',
         }, 400);
       }
@@ -536,7 +537,7 @@ importRouter.post('/upload', async (c) => {
   if (!importData.rows.length) {
     // 对齐原版：dict detail 无 message 键 → "Request failed"
     return c.json({
-      ...httpErrorPayload(400, 'Request failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, 'Request failed', getRequestId(c)),
       error_code: 'IMPORT_NO_ROWS',
     }, 400);
   }
@@ -545,7 +546,7 @@ importRouter.post('/upload', async (c) => {
     // 对齐原版：413 + dict detail（无 message）→ "Request failed" + limit_rows 额外字段；
     // _STATUS_ERROR_CODE_MAP 无 413 → code 兜底 INTERNAL_ERROR，与原版一致
     return c.json({
-      ...httpErrorPayload(413, 'Request failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(413, 'Request failed', getRequestId(c)),
       error_code: 'IMPORT_TOO_MANY_ROWS',
       limit_rows: 50000,
     }, 413);
@@ -669,8 +670,8 @@ importRouter.post('/:token/preview', importJsonValidator(ImportPreviewSchema), a
 
   const session = await getSession(c.env, userId, token);
   // 对齐原版：410 + dict detail 无 message 键 → "Request failed"
-  if (!session) return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
-  if (session.status === 'cancelled' || session.status === 'done') return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
+  if (!session) return c.json({ ...httpErrorPayload(410, 'Request failed', getRequestId(c)), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
+  if (session.status === 'cancelled' || session.status === 'done') return c.json({ ...httpErrorPayload(410, 'Request failed', getRequestId(c)), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
 
   const mapping = req.mapping ? mappingToInternal(req.mapping as Record<string, unknown>) : session.mapping;
   // 对齐上游 preview：仅非 None 的 target_ledger_id 覆盖旧值（显式 null 保留原目标）
@@ -767,7 +768,7 @@ importRouter.post('/:token/execute', async (c) => {
   const session = await getSession(c.env, userId, token);
   // 对齐原版：取消即删 token，token 不存在/已取消 → 410 IMPORT_TOKEN_EXPIRED（"Request failed"）
   if (!session || session.status === 'cancelled' || session.status === 'done') {
-    return c.json({ ...httpErrorPayload(410, 'Request failed', c.req.header('cf-ray') || ''), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
+    return c.json({ ...httpErrorPayload(410, 'Request failed', getRequestId(c)), error_code: 'IMPORT_TOKEN_EXPIRED' }, 410);
   }
   if (session.status === 'executing') return httpError(c, 409, 'Import already in progress');
 
@@ -779,7 +780,7 @@ importRouter.post('/:token/execute', async (c) => {
   if (!targetLedgerId) {
     // 对齐原版 execute：IMPORT_NO_TARGET_LEDGER（dict 无 message → "Request failed"）
     return c.json({
-      ...httpErrorPayload(400, 'Request failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(400, 'Request failed', getRequestId(c)),
       error_code: 'IMPORT_NO_TARGET_LEDGER',
     }, 400);
   }
@@ -793,7 +794,7 @@ importRouter.post('/:token/execute', async (c) => {
   if (!ledger) {
     // 对齐原版 _resolve_target_ledger：404 + dict 无 message → "Request failed"（code 走 404 → NOT_FOUND）
     return c.json({
-      ...httpErrorPayload(404, 'Request failed', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(404, 'Request failed', getRequestId(c)),
       error_code: 'IMPORT_LEDGER_NOT_FOUND',
     }, 404);
   }

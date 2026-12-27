@@ -1,0 +1,1087 @@
+[
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/openapi.json",
+    "head": true
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/docs",
+    "head": true
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/docs/oauth2-redirect",
+    "head": true
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/redoc",
+    "head": true
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/version",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/web-config",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/healthz",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/ready",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/metrics",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/.well-known/oauth-protected-resource/{_resource_path:path}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/.well-known/oauth-protected-resource",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/register",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/login",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/refresh",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/logout",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/auth/2fa/status",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/2fa/setup",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/2fa/confirm",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/2fa/verify",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/2fa/disable",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/auth/2fa/recovery-codes/regenerate",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/devices",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/devices/{device_id}/sync-health",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/devices/{device_id}/revoke",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/sync/push",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/sync/pull",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/sync/full",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/sync/ledgers",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/users",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/admin/users/{user_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/users/{user_id}/password",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/admin/users/{user_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/users",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/overview",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/data-cleanup/scan",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/data-cleanup/clean",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/health",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/rag/status",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/rag/refresh",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/devices/online",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/devices",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/sync/errors",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backups/upload-db",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backups/upload-snapshot",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backups/artifacts",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backups/create",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backups/restore",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/logs",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/debug/snapshot/{ledger_external_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/remotes",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backup/remotes",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/admin/backup/remotes/{remote_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/admin/backup/remotes/{remote_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/remotes/{remote_id}/reveal",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backup/remotes/{remote_id}/test",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/rclone-config",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/schedules",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backup/schedules",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/admin/backup/schedules/{schedule_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/admin/backup/schedules/{schedule_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backup/schedules/{schedule_id}/run-now",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/runs",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/runs/{run_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/admin/backup/runs/{run_id}/prepare-restore",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/restores",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/admin/backup/restores/{run_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/admin/backup/restores/{run_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/attachments",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/stats",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/transactions",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/accounts",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/categories",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/budgets",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/budgets/usage",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/tags",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/exchange-rate-overrides",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/exchange-rates",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/summary",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/transactions",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/transactions.csv",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/accounts",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/categories",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/tags",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/ledger-counts",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/analytics",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/read/workspace/net-worth-history",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/meta",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions/{tx_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions/{tx_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions/batch",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions/batch/delete",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions/batch/move/prepare",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/transactions/batch/move",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/accounts",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/accounts/{account_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/accounts/{account_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/budgets",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/budgets/{budget_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/budgets/{budget_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/categories",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/categories/{category_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/categories/{category_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/tags",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/tags/{tag_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/ledgers/{ledger_id}/tags/{tag_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "PUT"
+    ],
+    "path": "/api/v1/write/exchange-rate-overrides",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/write/exchange-rate-overrides",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/attachments/upload",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/attachments/batch-exists",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/attachments/category-icons/upload",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/attachments/{file_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/attachments/{file_id}/thumbnail",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/profile/me",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/profile/me",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/profile/avatar",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/profile/avatar/{user_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/ledgers/{ledger_id}/recurring-rules",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ledgers/{ledger_id}/recurring-rules",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/notifications",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/notifications/read",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/profile/pats",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/profile/pats",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/profile/pats/{pat_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/profile/pats/{pat_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/profile/mcp-calls",
+    "head": false
+  },
+  {
+    "methods": null,
+    "path": "/api/v1/mcp",
+    "head": false
+  },
+  {
+    "methods": null,
+    "path": "/api/v1/mcp/",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/ai/docs-index/status",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ai/ask",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ai/parse-tx-image",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ai/parse-tx-text",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ai/test-provider",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/import/upload",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/import/{token}/preview",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/import/{token}/execute",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/import/{token}",
+    "head": false
+  },
+  {
+    "methods": [
+      "WEBSOCKET"
+    ],
+    "path": "/ws",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/invites",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/invites",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/invites/{code}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/invites/{code}/preview",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/invites/{code}/accept",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/members",
+    "head": false
+  },
+  {
+    "methods": [
+      "PATCH"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/members/{user_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/members/{user_id}",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/transfer",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/shared-resources",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/ledgers/{ledger_external_id}/member-stats",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/{full_path:path}",
+    "head": false
+  }
+]

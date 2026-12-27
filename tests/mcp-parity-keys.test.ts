@@ -15,10 +15,13 @@ const contract = JSON.parse(
 ) as { functions: Record<string, string[]> };
 
 /** 上游 Python 模块 → 本地 TS 模块 */
-const MODULE_MAP: Record<string, string> = {
+const MODULE_MAP: Record<string, string | string[]> = {
   read_tools: 'src/mcp/tools/read-tools.ts',
-  server: 'src/routes/mcp.ts',
-  auth: 'src/routes/mcp.ts',
+  // server 的工具函数签名迁到上游 FastMCP tools 目录快照（src/mcp/upstream-tools-catalog.json）
+  // 与传输层；auth 的 PAT 校验在 src/mcp/transport.ts
+  server: ['src/mcp/upstream-tools-catalog.json', 'src/mcp/transport.ts'],
+  // PAT 元数据（pat_id/pat_prefix/pat_name/client_ip）在传输层与调用日志 SQL 里
+  auth: ['src/mcp/transport.ts', 'src/routes/mcp.ts'],
   transaction_service: 'src/mcp/transaction-service.ts',
   analysis_tools: 'src/mcp/analysis-tools.ts',
   asset_history: 'src/mcp/asset-history.ts',
@@ -39,7 +42,7 @@ describe('返回键与上游一致（文本级）', () => {
 
   for (const [mod, relPath] of Object.entries(MODULE_MAP)) {
     it(`${mod} 的返回键本地都存在`, () => {
-      const source = readFileSync(join(process.cwd(), relPath), 'utf8');
+      const source = (Array.isArray(relPath) ? relPath : [relPath]).map((p) => readFileSync(join(process.cwd(), p), 'utf8')).join('\n');
       const missing: string[] = [];
       for (const [fn, keys] of Object.entries(contract.functions)) {
         if (!fn.startsWith(`${mod}::`)) continue;

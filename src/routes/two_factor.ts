@@ -310,7 +310,7 @@ twoFactorRouter.use('*', async (c, next) => {
 
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return httpError(c, 401, 'Not authenticated');
+    return httpError(c, 401, 'Not authenticated', { 'WWW-Authenticate': 'Bearer' });
   }
   const token = authHeader.slice(7);
   if (token.startsWith('bcmcp_')) {

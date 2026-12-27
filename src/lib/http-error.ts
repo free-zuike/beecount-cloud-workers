@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { getRequestId } from '../lib/request-id';
 
 // 对齐原版 src/error_handling.py 的业务错误 envelope：
 //   {"error": {"code", "message", "request_id"}, "detail": message}
@@ -84,7 +85,7 @@ export function httpError(
   message: string,
   headers?: Record<string, string>,
 ) {
-  const res = c.json(httpErrorPayload(statusCode, message, c.req.header('cf-ray') || ''), statusCode);
+  const res = c.json(httpErrorPayload(statusCode, message, getRequestId(c)), statusCode);
   if (headers) {
     for (const [key, value] of Object.entries(headers)) res.headers.set(key, value);
   }
@@ -98,7 +99,7 @@ export function validationError(
   c: Context,
   issues: Array<{ type: string; loc: Array<string | number>; msg: string; input?: unknown; ctx?: Record<string, unknown>; url?: string }>,
 ) {
-  const requestId = c.req.header('cf-ray') || '';
+  const requestId = getRequestId(c);
   return c.json({
     error: {
       code: 'VALIDATION_ERROR',

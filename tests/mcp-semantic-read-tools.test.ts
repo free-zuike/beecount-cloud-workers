@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
 import { listTransactions } from '../src/mcp/tools/read-tools';
 import { getAccountBalances } from '../src/mcp/capability-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 function ctx(h: Harness) {
   return mcpCtx(h, 'u1');
@@ -106,7 +107,7 @@ describe('get_account_balances 语义（余额公式/at 排他/多币种不换�
   it('全量：a1 支出=208→余额-208；a2 收入=8000→余额 8000；CNY net_worth=7792', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
+    const res = toPlainJson(await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
     const a1 = accountSlot(res, 'a1');
     const a2 = accountSlot(res, 'a2');
     // 种子 a1 承担 t1(38)+t2(12.5)+t4(100)+t5(20)+t6(7.5,USD 原值计入)+t7(30)=208 支出
@@ -128,7 +129,7 @@ describe('get_account_balances 语义（余额公式/at 排他/多币种不换�
   it('at=2026-05-02T23:59:59Z 排他：仅含 05-02 当天 t1/t2 → a1 支出=50.5', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getAccountBalances(ctx(h), { ledger_id: 'L1', at: '2026-05-02T23:59:59Z' })) as Record<string, unknown>;
+    const res = toPlainJson(await getAccountBalances(ctx(h), { ledger_id: 'L1', at: '2026-05-02T23:59:59Z' })) as Record<string, unknown>;
     const a1 = accountSlot(res, 'a1');
     const a2 = accountSlot(res, 'a2');
     expect(a1.expense).toBeCloseTo(50.5, 6); // 38 + 12.5
@@ -143,7 +144,7 @@ describe('get_account_balances 语义（余额公式/at 排他/多币种不换�
   it('无 ledger_id + personal 作用域：与 L1 同值（L3 为空账本不贡献）', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getAccountBalances(ctx(h), {})) as Record<string, unknown>;
+    const res = toPlainJson(await getAccountBalances(ctx(h), {})) as Record<string, unknown>;
     expect(accountSlot(res, 'a1').balance).toBe(-208);
     expect(accountSlot(res, 'a2').balance).toBe(8000);
     const cn = (res.totals_by_currency as Record<string, Record<string, number>>).CNY;
@@ -153,7 +154,7 @@ describe('get_account_balances 语义（余额公式/at 排他/多币种不换�
   it('排除标志不影响余额：t4(exclude_from_stats) 与 t5(exclude_from_budget) 仍计入 a1 支出', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
+    const res = toPlainJson(await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
     // 若 workers 错误地把 exclude_from_stats/budget 当余额过滤，a1 支出会 < 208
     expect(accountSlot(res, 'a1').expense).toBe(208);
   });

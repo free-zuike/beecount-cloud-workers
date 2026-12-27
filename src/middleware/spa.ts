@@ -1,96 +1,82 @@
 import { Context, Next } from 'hono';
 import { httpError } from '../lib/http-error';
+import { decodedRequestPath, encodeStaticPath, resolveInsideStaticRoot } from '../lib/python-path';
+import { matchUpstreamRoute } from '../lib/upstream-router';
 
-// 对齐原版 serve_spa 的 protected_prefixes = ("api/", "docs", "redoc",
-// "openapi.json", "healthz", "ws")：这些前缀未匹配到路由时直接 404（由
-// app.notFound 输出统一 envelope），不回落到 SPA index.html。
-// 本项目无 OpenAPI 页面（docs/redoc/openapi.json 不适用）。此前这里还列着
-// 已移除的无前缀别名（/sync、/read 等），它们回落 SPA 会拿到 200 首页，
-// 与原版行为不一致，故一并清理。
-const API_PATHS = [
-  '/api/',
-  '/healthz',
-  '/ws',
-];
+// 对齐上游 serve_spa：protected_prefixes = ("api/", "docs", "redoc", "openapi.json",
+// "healthz", "ws") 对**解码后、去掉前导 /** 的路径做 startswith 判断，命中即 404（统一
+// envelope），不回落 SPA。所以 /ready/、/metrics/ 回落 index.html，而 /docsfoo 是 404。
+const PROTECTED_PREFIXES = ['api/', 'docs', 'redoc', 'openapi.json', 'healthz', 'ws'];
 
-const STATIC_PREFIXES = [
-  '/assets/',
-  '/branding/',
-  '/icons/',
-];
+// Workers 首次部署向导（架构例外：上游由 ensure_admin 在启动时创建管理员）。
+const SETUP_ENTRY_PATHS = ['app', 'app/'];
 
-/**
- * 对齐原版 #169 serve_spa 的静态根边界校验：
- * 请求路径按 percent-decode 后可能带 `..` / `.` 段，或以 `/` 开头（绝对路径
- * 会丢弃静态根）。解析后必须仍落在静态根内，否则 404（不回落 index.html）。
- * Workers 侧静态资产走 ASSETS 绑定（无真实文件系统），此校验用于行为对齐
- * （编码穿越路径 → 404 而非 SPA 首页）与纵深防御。
- */
-function isPathInsideStaticRoot(pathname: string): boolean {
-  let decoded: string;
+export async function setupCompleted(c: Context): Promise<boolean> {
   try {
-    decoded = decodeURIComponent(pathname);
+    const settings = await (c.env.DB as D1Database)
+      .prepare('SELECT setup_completed FROM system_settings WHERE id = ?')
+      .bind('default')
+      .first<{ setup_completed: number }>();
+    return settings?.setup_completed === 1;
   } catch {
-    return false; // 非法编码（如 %zz）→ 视同越界
+    return false;
   }
-  if (decoded.includes('\0')) return false;
-  // 去掉 URL 固有前导 '/'；若其余部分仍以 '/' 开头（编码的绝对路径 %2F...），
-  // pathlib 语义下为绝对路径 → 直接越界
-  const rel = decoded.replace(/^\//, '');
-  if (rel.startsWith('/')) return false;
-  const stack: string[] = [];
-  for (const seg of rel.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') {
-      if (stack.length === 0) return false; // 出根
-      stack.pop();
-      continue;
-    }
-    stack.push(seg);
-  }
-  return true;
 }
 
-export const spaMiddleware = async (c: any, next: Next) => {
-  const url = new URL(c.req.url);
-  const pathname = url.pathname;
+function originOf(c: Context): string {
+  return new URL(c.req.url).origin;
+}
 
-  if (API_PATHS.some(p => pathname.startsWith(p))) {
-    return await next();
+type Assets = { fetch: (request: Request) => Promise<Response> };
+
+/** 上游：`(_static_dir / full_path).resolve()` 是文件则返回该文件，否则回落 index.html。 */
+async function fetchStaticFile(c: Context, fullPath: string): Promise<Response> {
+  const segments = resolveInsideStaticRoot(fullPath);
+  const assets = c.env.ASSETS as Assets;
+  if (segments) {
+    // 用解析后的路径取资产（/assets/../assets/app.js 这类在静态根内可解析的路径上游会命中真实文件）
+    const target = new URL(encodeStaticPath(segments), c.req.url);
+    const res = await assets.fetch(new Request(target, c.req.raw));
+    if (res.status === 200) return res;
   }
+  return assets.fetch(new Request(`${originOf(c)}/index.html`, { method: 'GET' }));
+}
 
-  // 对齐原版 #169：路径越出静态根 → 404（Not found envelope），不回落 index.html
-  if (!isPathInsideStaticRoot(pathname)) {
+/** 上游 serve_spa(full_path)：full_path 为解码后去掉前导 `/` 的路径。 */
+export async function serveSpa(c: Context, fullPath: string): Promise<Response> {
+  if (PROTECTED_PREFIXES.some((p) => fullPath.startsWith(p))) {
     return httpError(c, 404, 'Not found');
   }
-
-  if (pathname === '/' || pathname === '/app' || pathname === '/app/') {
-    try {
-      const settings = await (c.env.DB as D1Database).prepare("SELECT setup_completed FROM system_settings WHERE id = ?").bind('default').first<{ setup_completed: number }>();
-      if (!settings || settings.setup_completed !== 1) {
-        console.log('[SPA] Setup not completed, redirecting to /app/setup');
-        return c.redirect('/app/setup', 302);
-      }
-    } catch (e) {
-      console.error('[SPA] Setup check error:', (e as Error).message);
-      return c.redirect('/app/setup', 302);
-    }
+  // percent-decode 后越出静态根（`..` / 编码的绝对路径）→ 404；非法转义（%ZZ）只是普通文件名
+  if (!resolveInsideStaticRoot(fullPath)) {
+    return httpError(c, 404, 'Not found');
   }
-
-  const isStaticAsset = STATIC_PREFIXES.some(p => pathname.startsWith(p)) ||
-                        pathname === '/manifest.webmanifest' ||
-                        pathname === '/sw.js';
-
-  const res = await c.env.ASSETS.fetch(c.req.raw);
-
-  if (isStaticAsset) {
-    return res;
+  if (SETUP_ENTRY_PATHS.includes(fullPath) && !(await setupCompleted(c))) {
+    return c.redirect('/app/setup', 302);
   }
+  return fetchStaticFile(c, fullPath);
+}
 
-  if (res.status === 404) {
-    const indexRes = await c.env.ASSETS.fetch(new Request(`${url.origin}/index.html`, { method: 'GET' }));
-    return indexRes;
+/** 上游 serve_root：GET / 直接返回 index.html（Workers 首次部署未完成向导时例外）。 */
+export async function serveRoot(c: Context, setupPage: () => Response): Promise<Response> {
+  if (!(await setupCompleted(c))) return setupPage();
+  const assets = c.env.ASSETS as Assets;
+  return assets.fetch(new Request(`${originOf(c)}/index.html`, { method: 'GET' }));
+}
+
+/**
+ * 兜底 SPA 中间件：正常流量已在 upstreamRouter 里按上游路由表分流（405 / 404 / SPA），
+ * 走到这里的是 Worker 独有路由未命中等情况，同样按上游语义处理。
+ */
+export const spaMiddleware = async (c: Context, next: Next) => {
+  const path = decodedRequestPath(c.req.url);
+  const match = matchUpstreamRoute(c.req.method, path);
+  if (match.kind === 'full') return next();
+  if (match.kind === 'method-not-allowed') {
+    return c.body(JSON.stringify({ detail: 'Method Not Allowed' }), 405, {
+      'Content-Type': 'application/json',
+      Allow: match.allow,
+    });
   }
-
-  return res;
+  return serveSpa(c, path.slice(1));
 };

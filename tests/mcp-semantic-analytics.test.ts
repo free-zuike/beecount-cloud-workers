@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
 import { getAnalyticsSummary } from '../src/mcp/tools/read-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 function ctx(h: Harness) {
   return mcpCtx(h, 'u1');
@@ -18,7 +19,7 @@ describe('get_analytics_summary 语义（native 兜底 / exclude_from_stats 排�
   it('period=2026-05：expense=101.53(含 native 兜底且排除 t4)、income=8000、count=6', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getAnalyticsSummary(ctx(h), {
+    const res = toPlainJson(await getAnalyticsSummary(ctx(h), {
       scope: 'month', period: '2026-05', ledger_id: 'L1', tz_offset_minutes: 0,
     })) as Record<string, unknown>;
 
@@ -39,7 +40,7 @@ describe('get_analytics_summary 语义（native 兜底 / exclude_from_stats 排�
   it('period=2026-11（空月）：全部为 0，证明周期过滤生效（不退化成默认当前月）', async () => {
     const h = makeHarness();
     seed(h);
-    const res = (await getAnalyticsSummary(ctx(h), {
+    const res = toPlainJson(await getAnalyticsSummary(ctx(h), {
       scope: 'month', period: '2026-11', ledger_id: 'L1', tz_offset_minutes: 0,
     })) as Record<string, unknown>;
     expect(res.income).toBe(0);

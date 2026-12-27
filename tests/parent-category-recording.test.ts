@@ -12,6 +12,7 @@ import { getAnalyticsSummary, listTransactions } from '../src/mcp/tools/read-too
 import type { McpContext } from '../src/mcp/types';
 import { loadLedgerContext } from '../src/routes/ai';
 import { buildParseTxTextMessages } from '../src/services/ai/prompts';
+import { toPlainJson } from '../src/lib/py-repr';
 
 // 移植上游 tests/test_parent_category_recording.py（#157：父分类支持直接记账 + 层级统计）：
 // 1. /read/workspace/analytics 一级归并（direct_total / direct_tx_count / sub_categories）
@@ -333,9 +334,9 @@ describe('父分类直接记账与层级统计（移植上游 test_parent_catego
     expect(await directIds({ ledger_id: 'lg1', category: '餐饮', direct_only: true })).toEqual(['tx_p']);
 
     // 2. MCP analyze_transactions：过滤展开父分类 + category_level="top" 汇总
-    const anTop = await analyze(ctx, {
+    const anTop = toPlainJson(await analyze(ctx, {
       ledger_id: 'lg1', filters: { category_ids: ['cat_food'] }, group_by: 'category', category_level: 'top',
-    });
+    })) as any;
     expect(anTop.totals.expense).toBe(165);
     expect(anTop.groups).toHaveLength(1);
     const g = anTop.groups[0];
@@ -349,14 +350,14 @@ describe('父分类直接记账与层级统计（移植上游 test_parent_catego
     expect(anTop.drill_down.include_children).toBe(true);
     expect(anTop.drill_down.direct_only).toBe(false);
 
-    const anDirect = await analyze(ctx, {
+    const anDirect = toPlainJson(await analyze(ctx, {
       ledger_id: 'lg1', filters: { category_ids: ['cat_food'], direct_only: true }, group_by: 'category',
-    });
+    })) as any;
     expect(anDirect.totals.expense).toBe(120);
     expect(anDirect.drill_down.direct_only).toBe(true);
 
     // 3. MCP get_analytics_summary 暴露 direct_total + sub_categories
-    const summary = await summarize(ctx, { scope: 'month', period: '2026-06', ledger_id: 'lg1' });
+    const summary = toPlainJson(await summarize(ctx, { scope: 'month', period: '2026-06', ledger_id: 'lg1' })) as Json;
     expect(summary.top_categories[0].category_id).toBe('cat_food');
     expect(summary.top_categories[0].name).toBe('餐饮');
     expect(summary.top_categories[0].total).toBe(165);
@@ -372,10 +373,10 @@ describe('父分类直接记账与层级统计（移植上游 test_parent_catego
       [['cat_food'], true, new Set(['tx_p'])],
       [['cat_food', 'cat_transit'], false, new Set(['tx_p', 'tx_c', 'tx_other'])],
     ] as Array<[string[], boolean, Set<string>]>) {
-      const analysis = await analyze(ctx, {
+      const analysis = toPlainJson(await analyze(ctx, {
         ledger_id: 'lg1', group_by: 'category',
         filters: { category_ids: ids, direct_only: directOnly, tx_type: 'expense' },
-      });
+      })) as any;
       const { tool: _tool, revision: _revision, ...args } = analysis.drill_down as Record<string, unknown>;
       const rows = (await list(ctx, args)).items as Json[];
       expect(new Set(rows.map((row) => row.sync_id))).toEqual(expected);

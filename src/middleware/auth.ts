@@ -1,6 +1,7 @@
 import { Context, Next } from 'hono';
 import { validateAccessToken } from '../auth';
 import { httpError, httpErrorPayload } from '../lib/http-error';
+import { getRequestId } from '../lib/request-id';
 
 function isPathOrChild(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
@@ -24,7 +25,7 @@ export const authMiddleware = async (c: any, next: Next) => {
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     // 对齐原版：OAuth2 scheme 无凭据 → 401 "Not authenticated"
-    return httpError(c, 401, 'Not authenticated');
+    return httpError(c, 401, 'Not authenticated', { 'WWW-Authenticate': 'Bearer' });
   }
 
   const token = authHeader.slice(7);
@@ -47,7 +48,7 @@ export const authMiddleware = async (c: any, next: Next) => {
   if (!c.env?.JWT_SECRET) {
     // fork 部署守卫（原版 secret 恒在 env）：envelope + hint 额外字段提示部署者
     return c.json({
-      ...httpErrorPayload(500, 'Server configuration: JWT_SECRET not configured', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(500, 'Server configuration: JWT_SECRET not configured', getRequestId(c)),
       hint: 'Please set JWT_SECRET in your Cloudflare Worker environment variables',
     }, 500);
   }

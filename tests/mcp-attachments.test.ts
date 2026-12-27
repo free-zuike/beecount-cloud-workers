@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { execTool, resolveTransactionAttachments, decodeStrictBase64 } from '../src/routes/mcp';
 import { createRealDb } from './helpers/realsql-db';
+import { toPlainJson } from '../src/lib/py-repr';
 
 // 上传/附件测试需要的真实表结构（与 src/db/schema.ts attachment_files 对齐）
 const ATTACH_TABLES = `
@@ -133,7 +134,7 @@ describe('upload_attachment (execTool 集成)', () => {
   it('uploads base64 bytes and persists metadata', async () => {
     const bytes = new TextEncoder().encode('hello receipt bytes');
     const res = await callUpload({ file_name: 'receipt.png', content_base64: toBase64(bytes) });
-    const out = JSON.parse(res.content[0].text);
+    const out = toPlainJson(res) as Record<string, any>;
     expect(out.file_id).toBeTruthy();
     expect(out.ledger_id).toBe('ledger-1');
     expect(out.sha256).toBe(await sha256Hex(bytes));
@@ -150,8 +151,8 @@ describe('upload_attachment (execTool 集成)', () => {
   it('reuses the same file_id for identical bytes (dedup)', async () => {
     const bytes = new TextEncoder().encode('same bytes twice');
     const b64 = toBase64(bytes);
-    const r1 = JSON.parse((await callUpload({ file_name: 'a.png', content_base64: b64 })).content[0].text);
-    const r2 = JSON.parse((await callUpload({ file_name: 'a.png', content_base64: b64 })).content[0].text);
+    const r1 = toPlainJson(await callUpload({ file_name: 'a.png', content_base64: b64 })) as Record<string, any>;
+    const r2 = toPlainJson(await callUpload({ file_name: 'a.png', content_base64: b64 })) as Record<string, any>;
     expect(r1.file_id).toBe(r2.file_id);
     expect(r2Put).toHaveBeenCalledTimes(1);
     const cnt = sqlite.prepare('SELECT COUNT(*) c FROM attachment_files WHERE sha256 = ?').get(await sha256Hex(bytes)).c;
@@ -160,12 +161,12 @@ describe('upload_attachment (execTool 集成)', () => {
 
   it('accepts an explicit mime_type override', async () => {
     const res = await callUpload({ file_name: 'scan.pdf', content_base64: toBase64(new Uint8Array([1, 2, 3])), mime_type: 'application/pdf' });
-    expect(JSON.parse(res.content[0].text).mime_type).toBe('application/pdf');
+    expect((toPlainJson(res) as Record<string, any>).mime_type).toBe('application/pdf');
   });
 
   it('sanitizes path-traversal file names', async () => {
     const res = await callUpload({ file_name: '../x/../../y.png', content_base64: toBase64(new Uint8Array([1, 2, 3])) });
-    expect(JSON.parse(res.content[0].text).file_name).toBe('y.png');
+    expect((toPlainJson(res) as Record<string, any>).file_name).toBe('y.png');
   });
 
   it('rejects invalid base64 (garbage / data URL prefix / CJK / bad length)', async () => {
@@ -192,7 +193,7 @@ await expect(callUpload({ file_name: 'big.png', content_base64: toBase64(big) })
 
   it('returns ledger_not_found for an unknown ledger_id', async () => {
     const res = await callUpload({ file_name: 'a.png', content_base64: toBase64(new Uint8Array([1])), ledger_id: 'nope' });
-    const out = JSON.parse(res.content[0].text);
+    const out = toPlainJson(res) as Record<string, any>;
     expect(out.status).toBe('ledger_not_found');
   });
 

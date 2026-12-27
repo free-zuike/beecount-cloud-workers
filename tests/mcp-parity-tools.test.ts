@@ -38,7 +38,8 @@ describe('MCP 工具集与上游一致', () => {
   });
 
   it('上游的 MCP 资源本地都有对应处理器', () => {
-    const source = readFileSync(join(process.cwd(), 'src/routes/mcp.ts'), 'utf8');
+    // 资源模板匹配与读取在传输层（src/mcp/transport.ts），宿主读取在 src/routes/mcp.ts
+    const source = ['src/mcp/transport.ts', 'src/routes/mcp.ts'].map((f) => readFileSync(join(process.cwd(), f), 'utf8')).join('\n');
     // read_attachment_resource / read_export_resource 在 resources/read 分支里处理
     expect(source).toContain('beecount://attachments/');
     expect(source).toContain('beecount://exports/');

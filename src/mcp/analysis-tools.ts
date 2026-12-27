@@ -8,6 +8,7 @@
  * - comparison：同一查询跑两个 filter，输出差值
  */
 import { requireLedger } from './capability-tools';
+import { pyFloat } from '../lib/py-repr';
 import { revision, parseDateBoundary } from './query-context';
 import { listLiveLedgers } from './transaction-service';
 import { enumValue, maxItems, optionalNumber } from './validation';
@@ -54,6 +55,11 @@ const FILTER_KEYS = [
   'account_ids', 'tag_ids', 'member_user_ids', 'note_contains', 'min_amount', 'max_amount',
   'include_excluded',
 ] as const;
+
+/** 输出字段标记为 Python float（MCP content 文本与 JSON 保留 `.0`）。 */
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
+const pfMap = (m: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, pf(v)]));
+
 
 export function validateTransactionFilter(filters: TransactionFilter | null | undefined, label = 'filters'): void {
   if (!filters) return;
@@ -366,9 +372,32 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
     } else {
       values.sort((a, b) => (Number(b.expense) - Number(a.expense)) || String(a.key).localeCompare(String(b.key)));
     }
+    const floatTotals = {
+      ...totals,
+      income: pf(totals.income),
+      expense: pf(totals.expense),
+      transfer: pf(totals.transfer),
+      balance: pf(totals.balance),
+      transfer_by_currency: pfMap(totals.transfer_by_currency as Record<string, unknown>),
+    };
+    const floatGroups = values.slice(0, topN).map((g) => {
+      const out: Record<string, unknown> = {
+        ...g,
+        income: pf(g.income),
+        expense: pf(g.expense),
+        transfer: pf(g.transfer),
+        transfer_by_currency: pfMap(g.transfer_by_currency as Record<string, unknown>),
+      };
+      if ('direct_income' in g) out.direct_income = pf(g.direct_income);
+      if ('direct_expense' in g) out.direct_expense = pf(g.direct_expense);
+      if (Array.isArray(g.sub_categories)) {
+        out.sub_categories = (g.sub_categories as Array<Record<string, unknown>>).map((sub) => ({ ...sub, income: pf(sub.income), expense: pf(sub.expense) }));
+      }
+      return out;
+    });
     return {
-      totals,
-      groups: values.slice(0, topN),
+      totals: floatTotals,
+      groups: floatGroups,
       total_groups: groups.size,
       groups_truncated: values.length > topN,
       recorded_coverage: {
@@ -385,7 +414,8 @@ export async function analyzeTransactions(c: McpContext, args: AnalyzeArgs): Pro
     result.comparison = other;
     result.difference = {};
     for (const key of ['income', 'expense', 'balance', 'transfer', 'transaction_count']) {
-      (result.difference as Record<string, number>)[key] = Number((result.totals as Record<string, unknown>)[key]) - Number((other.totals as Record<string, unknown>)[key]);
+      const diff = Number((result.totals as Record<string, unknown>)[key]) - Number((other.totals as Record<string, unknown>)[key]);
+      (result.difference as Record<string, unknown>)[key] = key === 'transaction_count' ? diff : pf(diff);
     }
   }
   if (await revision(db, [ledger.id], ledger.user_id) !== baseline) {

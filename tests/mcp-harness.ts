@@ -16,6 +16,7 @@ import profileRouter from '../src/routes/profile';
 import twoFactorRouter from '../src/routes/two_factor';
 import patsRouter from '../src/routes/pats';
 import type { McpContext } from '../src/mcp/types';
+import { toPlainJson } from '../src/lib/py-repr';
 
 /** 真实表结构（含 #133 三张新表，与 src/db/schema.ts 对齐） */
 export const DDL = `
@@ -505,7 +506,8 @@ export function mcpCtx(h: Harness, userId: string, jwtSecret = 'test-secret'): M
 
 /** 工具调用 Result 转宽松对象 */
 export function asObj<T = Record<string, unknown>>(v: unknown): T {
-  return v as T;
+  // 工具结果里的 Python float 标记（pyFloat）在断言前还原成普通数字
+  return toPlainJson(v) as T;
 }
 
 /** 生产 write 路由自调用默认值用于单测：直接打 app（对齐上游 ledger fixture 的 run）。返回注入的 fn 供测试包装。 */

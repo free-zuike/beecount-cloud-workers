@@ -13,6 +13,7 @@ import { manageAccount, manageTag, manageLedger, manageBudget } from '../src/mcp
 import { createTransactions, createTransaction, updateTransaction } from '../src/mcp/tools/write-tools';
 import { listTransactions, getTransaction, listTags, listLedgers, listAccounts, listBudgets, getAnalyticsSummary } from '../src/mcp/tools/read-tools';
 import { retryOperation, getAccountBalances, getBookkeepingContext } from '../src/mcp/capability-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 let sqlite: DatabaseSync;
 let db: D1Database;
@@ -218,7 +219,7 @@ describe('MCP complete（移植上游 test_mcp_complete.py）', () => {
 
     const budget = asObj<{ status: string }>(await manageBudget(c, { action: 'create', ledger_id: 'L1', data: { type: 'total', amount: 100 } }));
     expect(budget.status).toBe('completed');
-    const budgets = await listBudgets(c, { ledger_id: 'L1' });
+    const budgets = toPlainJson(await listBudgets(c, { ledger_id: 'L1' })) as Array<Record<string, any>>;
     expect(budgets[0].amount).toBe(100);
 
     const noDelete = asObj<{ status: string }>(await manageTag(c, { action: 'delete', ledger_id: 'L1', tag_id: tagId }));
@@ -248,7 +249,7 @@ describe('MCP complete（移植上游 test_mcp_complete.py）', () => {
     const env = { JWT_SECRET: 'test-secret' };
     const r = await execTool(db, env as never, 'https://beecount.example.com', 'u1', scopes, 'list_transactions',
       { ledger_id: 'L1', q: 'dispatch-check' }, 'pat-1', 'bcmcp_test', 'test-pat');
-    const parsed = JSON.parse(r.content[0].text) as { items: Array<{ note: string | null; sync_id: string }>; total: number };
+    const parsed = toPlainJson(r) as { items: Array<{ note: string | null; sync_id: string }>; total: number };
     expect(parsed.total).toBe(1);
     expect(parsed.items[0].note).toBe('dispatch-check');
   });
@@ -262,7 +263,7 @@ describe('MCP complete（移植上游 test_mcp_complete.py）', () => {
     const r = await execTool(db, env as never, 'https://beecount.example.com', 'u1', scopes, 'get_transaction',
       { sync_id: created.sync_id, ledger_id: 'L1' }, 'pat-1', 'bcmcp_test', 'test-pat');
     // 对齐上游 get_transaction：ledger 是账本名，external_id 走 ledger_id
-    const parsed = JSON.parse(r.content[0].text) as { sync_id: string; ledger: string | null; ledger_id: string | null };
+    const parsed = toPlainJson(r) as { sync_id: string; ledger: string | null; ledger_id: string | null };
     expect(parsed.sync_id).toBe(created.sync_id);
     expect(parsed.ledger_id).toBe('L1');
     expect(parsed.ledger).toBe('主账本');

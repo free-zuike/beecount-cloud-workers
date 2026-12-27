@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { cors } from 'hono/cors';
 
 import { initializeDatabase, SCHEMA_VERSION } from './db/schema';
 import { APP_NAME, resolveVersionPolicy } from './version';
@@ -8,7 +7,9 @@ import { authMiddleware } from './middleware/auth';
 import { scopeGuard } from './middleware/scope';
 import { validateAccessToken, createAccessToken } from './auth';
 import { setSelfCall } from './mcp/transaction-service';
-import { spaMiddleware } from './middleware/spa';
+import { spaMiddleware, serveRoot } from './middleware/spa';
+import { parseCorsOrigins, starletteCors } from './middleware/cors';
+import { createUpstreamRouter } from './middleware/upstream-router';
 import { processBackupSchedule } from './services/backup-scheduler';
 import { initLogger, serverLogger } from './lib/logger';
 import { getFirstEnabledS3Config } from './routes/sys_config';
@@ -18,7 +19,9 @@ import { detectSafeImageMime } from './lib/image-mime';
 import { DEFAULT_API_PREFIX, resolveApiPrefix, publicApiUrl, rewriteApiPrefixRequest } from './lib/api-prefix';
 import { httpError, httpErrorPayload, validationError } from './lib/http-error';
 import { envBool } from './lib/env';
-import { renderPrometheusMetrics } from './lib/metrics';
+import { incMetric, renderPrometheusMetrics } from './lib/metrics';
+import { getRequestId, newRequestId } from './lib/request-id';
+import { decodedRequestPath, pythonUnquote, rawPathFromUrl } from './lib/python-path';
 
 import setupRouter from './routes/setup';
 import authRouter from './routes/auth';
@@ -41,10 +44,10 @@ import aiRouter from './routes/ai';
 import backupRouter from './routes/backup';
 import adminBackupRouter, { adminBackupsRouter } from './routes/admin_backup';
 import mcpCallsRouter from './routes/mcp_calls';
-import mcpRouter from './routes/mcp';
+import { mcpTransportHandler } from './routes/mcp';
+import docsRouter from './routes/openapi-docs';
 import adminRouter from './routes/admin';
 import sysConfigRouter from './routes/sys_config';
-import wsRouter from './routes/websocket';
 
 import { BeeCountDO } from './do';
 
@@ -81,7 +84,17 @@ type Variables = {
   deviceId: string | null;
 };
 
-const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+type AppVariables = Variables & { requestId: string; unhandledError?: boolean };
+
+/**
+ * Hono 默认按 percent-encode 的原始路径匹配；ASGI 服务器（uvicorn）在进入路由前已
+ * unquote 整个路径（`%2F` 也会变成真正的分隔符），Starlette 用解码后的路径匹配。
+ * 这里用 Python unquote 语义解码后再交路由；`%` 重编码为 `%25`，让 Hono 对路径参数的
+ * decodeURIComponent 还原成上游同样的参数值。
+ */
+const getPath = (request: Request): string => pythonUnquote(rawPathFromUrl(request.url)).replace(/%/g, '%25');
+
+const app = new Hono<{ Bindings: Bindings; Variables: AppVariables }>({ getPath });
 
 /**
  * 安装 MCP 工具「自调用 write 路由」默认实现（移植缺口修复）：
@@ -114,11 +127,20 @@ function installDefaultSelfCall(env: { JWT_SECRET?: string }) {
   });
 }
 
-app.use('*', async (c, next) => {
-  // 每个请求安装一次（幂等，覆盖模块级 impl）：MCP 自调用依赖当前 env 的 JWT_SECRET
+// 最外层：CORS（对齐上游 app.add_middleware(CORSMiddleware) 的位置）。
+// 预检请求在 CORS 中间件直接应答，不进入请求观测中间件（没有 X-Request-ID、不计 metrics）。
+app.use('*', (c, next) => {
   installDefaultSelfCall(c.env);
-  const corsOrigins = c.env.CORS_ORIGINS ? c.env.CORS_ORIGINS.split(',') : ['*'];
-  return cors({ origin: corsOrigins, exposeHeaders: ['Retry-After'] })(c, next);
+  return starletteCors({ allowOrigins: parseCorsOrigins(c.env.CORS_ORIGINS) })(c, next);
+});
+
+// Hono 的 text/html、text/plain 响应默认 `charset=UTF-8`；Starlette 是小写 `charset=utf-8`。
+app.use('*', async (c, next) => {
+  await next();
+  const contentType = c.res.headers.get('Content-Type');
+  if (contentType && /charset=UTF-8/i.test(contentType)) {
+    c.res.headers.set('Content-Type', contentType.replace(/charset=UTF-8/i, 'charset=utf-8'));
+  }
 });
 
 // FastAPI/Starlette QueryParams.get 对重复查询参数取最后一个值；Hono 的 c.req.query
@@ -138,14 +160,42 @@ app.use('*', async (c, next) => {
   await next();
 });
 
+// ---- 请求观测中间件（对齐上游 observability.install_request_middleware）----
+// X-Request-ID 取请求头，否则 uuid4().hex；X-Response-Time-Ms 两位小数；
+// metrics：每个请求计 requests_total，按状态码百位计 status_Nxx，异常计 errors_total。
 app.use('*', async (c, next) => {
-  await next();
-  c.header('X-Content-Type-Options', 'nosniff');
-  c.header('X-Frame-Options', 'DENY');
-  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-  c.header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
-  if (new URL(c.req.url).protocol === 'https:') {
-    c.header('Strict-Transport-Security', 'max-age=31536000');
+  const requestId = c.req.header('X-Request-ID') || newRequestId();
+  c.set('requestId', requestId);
+  const start = performance.now();
+  incMetric('beecount_http_requests_total');
+  let status = 500;
+  try {
+    await next();
+    status = c.res.status;
+  } catch (err) {
+    incMetric('beecount_http_errors_total');
+    throw err;
+  } finally {
+    const elapsed = performance.now() - start;
+    if (c.get('unhandledError')) incMetric('beecount_http_errors_total');
+    incMetric(`beecount_http_status_${Math.floor(status / 100)}xx_total`);
+    try {
+      const userId = c.get('userId') || '-';
+      console.log(`[ACCESS] ${c.req.method} ${c.req.path} → ${status} ${elapsed.toFixed(1)}ms req=${requestId} user=${userId}`);
+      // 未捕获异常走 ServerErrorMiddleware（最外层）的 500 处理器：响应不经过观测 / CORS 中间件的
+      // 后置处理（上游实测：没有 X-Request-ID / X-Response-Time-Ms / Vary 头）
+      if (!c.get('unhandledError')) {
+        const res = c.res;
+        res.headers.set('X-Request-ID', requestId);
+        res.headers.set('X-Response-Time-Ms', elapsed.toFixed(2));
+        // Starlette Response 自带 content-length；Hono 对 HEAD 请求会丢弃 body（new Response(null, res)），
+        // 这里按 GET 语义把 content-length 补上，保证 HEAD 响应的头与上游一致
+        if (c.req.method === 'HEAD' && !res.headers.has('Content-Length')) {
+          const len = (await res.clone().arrayBuffer()).byteLength;
+          res.headers.set('Content-Length', String(len));
+        }
+      }
+    } catch { /* 日志记录失败不影响请求 */ }
   }
 });
 
@@ -236,6 +286,10 @@ app.use('*', async (c, next) => {
   await next();
 });
 
+// 路由层判定先于鉴权：方法不匹配 405、未知路径走 SPA 兜底（对齐 Starlette），
+// 否则 `/api/v1/*` 鉴权中间件会抢先把这些请求变成 401。
+app.use('*', createUpstreamRouter(app));
+
 app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
 // 就绪探针（对齐原版）：查 DB 确认可用
@@ -244,28 +298,8 @@ app.get('/ready', async (c) => {
   return c.json({ status: 'ready' });
 });
 
-// Prometheus 指标（对齐原版）：轻量内存计数器 + 文本格式
-const _startTs = Date.now();
-let _requestTotal = 0;
-let _requestBytes = 0;
-app.use('*', async (c, next) => {
-  _requestTotal++;
-  const len = Number(c.req.header('content-length') || 0);
-  _requestBytes += len;
-  return next();
-});
-app.get('/metrics', (c) => {
-  const lines: string[] = [];
-  lines.push('# TYPE beecount_http_requests_total counter');
-  lines.push(`beecount_http_requests_total ${_requestTotal}`);
-  lines.push('# TYPE beecount_http_request_bytes_total counter');
-  lines.push(`beecount_http_request_bytes_total ${_requestBytes}`);
-  lines.push('# TYPE beecount_workers_uptime_seconds gauge');
-  lines.push(`beecount_workers_uptime_seconds ${Math.floor((Date.now() - _startTs) / 1000)}`);
-  const registry = renderPrometheusMetrics();
-  if (registry) lines.push(registry.replace(/\n$/, ''));
-  return c.text(lines.join('\n') + '\n');
-});
+// Prometheus 指标（对齐上游 metrics.render_prometheus：counter → gauge → 带标签，按名排序）
+app.get('/metrics', (c) => c.text(renderPrometheusMetrics(), 200, { 'Content-Type': 'text/plain; charset=utf-8' }));
 
 // OAuth 2.0 Protected Resource Metadata (RFC 9728) — MCP 客户端（Claude /
 // Cursor / Cline）连接前会探测此端点。我们只有静态 PAT、无 OAuth server，
@@ -276,7 +310,7 @@ export function oauthProtectedResourceJson(base: string, apiPrefix: string = DEF
     resource: `${base}${apiPrefix}/mcp`,
     authorization_servers: [],
     bearer_methods_supported: ['header'],
-    resource_documentation: 'https://github.com/free-zuike/beecount-cloud-workers',
+    resource_documentation: 'https://github.com/TNT-Likely/BeeCount-Cloud/blob/main/docs/MCP.md',
   };
 }
 app.get('/.well-known/oauth-protected-resource', (c) => {
@@ -336,29 +370,8 @@ app.get('/api/v1/profile/avatar/:userId', async (c) => {
       'Content-Type': imgType,
       'Cache-Control': vParam ? 'public, max-age=31536000, immutable' : 'no-cache',
       'Content-Disposition': `attachment; filename="${fileName.replace(/"/g, '')}"`,
-      'X-Content-Type-Options': 'nosniff',
     },
   });
-});
-
-// ---- 请求日志中间件（对齐原版 Python install_request_middleware） ----
-app.use('*', async (c, next) => {
-  const requestId = c.req.header('cf-ray') || crypto.randomUUID();
-  const start = performance.now();
-  try {
-    await next();
-  } finally {
-    try {
-      const elapsed = performance.now() - start;
-      const status = c.res.status;
-      const userId = c.get('userId') || '-';
-      console.log(`[ACCESS] ${c.req.method} ${c.req.path} → ${status} ${elapsed.toFixed(1)}ms req=${requestId} user=${userId}`);
-      c.res.headers.set('X-Request-ID', requestId);
-      c.res.headers.set('X-Response-Time-Ms', elapsed.toFixed(2));
-    } catch (_) {
-      /* 日志记录失败不影响请求 */
-    }
-  }
 });
 
 // ---- OAuth2 回调（OAuth 提供商直接调用，GET 本身保持公开） ----
@@ -466,7 +479,7 @@ app.post('/api/v1/admin/backup/remotes/oauth2/token', async (c) => {
     // fork 扩展端点（上游无 oauth2/token 交换）：统一 envelope，details 作为顶层额外字段
     if (!resp.ok) {
       return c.json({
-        ...httpErrorPayload(400, 'Token exchange failed', c.req.header('cf-ray') || ''),
+        ...httpErrorPayload(400, 'Token exchange failed', getRequestId(c)),
         details: tokenData,
       }, 400);
     }
@@ -513,8 +526,12 @@ app.route('/api/v1/admin', adminBackupsRouter);
 app.route('/api/v1/admin', adminRouter);
 app.route('/api/v1/sys-config', sysConfigRouter);
 app.route('/api/v1/profile/mcp-calls', mcpCallsRouter);
-app.route('/api/v1/mcp', mcpRouter);
-app.route('/api/v1/mcp/', mcpRouter); // 尾斜杠变体：标准 SDK 客户端常带尾斜杠
+// MCP Streamable HTTP：上游是挂在这两个精确路径上的 ASGI 端点（任意方法放行，
+// 不支持的方法由 MCP 传输层回 405 + Allow）。/api/v1/mcp/ 下的其他路径上游不存在。
+app.all('/api/v1/mcp', mcpTransportHandler as never);
+app.all('/api/v1/mcp/', mcpTransportHandler as never);
+// FastAPI 自带文档端点（/openapi.json、/docs、/redoc、/docs/oauth2-redirect）
+app.route('/', docsRouter);
 
 app.onError((err, c) => {
   // Hono zod-validator 对空 JSON body 抛 HTTPException(400, Malformed JSON)；
@@ -525,10 +542,12 @@ app.onError((err, c) => {
       return validationError(c, [{ type: 'missing', loc: ['body'], msg: 'Field required', input: null }]);
     }
   }
+  // 其余异常 = 上游未捕获异常（ServerErrorMiddleware 最外层 500：无观测/CORS 头）
+  try { c.set('unhandledError', true); } catch { /* ignore */ }
   try {
     serverLogger.error('app', `[ERROR] ${c.req.method} ${c.req.path} → ${err.message}\n${err.stack ?? ''}`);
   } catch { console.error('[ERROR]', err.message); }
-  const requestId = c.req.header('cf-ray') || '';
+  const requestId = getRequestId(c);
   // 对齐原版 _unhandled_exception_handler：message "Internal server error"
   return c.json(httpErrorPayload(500, 'Internal server error', requestId), 500);
 });
@@ -539,30 +558,10 @@ app.onError((err, c) => {
 // 静态资源，取生产形态。非 API 路径由 spaMiddleware 回落 index.html，到不了这里）
 app.notFound((c) => httpError(c, 404, 'Not found'));
 
-app.route('/ws', wsRouter);
-
-// 邀请链接重定向到 Web App 账本页面（原版 Python 用独立域名处理）
-app.get('/invite/:code', (c) => {
-  const code = c.req.param('code');
-  return c.redirect(`/app/ledgers?invite=${code}`, 302);
-});
-
-// 根路径 - 检查 setup 状态，未完成则输出 setup 页面
-app.get('/', async (c) => {
-  try {
-    if (!setupCompleted) {
-      const settings = await c.env.DB.prepare("SELECT setup_completed FROM system_settings WHERE id = ?").bind('default').first<{ setup_completed: number }>();
-    if (!settings || settings.setup_completed !== 1) {
-      return c.html(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>BeeCount - 初始化</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:-apple-system,system-ui,sans-serif;max-width:420px;margin:60px auto;padding:0 20px}h1{font-size:22px;margin-bottom:4px}p{color:#666;margin-bottom:28px;font-size:14px}label{display:block;margin-bottom:4px;font-weight:600;font-size:13px;color:#374151}input,select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:16px;font-size:15px;box-sizing:border-box;outline:none}input:focus,select:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}button{background:#2563eb;color:#fff;border:none;padding:11px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;width:100%}button:hover{background:#1d4ed8}.error{color:#dc2626;font-size:13px;margin-top:10px;text-align:center}.success{color:#16a34a;font-size:13px;margin-top:10px;text-align:center}</style></head><body><h1>初始化系统</h1><p>创建管理员账户，开始使用 BeeCount</p><form id="f"><label>管理员邮箱</label><input type="email" id="e" placeholder="admin@example.com" required><label>密码</label><input type="password" id="p" minlength="8" placeholder="至少 8 位" required><label>时区</label><select id="t"><option value="-720">-12:00</option><option value="-660">-11:00</option><option value="-600">-10:00</option><option value="-540">-09:00</option><option value="-480" selected>UTC+8 北京时间</option><option value="-420">+07:00</option><option value="-360">+06:00</option><option value="-300">+05:00</option><option value="-240">+04:00</option><option value="-180">+03:00</option><option value="-120">+02:00</option><option value="-60">+01:00</option><option value="0">UTC</option></select><button type="submit">完成初始化</button></form><p id="m"></p><script>document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();const r=await fetch('/api/v1/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin_email:document.getElementById('e').value,admin_password:document.getElementById('p').value,timezone_offset:parseInt(document.getElementById('t').value),admin_mode:'manual'})});const d=await r.json();if(d.success){document.getElementById('m').className='success';document.getElementById('m').textContent='初始化成功，即将跳转...';setTimeout(()=>window.location.href='/app',1500)}else{document.getElementById('m').className='error';document.getElementById('m').textContent=d.error||'设置失败'}}</script></body></html>`);
-    }
-    setupCompleted = true;
-    }
-    return c.redirect('/app', 302);
-  } catch {
-    return c.redirect('/app', 302);
-  }
-});
-
+// 根路径（对齐上游 serve_root：直接返回 index.html）。
+// 架构例外：Workers 没有 ensure_admin 启动引导，首次部署未完成向导时输出 setup 页面。
+const SETUP_PAGE_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>BeeCount - 初始化</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:-apple-system,system-ui,sans-serif;max-width:420px;margin:60px auto;padding:0 20px}h1{font-size:22px;margin-bottom:4px}p{color:#666;margin-bottom:28px;font-size:14px}label{display:block;margin-bottom:4px;font-weight:600;font-size:13px;color:#374151}input,select{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:16px;font-size:15px;box-sizing:border-box;outline:none}input:focus,select:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}button{background:#2563eb;color:#fff;border:none;padding:11px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;width:100%}button:hover{background:#1d4ed8}.error{color:#dc2626;font-size:13px;margin-top:10px;text-align:center}.success{color:#16a34a;font-size:13px;margin-top:10px;text-align:center}</style></head><body><h1>初始化系统</h1><p>创建管理员账户，开始使用 BeeCount</p><form id="f"><label>管理员邮箱</label><input type="email" id="e" placeholder="admin@example.com" required><label>密码</label><input type="password" id="p" minlength="8" placeholder="至少 8 位" required><label>时区</label><select id="t"><option value="-720">-12:00</option><option value="-660">-11:00</option><option value="-600">-10:00</option><option value="-540">-09:00</option><option value="-480" selected>UTC+8 北京时间</option><option value="-420">+07:00</option><option value="-360">+06:00</option><option value="-300">+05:00</option><option value="-240">+04:00</option><option value="-180">+03:00</option><option value="-120">+02:00</option><option value="-60">+01:00</option><option value="0">UTC</option></select><button type="submit">完成初始化</button></form><p id="m"></p><script>document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();const r=await fetch('/api/v1/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({admin_email:document.getElementById('e').value,admin_password:document.getElementById('p').value,timezone_offset:parseInt(document.getElementById('t').value),admin_mode:'manual'})});const d=await r.json();if(d.success){document.getElementById('m').className='success';document.getElementById('m').textContent='初始化成功，即将跳转...';setTimeout(()=>window.location.href='/app',1500)}else{document.getElementById('m').className='error';document.getElementById('m').textContent=d.error||'设置失败'}}</script></body></html>`;
+app.get('/', (c) => serveRoot(c, () => c.html(SETUP_PAGE_HTML)));
 app.use('*', spaMiddleware);
 
 export { BeeCountDO };
@@ -578,41 +577,52 @@ export default {
     const requestToDispatch = rewriteApiPrefixRequest(request, resolveApiPrefix(env.API_PREFIX));
     if (requestToDispatch === null) {
       return new Response(
-        JSON.stringify(httpErrorPayload(404, 'Not found', request.headers.get('cf-ray') || '')),
+        JSON.stringify(httpErrorPayload(404, 'Not found', request.headers.get('X-Request-ID') || 'unknown')),
         { status: 404, headers: { 'Content-Type': 'application/json' } },
       );
     }
 
-    // WebSocket 升级必须在 Worker 层处理（Hono 中间件会丢失 Upgrade 头）
+    // WebSocket 升级必须在 Worker 层处理（Hono 中间件会丢失 Upgrade 头）。
+    // 对齐上游 websocket_endpoint：握手一律接受，token 缺失/无效/scope 不足/用户不存在
+    // 时以 1008 关闭连接（不是 HTTP 4xx）。
     if (url.pathname === '/ws' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
-      const token = url.searchParams.get('token');
-      if (!token) {
-        return new Response(JSON.stringify({ error: 'Missing token' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      }
-
+      const token = url.searchParams.get('token') || '';
       try {
         // WebSocket 请求绕过 Hono 中间件，这里手动初始化 DB 和 logger
         await ensureInitialized(env.DB, env.BEECOUNT_DO);
         const { validateAccessToken } = await import('./auth');
-        const result = await validateAccessToken(token, env.JWT_SECRET);
-        if (!result || !('userId' in result)) {
-          return new Response(JSON.stringify({ error: 'Invalid token' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+        const result = token ? await validateAccessToken(token, env.JWT_SECRET) : null;
+        let userId: string | null = null;
+        if (result && 'userId' in result && result.userId) {
+          const scopes = Array.isArray(result.scopes) ? result.scopes.map(String) : [];
+          if (scopes.includes('app_write') || scopes.includes('web_write')) userId = result.userId;
         }
-
-        const userId = (result as any).userId;
-        const activeUser = await env.DB.prepare('SELECT is_enabled FROM users WHERE id = ?')
-          .bind(userId).first<{ is_enabled: number }>();
-        if (!activeUser?.is_enabled) {
-          return new Response(JSON.stringify({ error: 'Invalid token' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+        let exists = false;
+        if (userId) {
+          exists = Boolean(await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first<{ id: string }>());
+        }
+        if (!userId || !exists) {
+          const pair = new WebSocketPair();
+          const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+          server.accept();
+          server.close(1008);
+          return new Response(null, { status: 101, webSocket: client });
         }
         const doId = env.BEECOUNT_DO.idFromName(`ws-${userId}`);
         const doStub = env.BEECOUNT_DO.get(doId);
-
         serverLogger.info('src.routers.ws', `WS ${url.pathname} → upgrade 200`);
         return doStub.fetch(request);
       } catch (error) {
-        serverLogger.error('src.routers.ws', `WS ${url.pathname} → upgrade 500`);
-        return new Response(JSON.stringify({ error: 'WebSocket failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        serverLogger.error('src.routers.ws', `WS ${url.pathname} → upgrade failed ${(error as Error).message}`);
+        try {
+          const pair = new WebSocketPair();
+          const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+          server.accept();
+          server.close(1008);
+          return new Response(null, { status: 101, webSocket: client });
+        } catch {
+          return new Response(null, { status: 101 });
+        }
       }
     }
 

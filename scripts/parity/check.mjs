@@ -56,6 +56,19 @@ const EXPECTED_GOLDENS = [
   'upstream-param-golden.json',
   'upstream-multipart-golden.json',
   'upstream-json-edge-golden.json',
+  'upstream-http-protocol-golden.json',
+  'upstream-mcp-transport-golden.json',
+  'upstream-mcp-args-golden.json',
+];
+
+/**
+ * 随仓库提交的生成快照（并非 golden 差分夹具，而是本地实现直接使用的数据）：
+ * 每次同步都用上游重新生成并与仓库内文件语义比对，漂移即失败 —— 提醒重新生成并提交。
+ */
+const SNAPSHOT_CHECKS = [
+  { label: '上游路由表', script: 'gen_route_table.py', target: path.join(ROOT, 'src', 'lib', 'upstream-route-table.json'), args: 'out' },
+  { label: 'FastAPI 文档快照', script: 'gen_docs_snapshot.py', target: path.join(ROOT, 'src', 'openapi', 'upstream-docs-snapshot.json'), args: 'out' },
+  { label: 'FastMCP tools 目录', script: 'gen_mcp_tools_catalog.py', target: path.join(ROOT, 'src', 'mcp', 'upstream-tools-catalog.json'), args: 'out' },
 ];
 
 const MANAGED_RE = /^upstream-.*golden\.json$/;
@@ -251,6 +264,31 @@ function main() {
           }
         }
 
+        // 协议层 / MCP 传输层 / MCP 参数校验 golden（真实 uvicorn 或真实 Pydantic 模型）
+        const protocolScripts = [
+          ['gen_http_protocol.py', FIXTURES_DIR, false],
+          ['gen_mcp_transport.py', FIXTURES_DIR, false],
+          ['gen_mcp_arg_validation.py', path.join(FIXTURES_DIR, 'upstream-mcp-args-golden.json'), true],
+        ];
+        report.generator.protocol = [];
+        for (const [script, outArg, isFile] of protocolScripts) {
+          if (isFile) fs.rmSync(outArg, { force: true });
+          const pres = run(opts.python, [path.join(ROOT, 'scripts', 'parity', script), outArg], {
+            cwd: upstreamDir,
+            env: { ...baseEnv },
+          });
+          const output = `${pres.stdout}\n${pres.stderr}`;
+          report.generator.protocol.push({ script, exitCode: pres.status });
+          if (pres.error) errors.push(`无法启动协议层生成器 ${script}: ${pres.error.message}`);
+          if (pres.status !== 0) {
+            errors.push(`协议层 golden 生成失败 ${script}（exit=${pres.status}）`);
+            const tail = output.trim().split(/\r?\n/).slice(-20).join('\n');
+            if (tail) console.error(tail);
+          } else if (/Traceback \(most recent call last\)/.test(output)) {
+            errors.push(`协议层生成器 ${script} 输出 Traceback`);
+          }
+        }
+
         const expected = [...new Set([...EXPECTED_GOLDENS, ...originalFixtures.keys()])]
           .filter((name) => MANAGED_RE.test(name));
         for (const name of expected) {
@@ -293,6 +331,44 @@ function main() {
         for (const line of embeddedGeneratorErrors) {
           errors.push(`生成器内部异常被写入 golden: ${line}`);
         }
+
+        // 生成快照漂移检查：重新生成到临时文件，与仓库内文件比对（JSON 语义相等即可）
+        const snapshotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parity-snapshot-'));
+        for (const [snapIdx, snap] of SNAPSHOT_CHECKS.entries()) {
+          const outFile = path.join(snapshotDir, path.basename(snap.target));
+          const snapRes = run(opts.python, [path.join(ROOT, 'scripts', 'parity', snap.script), outFile], {
+            cwd: upstreamDir,
+            env: { ...baseEnv, DATABASE_URL: dbUrl(path.join(tmpDir, `snapshot-${snapIdx}.db`)) },
+          });
+          if (snapRes.error || snapRes.status !== 0) {
+            const tail = `${snapRes.stdout}\n${snapRes.stderr}`.trim().split(/\r?\n/).slice(-15).join('\n');
+            errors.push(`生成快照失败 ${snap.label}（${snap.script} exit=${snapRes.status}）${tail ? `: ${tail}` : ''}`);
+            continue;
+          }
+          if (!fs.existsSync(snap.target)) {
+            errors.push(`缺少已提交的生成快照 ${toPosix(path.relative(ROOT, snap.target))}（${snap.label}）`);
+            continue;
+          }
+          const fresh = fs.readFileSync(outFile, 'utf8');
+          const committed = fs.readFileSync(snap.target, 'utf8');
+          let same = fresh === committed;
+          if (!same) {
+            // 允许仅 JSON 格式差异（键序/缩进），做一次语义比较
+            try {
+              same = JSON.stringify(JSON.parse(fresh)) === JSON.stringify(JSON.parse(committed));
+            } catch {
+              same = false;
+            }
+          }
+          if (!same) {
+            errors.push(
+              `生成快照漂移：${snap.label}（${toPosix(path.relative(ROOT, snap.target))}）与上游不一致 —— ` +
+              `在上游仓库目录运行 python scripts/parity/${snap.script} <输出文件> 更新后提交`,
+            );
+            report.generator.snapshotDrift = [...(report.generator.snapshotDrift || []), snap.label];
+          }
+        }
+        fs.rmSync(snapshotDir, { recursive: true, force: true });
 
         // 真实上游备份归档（restore-cross 第 2 个用例依赖）
         const backupScript = path.join(ROOT, 'scripts', 'parity', 'gen_upstream_backup.py');

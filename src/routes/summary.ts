@@ -13,6 +13,7 @@
  */
 
 import { Hono } from 'hono';
+import { noteLedgerAccessDenied } from '../lib/ledger-access-metric';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
 import { toPydanticUtcIso } from '../lib/datetime';
@@ -32,7 +33,14 @@ type Variables = {
 };
 
 export function buildSummaryRouter(injectedDb?: D1Database) {
-  const summaryRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+  
+/** 账本不可访问时的 404：若账本存在（他人拥有）则计入 shared_ledger_access_denied_total{reason="not_member"} */
+async function ledgerNotFoundWithMetric(c: any, db: D1Database, ledgerExternalId: string): Promise<Response> {
+  await noteLedgerAccessDenied(db, ledgerExternalId, false);
+  return httpError(c, 404, 'Ledger not found');
+}
+
+const summaryRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 /**
  * GET /read/summary - 单账本快速统计
@@ -86,7 +94,7 @@ summaryRouter.get('/', async (c) => {
   }
 
   if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
+    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
   }
 
   // 对齐上游 _require_ledger：最新 ledger_snapshot 是删除 tombstone → 404
@@ -99,7 +107,7 @@ summaryRouter.get('/', async (c) => {
     .bind(ledger.id)
     .first<{ action: string }>();
   if (tombstone?.action === 'delete') {
-    return httpError(c, 404, 'Ledger not found');
+    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
   }
 
   // 对齐上游 _projection_totals(_shared.py:429):

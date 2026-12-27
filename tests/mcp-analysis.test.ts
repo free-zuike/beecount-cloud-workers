@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createLedger, makeHarness, mcpCtx, registerDevice, registerUser, type Harness } from './mcp-harness';
 import { analyzeTransactions } from '../src/mcp/analysis-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 let h: Harness;
 
@@ -53,7 +54,7 @@ describe('analyze_transactions 语义', () => {
     const c = setup();
     seedTx('t1', '2026-05-01T10:00:00Z', 'expense', 10, { tags: ['a', 'b'] });
     seedTx('t2', '2026-05-01T10:00:00Z', 'expense', 20, { tags: ['a'] });
-    const both = await analyzeTransactions(c, { ledger_id: 'L1', filters: { tag_ids: ['a', 'b'] } }) as {
+    const both = toPlainJson(await analyzeTransactions(c, { ledger_id: 'L1', filters: { tag_ids: ['a', 'b'] } })) as {
       totals: { transaction_count: number; expense: number };
     };
     expect(both.totals.transaction_count).toBe(1);
@@ -64,7 +65,7 @@ describe('analyze_transactions 语义', () => {
     const c = setup('CNY');
     seedTx('t1', '2026-05-01T10:00:00Z', 'transfer', 100, { currency_code: 'JPY', native_amount: null });
     seedTx('t2', '2026-05-01T10:00:00Z', 'expense', 30);
-    const out = await analyzeTransactions(c, { ledger_id: 'L1' }) as {
+    const out = toPlainJson(await analyzeTransactions(c, { ledger_id: 'L1' })) as {
       totals: { expense: number; transfer: number; transfer_by_currency: Record<string, number> };
     };
     expect(out.totals.expense).toBe(30);
@@ -76,10 +77,10 @@ describe('analyze_transactions 语义', () => {
     const c = setup();
     // UTC 2026-05-31T20:00Z → 上海时间 2026-06-01
     seedTx('t1', '2026-05-31T20:00:00Z', 'expense', 10);
-    const sh = await analyzeTransactions(c, { ledger_id: 'L1', group_by: 'month', time_zone: 'Asia/Shanghai' }) as {
+    const sh = toPlainJson(await analyzeTransactions(c, { ledger_id: 'L1', group_by: 'month', time_zone: 'Asia/Shanghai' })) as {
       groups: Array<{ key: string }>;
     };
-    const utc = await analyzeTransactions(c, { ledger_id: 'L1', group_by: 'month', time_zone: 'UTC' }) as {
+    const utc = toPlainJson(await analyzeTransactions(c, { ledger_id: 'L1', group_by: 'month', time_zone: 'UTC' })) as {
       groups: Array<{ key: string }>;
     };
     expect(sh.groups[0].key).toBe('2026-06');

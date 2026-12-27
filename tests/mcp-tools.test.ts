@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { TOOL_DEFS, selfCall, PROTOCOL_VERSION, SUPPORTED_VERSIONS, SERVER_INFO, parseTransactionDatetime } from '../src/routes/mcp';
+import { TOOL_DEFS, selfCall, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS as SUPPORTED_VERSIONS, SERVER_INFO, parseTransactionDatetime } from '../src/routes/mcp';
 
 // 从原版 Python server.py 提取的工具定义
 const EXPECTED_TOOLS: { name: string; params: string[]; required: string[] }[] = [
@@ -102,7 +102,7 @@ describe('MCP Tool Definitions', () => {
   it('create_transaction should have currency param for foreign currency amounts', () => {
     const tool = TOOL_DEFS.find(t => t.name === 'create_transaction')!;
     const schema = tool.inputSchema as any;
-    expect(schema.properties.currency).toEqual({ type: 'string' });
+    expect(schema.properties.currency).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }], default: null, title: 'Currency' });
   });
 
   it('create_transaction should not have ledger_id in required', () => {
@@ -111,16 +111,16 @@ describe('MCP Tool Definitions', () => {
     expect(schema.required || []).not.toContain('ledger_id');
   });
 
-  it('get_analytics_summary scope should have enum values', () => {
+  it('get_analytics_summary scope 默认 month（上游签名为 str，schema 不下发 enum，非法值由实现校验）', () => {
     const tool = TOOL_DEFS.find(t => t.name === 'get_analytics_summary')!;
     const schema = tool.inputSchema as any;
-    expect(schema.properties.scope.enum).toEqual(['month', 'year', 'all']);
+    expect(schema.properties.scope).toEqual({ default: 'month', title: 'Scope', type: 'string' });
   });
 
-  it('create_transaction tx_type should have enum values', () => {
+  it('create_transaction tx_type 默认 expense（上游签名为 str，schema 不下发 enum）', () => {
     const tool = TOOL_DEFS.find(t => t.name === 'create_transaction')!;
     const schema = tool.inputSchema as any;
-    expect(schema.properties.tx_type.enum).toEqual(['expense', 'income', 'transfer']);
+    expect(schema.properties.tx_type).toEqual({ default: 'expense', title: 'Tx Type', type: 'string' });
   });
 
   it('delete_transaction should have confirm param', () => {
@@ -281,9 +281,9 @@ describe('MCP Write Path (self-call to write router)', () => {
   });
 });
 
-describe('MCP Protocol Version (2026-07-28)', () => {
+describe('MCP Protocol Version（对齐 MCP SDK 1.30.0：最新 2025-11-25）', () => {
   it('should have the latest protocol version', () => {
-    expect(PROTOCOL_VERSION).toBe('2026-07-28');
+    expect(PROTOCOL_VERSION).toBe('2025-11-25');
   });
 
   it('should include the latest version in supported versions', () => {
@@ -298,8 +298,7 @@ describe('MCP Protocol Version (2026-07-28)', () => {
   });
 
   it('should have a server info with name and version', () => {
-    expect(SERVER_INFO.name).toBe('beecount-mcp');
-    expect(SERVER_INFO.version).toBe('1.0.0');
+    expect(SERVER_INFO).toEqual({ name: 'BeeCount Cloud', version: '1.30.0' });
   });
 });
 

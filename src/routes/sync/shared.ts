@@ -4,6 +4,7 @@
 import { serverLogger } from '../../lib/logger';
 import { httpErrorPayload } from '../../lib/http-error';
 import { extractClientAppVersion, isVersionBelow, resolveVersionPolicy, type VersionPolicy } from '../../version';
+import { getRequestId } from '../../lib/request-id';
 
 export const CODE_VERSION = 'v1.3-projection-fix';
 
@@ -213,7 +214,7 @@ export function upgradeRequiredBody(
   // message 进 envelope，code/server_version/min/recommended/client_app_version
   // 平铺为顶层额外字段；error.code 由 426 → APP_UPGRADE_REQUIRED 状态映射解析
   return {
-    ...httpErrorPayload(426, message, c.req.header('cf-ray') || ''),
+    ...httpErrorPayload(426, message, getRequestId(c)),
     code: 'app_upgrade_required',
     server_version: policy.version,
     min_app_version: policy.minAppVersion,

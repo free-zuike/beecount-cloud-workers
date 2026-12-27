@@ -14,6 +14,7 @@ import { setSelfCall } from '../src/mcp/transaction-service';
 import { createTransaction } from '../src/mcp/tools/write-tools';
 import { getTransaction, getAnalyticsSummary } from '../src/mcp/tools/read-tools';
 import { getAccountBalances } from '../src/mcp/capability-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 function ctx(h: Harness) {
   return mcpCtx(h, 'u1');
@@ -36,7 +37,7 @@ describe('write-tools 语义（写后读回 / 零和转账 / 排除标记 / 幂�
     })) as Record<string, unknown>;
     expect(res.status).toBe('created');
     const sid = String(res.sync_id);
-    const tx = (await getTransaction(ctx(h), { sync_id: sid, ledger_id: 'L1' })) as Record<string, unknown> | null;
+    const tx = toPlainJson(await getTransaction(ctx(h), { sync_id: sid, ledger_id: 'L1' })) as Record<string, unknown> | null;
     expect(tx).not.toBeNull();
     expect(tx!.amount).toBe(50);
     expect(tx!.tx_type).toBe('expense');
@@ -54,7 +55,7 @@ describe('write-tools 语义（写后读回 / 零和转账 / 排除标记 / 幂�
       happened_at: '2026-05-20T03:30:00Z', ledger_id: 'L1',
     })) as Record<string, unknown>;
     expect(res.status).toBe('created');
-    const bal = (await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
+    const bal = toPlainJson(await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
     expect(accountSlot(bal, 'a1').transfer_out).toBe(100);
     expect(accountSlot(bal, 'a2').transfer_in).toBe(100);
     // 转账是内部转移：净财富与写前一致（7792）
@@ -69,12 +70,12 @@ describe('write-tools 语义（写后读回 / 零和转账 / 排除标记 / 幂�
       amount: 500, tx_type: 'expense', category: '餐饮', account: '现金',
       exclude_from_stats: true, happened_at: '2026-05-20T03:30:00Z', ledger_id: 'L1',
     });
-    const an = (await getAnalyticsSummary(ctx(h), {
+    const an = toPlainJson(await getAnalyticsSummary(ctx(h), {
       scope: 'month', period: '2026-05', ledger_id: 'L1', tz_offset_minutes: 0,
     })) as Record<string, unknown>;
     // 500 被 exclude_from_stats 排除 → 仍是 101.53
     expect(an.expense).toBeCloseTo(101.53, 6);
-    const bal = (await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
+    const bal = toPlainJson(await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
     // 余额仍计入该笔（208 + 500）
     expect(accountSlot(bal, 'a1').expense).toBe(708);
   });
@@ -90,7 +91,7 @@ describe('write-tools 语义（写后读回 / 零和转账 / 排除标记 / 幂�
     };
     await createTransaction(ctx(h), args);
     await createTransaction(ctx(h), args); // 重复提交
-    const bal = (await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
+    const bal = toPlainJson(await getAccountBalances(ctx(h), { ledger_id: 'L1' })) as Record<string, unknown>;
     // 若幂等失效会重复计入 → 258 而非 308
     expect(accountSlot(bal, 'a1').expense).toBe(258);
   });

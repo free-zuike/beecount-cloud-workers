@@ -35,6 +35,7 @@ import { requireAnyScopes } from '../../middleware/scope';
 import { apiValidator } from '../../lib/api-validator';
 import { pydanticDatetimeSchema } from '../../lib/pydantic-validation';
 import { incMetric } from '../../lib/metrics';
+import { getRequestId } from '../../lib/request-id';
 
 export const pushRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -1232,7 +1233,7 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
     // 响应体带上真实错误摘要（app debugPrint 会打出来，便于定位）；
     // envelope message 对齐原版 500，detail 顶层字段承载摘要（覆盖默认 detail=message）
     return c.json({
-      ...httpErrorPayload(500, 'Internal server error', c.req.header('cf-ray') || ''),
+      ...httpErrorPayload(500, 'Internal server error', getRequestId(c)),
       detail: errMessage.slice(0, 300),
     }, 500);
   }
