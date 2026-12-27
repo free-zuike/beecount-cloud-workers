@@ -14,6 +14,10 @@ import { prepareTransaction, listLiveLedgers } from './transaction-service';
 import { serializeTx } from './tools/read-tools';
 import { validateImportCandidate, validateSourceInput } from './validation';
 import type { McpContext, LedgerInfo } from './types';
+import { pyFloat } from '../lib/py-repr';
+
+/** 输出字段标记为 Python float（MCP content 文本保留 `.0`）。 */
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
 
 export interface SourceInput {
   source_system: string;
@@ -95,13 +99,69 @@ function safeIso(value: string | null | undefined): string | null {
     const ms = iso.match(/\.(\d{3})Z$/)?.[1] ?? '000';
     frac = ms === '000' ? '' : `.${ms}000`;
   }
-  return iso.replace(/\.\d{3}Z$/, frac).replace(/Z$/, '+00:00');
+  return iso.replace(/\.\d{3}Z$/, frac) + '+00:00';
+}
+
+/** 给交易快照的 float 字段补回 Python float 标记（JSON 落库后整数浮点会退化成 int）。 */
+function tagTxFloats(tx: unknown): void {
+  if (!tx || typeof tx !== 'object' || Array.isArray(tx)) return;
+  const t = tx as Record<string, unknown>;
+  for (const key of ['amount', 'native_amount']) {
+    if (typeof t[key] === 'number') t[key] = pf(t[key]);
+  }
+}
+
+/** 按记录 kind 复原 data 里的 Python float 字段（上游 SQLAlchemy JSON 列保留 10.0 文本）。 */
+function rehydrateRecordData(kind: string, data: unknown): unknown {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+  const d = data as Record<string, unknown>;
+  const tagFloat = (obj: Record<string, unknown>, key: string): void => {
+    if (typeof obj[key] === 'number') obj[key] = pf(obj[key]);
+  };
+  if (kind === 'import_plan') {
+    if (Array.isArray(d.items)) {
+      for (const item of d.items as Array<Record<string, unknown>>) {
+        if (!item || typeof item !== 'object') continue;
+        tagTxFloats(item.transaction);
+        if (item.normalized && typeof item.normalized === 'object') {
+          const nx = item.normalized as Record<string, unknown>;
+          tagFloat(nx, 'amount');
+          tagFloat(nx, 'native_amount');
+        }
+        if (Array.isArray(item.similar)) for (const s of item.similar as unknown[]) tagTxFloats(s);
+      }
+    }
+    if (d.balance_effects && typeof d.balance_effects === 'object' && !Array.isArray(d.balance_effects)) {
+      const effects = d.balance_effects as Record<string, unknown>;
+      for (const k of Object.keys(effects)) if (typeof effects[k] === 'number') effects[k] = pf(effects[k]);
+    }
+  } else if (kind === 'checkpoint') {
+    for (const key of ['actual_balance', 'calculated_balance', 'difference']) tagFloat(d, key);
+    if (d.account && typeof d.account === 'object') {
+      const acc = d.account as Record<string, unknown>;
+      for (const key of ['balance', 'income', 'expense', 'transfer_in', 'transfer_out', 'initial_balance']) tagFloat(acc, key);
+    }
+    if (Array.isArray(d.unassigned_candidates)) for (const tx of d.unassigned_candidates as unknown[]) tagTxFloats(tx);
+  } else if (kind === 'recurring_rule') {
+    if (d.rule && typeof d.rule === 'object') tagTxFloats((d.rule as Record<string, unknown>).transaction);
+  } else if (kind === 'classification_rule') {
+    for (const key of ['min_amount', 'max_amount']) tagFloat(d, key);
+  } else if (kind === 'classification_preview') {
+    if (Array.isArray(d.preview)) {
+      for (const item of d.preview as Array<Record<string, unknown>>) {
+        if (!item || typeof item !== 'object') continue;
+        tagTxFloats(item.before);
+        tagTxFloats(item.after);
+      }
+    }
+  }
+  return data;
 }
 
 export function recordOut(row: MCPStateRow): Record<string, unknown> {
   // 对齐上游 record_out（1.9.0 实测）：data 是**对象**，只有落库时才序列化成
   // data_json；时间用 isoformat(+00:00)
-  const data = parseJsonOrNull(row.data_json);
+  const data = rehydrateRecordData(row.kind, parseJsonOrNull(row.data_json));
   return {
     id: row.id,
     ledger_internal_id: row.ledger_id,
@@ -354,17 +414,20 @@ export async function previewImport(
       file_sha256: s.file_sha256 ?? null,
       row_number: s.row_number ?? null,
     }));
+    const transactionSnapshot: Record<string, unknown> = {
+      amount: 0, tx_type: 'expense', happened_at: null, note: null, category: null,
+      account: null, tags: null, tag_ids: null, currency: null, category_id: null, account_id: null,
+      from_account_id: null, to_account_id: null, from_account: null, to_account: null,
+      native_amount: null, exclude_from_stats: false, exclude_from_budget: false,
+      attachments: null,
+      ...(candidate.transaction ?? {}),
+    };
+    // BatchTransactionItem 的 amount / native_amount 是 Python float（model_dump 保留 3000.0）
+    tagTxFloats(transactionSnapshot);
     const item: Record<string, unknown> = {
       // transaction 是 BatchTransactionItem 的完整 model_dump：缺省字段也要显式 null，
       // 不能只放 CSV 里出现的列
-      transaction: {
-        amount: 0, tx_type: 'expense', happened_at: null, note: null, category: null,
-        account: null, tags: null, tag_ids: null, currency: null, category_id: null, account_id: null,
-        from_account_id: null, to_account_id: null, from_account: null, to_account: null,
-        native_amount: null, exclude_from_stats: false, exclude_from_budget: false,
-        attachments: null,
-        ...(candidate.transaction ?? {}),
-      },
+      transaction: transactionSnapshot,
       sources,
       action: candidate.action ?? 'create',
       existing_sync_id: candidate.existing_sync_id ?? null,
@@ -408,7 +471,11 @@ export async function previewImport(
     }
     try {
       const body = await prepareTransaction(c, ledger, { ...candidate.transaction }, { time_zone: timeZone });
-      item.normalized = body;
+      // normalized 是写入路由请求体：金额字段来自 Pydantic float，对外输出保留 .0
+      const normalizedSnapshot: Record<string, unknown> = { ...body };
+      if (typeof normalizedSnapshot.amount === 'number') normalizedSnapshot.amount = pf(normalizedSnapshot.amount);
+      if (typeof normalizedSnapshot.native_amount === 'number') normalizedSnapshot.native_amount = pf(normalizedSnapshot.native_amount);
+      item.normalized = normalizedSnapshot;
       if (item.status === 'ready') {
         const stamp = new Date(body.happened_at as string);
         const dayBefore = new Date(stamp.getTime() - 24 * 3600 * 1000).toISOString();
@@ -444,7 +511,7 @@ export async function previewImport(
     base_revision: baseRevision,
     items: preview,
     errors,
-    balance_effects: balanceEffects,
+    balance_effects: Object.fromEntries(Object.entries(balanceEffects).map(([k, v]) => [k, pf(v)])),
     time_zone: timeZone,
     ready,
   };
@@ -655,9 +722,9 @@ export async function reconcileAccount(
   const calculated = Number(account.balance ?? 0);
   return {
     account,
-    actual_balance: args.actual_balance,
-    calculated_balance: calculated,
-    difference: args.actual_balance - calculated,
+    actual_balance: pf(args.actual_balance),
+    calculated_balance: pf(calculated),
+    difference: pf(args.actual_balance - calculated),
     reconciled: Math.abs(args.actual_balance - calculated) < 0.005,
     at: args.at,
     // 对齐上游 reconcile_account：isoformat（+00:00）且**不带毫秒**

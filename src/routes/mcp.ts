@@ -18,7 +18,7 @@ import { ensureProductionBytesSource, attachmentBytes as fileAttachmentBytes } f
 import * as readTools from '../mcp/tools/read-tools';
 import * as writeTools from '../mcp/tools/write-tools';
 import type { McpContext } from '../mcp/types';
-import { isPyFloat, isPyInt, isPyModel, pyRepr } from '../lib/py-repr';
+import { isPyFloat, isPyInt, isPyModel, pyFloat, pyRepr } from '../lib/py-repr';
 import { MCP_TOOLS, type ToolCatalogEntry } from '../mcp/arg-model';
 import {
   createMcpTransport, MCP_INSTRUCTIONS, SUPPORTED_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION, SERVER_INFO,
@@ -477,7 +477,7 @@ async function createTxViaWriteRouter(
   const result = await selfCall('POST', `/api/v1/write/ledgers/${led.external_id}/transactions`, env, baseUrl, userId, body);
   return {
     ok: true,
-    tx: { sync_id: result.entity_id, ledger: led.name, tx_type: txType, amount: txAmount, happened_at: happenedAt, category: args.category || null, account: args.account || null, _meta: result },
+    tx: { sync_id: result.entity_id, ledger: led.name, tx_type: txType, amount: pyFloat(txAmount), happened_at: happenedAt, category: args.category || null, account: args.account || null, _meta: result },
   };
 }
 

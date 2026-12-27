@@ -20,7 +20,6 @@
  */
 
 import { Hono } from 'hono';
-import { noteLedgerAccessDenied } from '../lib/ledger-access-metric';
 
 import { normalizeTransactionAccounts } from '../lib/transaction-normalization';
 import { resolveApiPrefix } from '../lib/api-prefix';
@@ -232,10 +231,7 @@ async function findReadLedger(
       ).bind(ledgerExternalId, userId).first<Record<string, any>>();
     }
   }
-  if (!row) {
-    await noteLedgerAccessDenied(db, ledgerExternalId, false);
-    return null;
-  }
+  if (!row) return null;
   if (await isLedgerDeleted(db, row.id)) return null;
   return row as any;
 }
@@ -411,12 +407,6 @@ type Variables = {
 
 export function buildReadRouter(injectedDb?: D1Database) {
   
-/** 账本不可访问时的 404：若账本存在（他人拥有）则计入 shared_ledger_access_denied_total{reason="not_member"} */
-async function ledgerNotFoundWithMetric(c: any, db: D1Database, ledgerExternalId: string): Promise<Response> {
-  await noteLedgerAccessDenied(db, ledgerExternalId, false);
-  return httpError(c, 404, 'Ledger not found');
-}
-
 const readRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 // ---------------------------------------------------------------------------
@@ -1030,7 +1020,7 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     }>();
 
   if (!ledger) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 确定用户在该账本中的角色（与原版对齐）
@@ -1051,7 +1041,7 @@ readRouter.get('/ledgers/:ledgerExternalId', async (c) => {
     .first<{ action: string }>();
 
   if (tombstone?.action === 'delete') {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 获取最新 change_id
@@ -1151,10 +1141,10 @@ readRouter.get('/ledgers/:ledgerExternalId/stats', async (c) => {
   }
 
   if (!ledger) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 查询各类型数量
@@ -1310,10 +1300,10 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
 
   if (!ledger) {
     serverLogger.info('src.routers.read', '[READ] Ledger not found:', ledgerExternalId);
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   const resolvedTxLedgerName = await resolveLedgerName(db, ledger);
 
@@ -1490,10 +1480,10 @@ readRouter.get('/ledgers/:ledgerExternalId/accounts', async (c) => {
   }
 
   if (!ledger) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
@@ -1586,10 +1576,10 @@ readRouter.get('/ledgers/:ledgerExternalId/categories', async (c) => {
   }
 
   if (!ledger) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
@@ -1675,10 +1665,10 @@ readRouter.get('/ledgers/:ledgerExternalId/tags', async (c) => {
   }
 
   if (!ledger) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
@@ -1749,10 +1739,10 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets', async (c) => {
   }
 
   if (!ledger) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
   const resolvedLedgerName = await resolveLedgerName(db, ledger);
 
@@ -1836,8 +1826,8 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets/usage', async (c) => {
       .bind(userId, ledgerExtId)
       .first<{ id: string; user_id: string; external_id: string; currency: string | null }>();
   }
-  if (!ledger) return ledgerNotFoundWithMetric(c, db, ledgerExtId);
-  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) return ledgerNotFoundWithMetric(c, db, ledgerExtId);
+  if (!ledger) return httpError(c, 404, 'Ledger not found');
+  if (!(await hasReadAccess(db, ledger.id, userId)) || await isLedgerDeleted(db, ledger.id)) return httpError(c, 404, 'Ledger not found');
 
   // 获取 month_start_day（与原版 _current_period_range 对齐）
   const ledgerDetail = await db.prepare('SELECT month_start_day FROM ledgers WHERE id = ?').bind(ledger.id).first<{ month_start_day: number }>();
@@ -2187,7 +2177,7 @@ readRouter.get('/workspace/attachments', async (c) => {
       .first<{ id: string; external_id: string; user_id: string }>();
   }
   if (!ledger || !(await hasReadAccess(db, ledger.id, userId))) {
-    return ledgerNotFoundWithMetric(c, db, ledgerExternalId);
+    return httpError(c, 404, 'Ledger not found');
   }
 
   // 拉取该账本全部带附件的交易（上游 refs 子查询展开整个账本，再对引用做过滤）

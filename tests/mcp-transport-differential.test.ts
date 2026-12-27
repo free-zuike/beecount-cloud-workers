@@ -50,7 +50,7 @@ function seedFixture(sqlite: FullAppHarness['sqlite'], userId: string): void {
   insertRow(sqlite, 'ledger_members', { ledger_id: 'L1-i', user_id: userId, role: 'owner', joined_at: '2026-05-01T00:00:00Z' });
   insertRow(sqlite, 'user_category_projection', { sync_id: 'c1', user_id: userId, name: '餐饮', kind: 'expense', sort_order: 1, icon: '🍜' });
   insertRow(sqlite, 'user_category_projection', { sync_id: 'c2', user_id: userId, name: '工资', kind: 'income', sort_order: 2 });
-  insertRow(sqlite, 'user_account_projection', { sync_id: 'a1', user_id: userId, name: '现金', account_type: 'cash', currency: 'CNY', hidden: 0 });
+  insertRow(sqlite, 'user_account_projection', { sync_id: 'a1', user_id: userId, name: '现金', account_type: 'cash', currency: 'CNY', initial_balance: 100, credit_limit: 500, hidden: 0 });
   insertRow(sqlite, 'user_account_projection', { sync_id: 'a2', user_id: userId, name: '招行', account_type: 'bank', currency: 'CNY', hidden: 0 });
   insertRow(sqlite, 'user_tag_projection', { sync_id: 'g1', user_id: userId, name: '出差', color: '#00bcf2' });
   insertRow(sqlite, 'user_tag_projection', { sync_id: 'g2', user_id: userId, name: '客户', color: '#ff9800' });
@@ -71,10 +71,33 @@ function seedFixture(sqlite: FullAppHarness['sqlite'], userId: string): void {
       category_kind: cat === 'c1' ? 'expense' : cat === 'c2' ? 'income' : null,
       account_name: acc === 'a1' ? '现金' : acc === 'a2' ? '招行' : null,
       note, tags_csv: tags, currency_code: cur, native_amount: native,
+      attachments_json: sync === 't1' ? '[{"fileName":"receipt.jpg","originalName":"receipt.jpg"}]' : null,
       tx_index: idx, created_by_user_id: userId, source_change_id: 1,
       exclude_from_stats: sync === 't4' ? 1 : 0,
       exclude_from_budget: sync === 't5' ? 1 : 0,
     });
+  });
+  insertRow(sqlite, 'mcp_state_records', {
+    id: 'cp1', user_id: userId, ledger_id: 'L1-i', kind: 'checkpoint', revision: 1, status: 'confirmed',
+    data_json: JSON.stringify({
+      account: {
+        account_id: 'a1', owner_user_id: userId, name: '现金',
+        account_type: 'cash', currency: 'CNY', initial_balance: 100,
+        income: 0, expense: 0, transfer_in: 0, transfer_out: 0,
+        balance: 100, hidden: false, exclude_from_total: false,
+      },
+      actual_balance: 1000, calculated_balance: 100, difference: 900,
+      reconciled: false, at: '2026-05-02T23:59:59Z',
+      cutoff_exclusive: '2026-05-03T00:00:00+00:00', time_zone: 'UTC',
+      coverage: {
+        ledger_ids: ['L1'], revision: 0,
+        opening_balance_effective_date: 'legacy opening balance has no effective date',
+      },
+      unassigned_candidates: [],
+      source_system: 'bank', coverage_from: '2026-05-01',
+      confirmed_by_user_id: userId,
+    }),
+    next_due_at: null, created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z',
   });
 }
 

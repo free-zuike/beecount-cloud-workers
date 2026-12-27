@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { makeHarness, mcpCtx, seed } from './mcp-harness';
 import { diffJson, formatDiffs, type Json } from './parity-compare';
 import { previewImport } from '../src/mcp/workflow-tools';
+import { toPlainJson } from '../src/lib/py-repr';
 
 const GOLDEN_PATH = join(process.cwd(), 'tests/fixtures/upstream-preview-import-golden.json');
 
@@ -76,7 +77,7 @@ describe.skipIf(!hasGolden)('preview_import vs 上游 golden', () => {
       const h = makeHarness();
       await seed(h);
       const ctx = mcpCtx(h, 'u1');
-      const local = (await previewImport(ctx, {
+      const local = toPlainJson(await previewImport(ctx, {
         ledger_id: 'L1',
         candidates: [{
           transaction: {

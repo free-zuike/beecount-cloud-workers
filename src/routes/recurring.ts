@@ -16,6 +16,7 @@ import { ValueError } from '../lib/value-error';
 import { coercePydanticInt, pydanticDateSchema, pydanticPositiveFloatSchema, pydanticUuidSchema } from '../lib/pydantic-validation';
 
 import { requireAnyScopes } from '../middleware/scope';
+import { noteLedgerAccessDenied } from '../lib/ledger-access-metric';
 import { lastImportedDates } from '../services/recurring-handoff';
 import { changeRecurringRule, type RecurringRule } from '../mcp/rule-tools';
 import { recordOut } from '../mcp/workflow-tools';
@@ -224,7 +225,10 @@ recurringRouter.get('/ledgers/:ledgerId/recurring-rules', async (c) => {
     )
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string; external_id: string }>();
-  if (!ledger) return httpError(c, 404, 'Ledger not found');
+  if (!ledger) {
+    await noteLedgerAccessDenied(db, ledgerExternalId, false);
+    return httpError(c, 404, 'Ledger not found');
+  }
 
   // 确定角色（owner/editor）
   const member = await db

@@ -12,6 +12,9 @@ import { enumValue } from './validation';
 import { saveOperation, executeOperation, findOperation, type OperationOut, type OperationStep } from './operations';
 import type { McpContext, LedgerInfo } from './types';
 import { McpToolError } from './types';
+import { pyFloat } from '../lib/py-repr';
+
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
 
 /** 正数金额校验（对齐上游 positive_amount：拒绝 boolean/NaN/Inf/<=0） */
 export function positiveAmount(value: unknown): number {
@@ -411,7 +414,7 @@ async function finalizeCreateMany(
       .bind(ledger.id, sid)
       .first<{ amount: number | null; tx_type: string | null; happened_at: string | null; attachments_json: string | null }>();
     if (row) {
-      out.amount = Number(row.amount ?? 0);
+      out.amount = pf(Number(row.amount ?? 0));
       out.tx_type = row.tx_type ?? null;
       out.happened_at = row.happened_at ? `${new Date(row.happened_at).toISOString().slice(0, 19)}+00:00` : null;
       if (opts.transactions[0]?.attachments !== null && opts.transactions[0]?.attachments !== undefined) {

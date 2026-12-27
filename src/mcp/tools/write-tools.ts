@@ -4,6 +4,7 @@
  * selfCall 默认用 HTTP 自调用生产 write 路由；测试可通过 setSelfCall 注入。
  */
 import { createMany, updateOne, selfCallAdapter, setSelfCall, positiveAmount, type SelfCallFn } from '../transaction-service';
+import { pyFloat } from '../../lib/py-repr';
 import type { McpContext } from '../types';
 
 export { setSelfCall };
@@ -177,5 +178,5 @@ export async function updateBudget(
     'PATCH', `/api/v1/write/ledgers/${ledgerRow.external_id}/budgets/${args.budget_id}`,
     userId, { base_change_id: 0, amount: args.amount }, {},
   );
-  return { sync_id: args.budget_id, amount: args.amount, _meta: result ?? {} };
+  return { sync_id: args.budget_id, amount: pyFloat(args.amount), _meta: result ?? {} };
 }

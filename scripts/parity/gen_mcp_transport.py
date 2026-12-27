@@ -83,7 +83,7 @@ def seed_db(email: str) -> None:
     from datetime import datetime, timezone
     from src.database import SessionLocal
     from src.models import (
-        Ledger, LedgerMember, ReadTxProjection, User, UserAccountProjection,
+        Ledger, LedgerMember, MCPStateRecord, ReadTxProjection, User, UserAccountProjection,
         UserCategoryProjection, UserTagProjection,
     )
     now = datetime(2026, 5, 1, tzinfo=timezone.utc)
@@ -94,7 +94,7 @@ def seed_db(email: str) -> None:
         db.add(LedgerMember(ledger_id='L1-i', user_id=uid, role='owner'))
         db.add(UserCategoryProjection(sync_id='c1', user_id=uid, name='餐饮', kind='expense', sort_order=1, icon='🍜'))
         db.add(UserCategoryProjection(sync_id='c2', user_id=uid, name='工资', kind='income', sort_order=2))
-        db.add(UserAccountProjection(sync_id='a1', user_id=uid, name='现金', account_type='cash', currency='CNY', hidden=False))
+        db.add(UserAccountProjection(sync_id='a1', user_id=uid, name='现金', account_type='cash', currency='CNY', initial_balance=100.0, credit_limit=500.0, hidden=False))
         db.add(UserAccountProjection(sync_id='a2', user_id=uid, name='招行', account_type='bank', currency='CNY', hidden=False))
         db.add(UserTagProjection(sync_id='g1', user_id=uid, name='出差', color='#00bcf2'))
         db.add(UserTagProjection(sync_id='g2', user_id=uid, name='客户', color='#ff9800'))
@@ -118,9 +118,32 @@ def seed_db(email: str) -> None:
                 account_sync_id=acc,
                 account_name={'a1': '现金', 'a2': '招行'}.get(acc or ''),
                 tags_csv=tags, currency_code=cur, native_amount=native,
+                attachments_json=('[{"fileName":"receipt.jpg","originalName":"receipt.jpg"}]' if sync == 't1' else None),
                 tx_index=idx, created_by_user_id=uid, source_change_id=1,
                 exclude_from_stats=(sync == 't4'), exclude_from_budget=(sync == 't5'),
             ))
+        db.add(MCPStateRecord(
+            id='cp1', user_id=uid, ledger_id='L1-i', kind='checkpoint', revision=1, status='confirmed',
+            data_json={
+                'account': {
+                    'account_id': 'a1', 'owner_user_id': uid, 'name': '现金',
+                    'account_type': 'cash', 'currency': 'CNY', 'initial_balance': 100.0,
+                    'income': 0.0, 'expense': 0.0, 'transfer_in': 0.0, 'transfer_out': 0.0,
+                    'balance': 100.0, 'hidden': False, 'exclude_from_total': False,
+                },
+                'actual_balance': 1000.0, 'calculated_balance': 100.0, 'difference': 900.0,
+                'reconciled': False, 'at': '2026-05-02T23:59:59Z',
+                'cutoff_exclusive': '2026-05-03T00:00:00+00:00', 'time_zone': 'UTC',
+                'coverage': {
+                    'ledger_ids': ['L1'], 'revision': 0,
+                    'opening_balance_effective_date': 'legacy opening balance has no effective date',
+                },
+                'unassigned_candidates': [],
+                'source_system': 'bank', 'coverage_from': '2026-05-01',
+                'confirmed_by_user_id': uid,
+            },
+            created_at=now, updated_at=now,
+        ))
         db.commit()
         return uid
 
@@ -436,7 +459,11 @@ with UpstreamServer() as srv:
         ('list_attachments', {'ledger_id': 'L1'}),
         ('get_account_balances', {'ledger_id': 'L1'}),
         ('analyze_transactions', {'ledger_id': 'L1', 'group_by': 'category'}),
+        ('analyze_transactions', {'ledger_id': 'L1', 'group_by': 'category', 'time_zone': 'Asia/Shanghai', 'filters': {'min_amount': 20}}),
         ('list_transaction_sources', {'ledger_id': 'L1', 'sync_id': 't1'}),
+        ('reconcile_account', {'ledger_id': 'L1', 'account_id': 'a1', 'at': '2026-05-02T23:59:59Z', 'actual_balance': 1000, 'time_zone': 'UTC'}),
+        ('list_workflow_records', {'ledger_id': 'L1', 'kind': 'checkpoint'}),
+        ('get_workflow_record', {'record_id': 'cp1'}),
     ]
     for i, (tool, args) in enumerate(DATA):
         call(f'data-{i}-{tool}', 'POST', H, json.dumps({'jsonrpc': '2.0', 'id': 100 + i, 'method': 'tools/call', 'params': {'name': tool, 'arguments': args}}))

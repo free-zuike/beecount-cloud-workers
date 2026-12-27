@@ -267,10 +267,10 @@ export async function getBookkeepingContext(
         account_type: r.account_type ?? null,
         currency: r.currency ?? null,
         initial_balance: selectedIsOwner
-          ? (r.initial_balance === null || r.initial_balance === undefined ? null : Number(r.initial_balance))
-          : 0.0,
+          ? (r.initial_balance === null || r.initial_balance === undefined ? null : pf(Number(r.initial_balance)))
+          : pf(0.0),
         note: r.note ?? null,
-        credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : Number(r.credit_limit),
+        credit_limit: r.credit_limit === null || r.credit_limit === undefined ? null : pf(Number(r.credit_limit)),
         billing_day: r.billing_day ?? null,
         payment_due_day: r.payment_due_day ?? null,
         billing_day_rule: r.billing_day_rule ?? null,
@@ -367,13 +367,25 @@ export async function listChanges(
         : {};
     } catch { return {}; }
   };
+  // 上游 snapshot payload 的金额列来自 SQLAlchemy Float，序列化保留 .0；
+  // 本地 sync_changes 存的 JSON 文本已丢失 float 标记，这里按实体类型补回。
+  const rehydratePayload = (entityType: string, payload: Record<string, unknown>): void => {
+    const keys = entityType === 'transaction' ? ['amount', 'nativeAmount']
+      : entityType === 'account' ? ['initialBalance', 'creditLimit']
+      : entityType === 'budget' ? ['amount']
+      : [];
+    for (const key of keys) {
+      if (typeof payload[key] === 'number') payload[key] = pf(payload[key]);
+    }
+  };
   return {
     items: page.map(r => {
       let payload = parsePayload(r.payload_json);
+      rehydratePayload(r.entity_type, payload);
       if (!isOwner && r.entity_type === 'account') {
         const masked = { ...payload };
-        if (r.action !== 'delete' || 'initialBalance' in masked) masked.initialBalance = 0.0;
-        if ('initial_balance' in masked) masked.initial_balance = 0.0;
+        if (r.action !== 'delete' || 'initialBalance' in masked) masked.initialBalance = pf(0.0);
+        if ('initial_balance' in masked) masked.initial_balance = pf(0.0);
         payload = masked;
       }
       return {

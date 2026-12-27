@@ -46,6 +46,7 @@ import { pydanticDatetimeError } from '../lib/pydantic-validation';
 import { queryBool, queryDateTime, queryFloat, queryInt } from '../lib/pydantic-query';
 import { serverLogger } from '../lib/logger';
 import { incLabeledMetric, incMetric } from '../lib/metrics';
+import { noteLedgerAccessDenied } from '../lib/ledger-access-metric';
 import {
   inviteRateLimiter,
   type InviteRateLimitDecision,
@@ -550,6 +551,12 @@ async function findLedgerForUser(
     )
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string; external_id: string; name: string | null; currency: string; month_start_day: number }>();
+}
+
+/** 账本不可访问时的 404（对齐上游 require_accessible_ledger_by_external_id 的拒绝计数）。 */
+async function ledgerNotFound(c: any, db: D1Database, ledgerExternalId: string, roleFiltered: boolean) {
+  await noteLedgerAccessDenied(db, ledgerExternalId, roleFiltered);
+  return httpError(c, 404, 'Ledger not found');
 }
 
 async function getUserRoleInLedger(
@@ -1654,9 +1661,7 @@ workspaceLedgerRouter.post('/ledgers/:id/invites', apiValidator('json', InviteSc
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, true);
 
   if (ledger.user_id !== userId) {
     return httpError(c, 404, 'Ledger not found');
@@ -1733,9 +1738,7 @@ workspaceLedgerRouter.get('/ledgers/:id/invites', async (c) => {
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, true);
 
   if (ledger.user_id !== userId) {
     return httpError(c, 404, 'Ledger not found');
@@ -1794,9 +1797,7 @@ workspaceLedgerRouter.delete('/ledgers/:id/invites/:code', async (c) => {
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, true);
 
   if (ledger.user_id !== userId) {
     return httpError(c, 404, 'Ledger not found');
@@ -2059,9 +2060,7 @@ workspaceLedgerRouter.get('/ledgers/:id/members', async (c) => {
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, false);
 
   const members = await db
     .prepare(`
@@ -2154,7 +2153,8 @@ workspaceLedgerRouter.patch('/ledgers/:id/members/:memberUserId', apiValidator('
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
-  if (!ledger || ledger.user_id !== userId) {
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, true);
+  if (ledger.user_id !== userId) {
     return httpError(c, 404, 'Ledger not found');
   }
 
@@ -2219,7 +2219,7 @@ workspaceLedgerRouter.delete('/ledgers/:id/members/:memberUserId', async (c) => 
     )
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string; role: string }>();
-  if (!ledger) return httpError(c, 404, 'Ledger not found');
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, false);
   const callerRole = ledger.role;
 
   const target = await db
@@ -2288,9 +2288,7 @@ workspaceLedgerRouter.get('/ledgers/:id/member-stats', apiValidator('query', Mem
   const { scope, period, tz_offset_minutes } = c.req.valid('query');
 
   const ledger = await findLedgerForUser(db, ledgerExternalId, userId);
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, false);
 
   // 计算日期范围（移植原版 _analytics_range + month_start_day 契约）
   const monthStartDay = Math.min(Math.max(ledger.month_start_day ?? 1, 1), 28);
@@ -2424,7 +2422,7 @@ workspaceLedgerRouter.get('/ledgers/:id/shared-resources', async (c) => {
 
   if (!ledger) {
     // 对齐上游:不存在或非成员统一 404(不泄露账本存在性)
-    return httpError(c, 404, 'Ledger not found');
+    return ledgerNotFound(c, db, ledgerExternalId, false);
   }
 
   const ownerId = ledger.user_id;
@@ -2521,9 +2519,7 @@ workspaceLedgerRouter.post('/ledgers/:id/transfer', apiValidator('json', Transfe
     .bind(ledgerExternalId, userId)
     .first<{ id: string; user_id: string }>();
 
-  if (!ledger) {
-    return httpError(c, 404, 'Ledger not found');
-  }
+  if (!ledger) return ledgerNotFound(c, db, ledgerExternalId, true);
 
   if (ledger.user_id !== userId) {
     return httpError(c, 404, 'Ledger not found');

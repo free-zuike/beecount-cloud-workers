@@ -7,6 +7,9 @@ import { revision as calcRevision } from './query-context';
 import { listLiveLedgers } from './transaction-service';
 import type { McpContext } from './types';
 import { ValueError } from '../lib/value-error';
+import { pyFloat } from '../lib/py-repr';
+
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
 
 interface AccountRow {
   sync_id: string;
@@ -209,8 +212,15 @@ export async function history(
     conversion_policy: 'Original-currency balance history; current configured/cached rates for optional valuation, not historical FX returns',
     // 对齐上游：未显式提供 base_currency 时不返回 valued_in_base_currency（上游 history 仅在显式传入时才估值）
     ...(args.base_currency ? { valued_in_base_currency: valued } : {}),
-    series: valued ?? [],
-    series_by_currency: filled.map(item => ({ ...item, bucket: item.bucket })),
+    series: valued
+      ? valued.map(v => ({ ...v, assets: pf(v.assets), liabilities: pf(v.liabilities), net_worth: pf(v.net_worth) }))
+      : [],
+    series_by_currency: filled.map(item => ({
+      bucket: item.bucket,
+      by_currency: Object.fromEntries(Object.entries(item.by_currency).map(([cur, slot]) => [cur, {
+        assets: pf(slot.assets), liabilities: pf(slot.liabilities), net_worth: pf(slot.net_worth),
+      }])),
+    })),
     revision: baseRev,
     liability_convention: 'Positive debt amounts; net_worth = assets - liabilities',
     coverage: {

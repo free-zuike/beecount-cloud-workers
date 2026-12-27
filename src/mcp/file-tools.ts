@@ -16,6 +16,22 @@ import { previewImport, type ImportCandidate } from './workflow-tools';
 import { selfCallAdapter } from './transaction-service';
 import { buildCategoryFilterSql, expandCategorySyncIds, loadOwnerHierarchies } from '../lib/category-hierarchy';
 import type { McpContext } from './types';
+import { pyFloat } from '../lib/py-repr';
+
+/** 输出字段标记为 Python float（MCP content 文本保留 `.0`）。 */
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
+
+/** 对齐 Pydantic datetime JSON 序列化：UTC 用 `Z` 后缀、微秒非 0 补 6 位、为 0 省略。 */
+function pydanticUtcIso(value: unknown): string | null {
+  if (!value) return null;
+  let text = String(value).trim();
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) text += 'Z';
+  const d = new Date(text);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const iso = d.toISOString();
+  const ms = iso.slice(20, 23);
+  return ms === '000' ? `${iso.slice(0, 19)}Z` : `${iso.slice(0, 19)}.${ms.padEnd(6, '0')}Z`;
+}
 
 export interface ImportMapping {
   tx_type?: string | null;
@@ -246,17 +262,17 @@ export async function listAttachments(
         note: r.note ?? null,
         category_name: r.category_name ?? null,
         category_id: r.category_sync_id ?? null,
-        amount: r.amount ?? null,
+        amount: pf(r.amount ?? null),
         tx_type: r.tx_type ?? null,
         currency_code: r.currency_code ?? null,
-        native_amount: r.native_amount ?? null,
-        happened_at: r.happened_at ? `${new Date(String(r.happened_at)).toISOString().slice(0, 19)}+00:00` : null,
+        native_amount: pf(r.native_amount ?? null),
+        happened_at: pydanticUtcIso(r.happened_at),
       });
     }
     return {
       key,
       attachment,
-      happened_at: bucket.happenedAt ? `${new Date(bucket.happenedAt).toISOString().slice(0, 19)}+00:00` : null,
+      happened_at: pydanticUtcIso(bucket.happenedAt),
       mime_type: file?.mime_type ?? null,
       status: !cloudId ? 'pending' : file ? 'ready' : 'missing',
       transactions,

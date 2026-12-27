@@ -26,7 +26,6 @@
  * @module routes/write
  */
 import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
-import { noteLedgerAccessDenied } from '../lib/ledger-access-metric';
 import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
 
 import { Hono } from 'hono';
@@ -317,7 +316,6 @@ async function findLedger(
                                WHERE sc2.ledger_id = l.id AND sc2.entity_type = 'ledger_snapshot')
        )`
   ).bind(ledgerId, userId).first<{ id: string; external_id: string } & Record<string, unknown>>();
-  if (!row) await noteLedgerAccessDenied(db, ledgerId, true);
   return row ?? null;
 }
 

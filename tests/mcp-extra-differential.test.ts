@@ -24,6 +24,7 @@ import {
   applyClassificationRule, executeClassificationPreview, runDueRecurringRules,
 } from '../src/mcp/rule-tools';
 import { listWorkflowRecords } from '../src/mcp/workflow-tools';
+import { numericKindDiffs, parseGoldenTyped } from './numeric-kind';
 
 const GOLDEN_PATH = join(process.cwd(), 'tests/fixtures/upstream-mcp-extra-golden.json');
 
@@ -144,7 +145,9 @@ describe('差分比对器自检（extra）', () => {
 
 describe.skipIf(!hasGolden)('MCP 额外工具差分（对上游 extra golden）', () => {
   it('10 个未覆盖工具输出与上游逐字段一致', async () => {
-    const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
+    const rawGolden = readFileSync(GOLDEN_PATH, 'utf8');
+    const golden = JSON.parse(rawGolden) as Golden;
+    const goldenTyped = parseGoldenTyped(rawGolden) as { cases: Array<{ tool: string; result?: unknown; error?: string }> };
     const h: Harness = makeHarness();
     seed(h);
     const c = mcpCtx(h, 'u1');
@@ -154,13 +157,15 @@ describe.skipIf(!hasGolden)('MCP 额外工具差分（对上游 extra golden）'
     setAttachmentBytesSource(async () => new Uint8Array(IMPORT_BYTES));
 
     const failures: string[] = [];
-    for (const kase of golden.cases) {
+    for (let caseIdx = 0; caseIdx < golden.cases.length; caseIdx++) {
+      const kase = golden.cases[caseIdx];
       const fn = TOOL_FNS[kase.tool];
       if (!fn) { failures.push(`[${kase.tool}] 本地未实现该工具`); continue; }
       let local: Json;
+      let rawLocal: unknown;
       try {
-        const raw = await fn(c, kase.args);
-        local = scrubExtras(normalize(asArray(raw as Json)));
+        rawLocal = await fn(c, kase.args);
+        local = scrubExtras(normalize(asArray(rawLocal as Json)));
       } catch (err) {
         if (kase.error) {
           const expected = errorText(kase.error);
@@ -192,6 +197,13 @@ describe.skipIf(!hasGolden)('MCP 额外工具差分（对上游 extra golden）'
       const right = unordered ? sortTop(local) : local;
       const diffs = diffJson(left, right);
       if (diffs.length) failures.push(formatDiffs(kase.tool, diffs));
+      const typedCase = goldenTyped.cases[caseIdx];
+      if (typedCase && !typedCase.error) {
+        const kindDiffs = numericKindDiffs(asArray(typedCase.result as Json), asArray(rawLocal as Json), { sortTopArrays: unordered });
+        if (kindDiffs.length) {
+          failures.push(`[${kase.tool}] 数值 int/float 类型差异:\n  ${kindDiffs.slice(0, 12).join('\n  ')}`);
+        }
+      }
     }
     expect(failures.join('\n')).toBe('');
   });

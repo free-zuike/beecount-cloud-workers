@@ -90,8 +90,8 @@ function normalizedFilters(filters: TransactionFilter): Record<string, unknown> 
     tag_ids: filters.tag_ids ?? [],
     member_user_ids: filters.member_user_ids ?? [],
     note_contains: filters.note_contains ?? null,
-    min_amount: filters.min_amount ?? null,
-    max_amount: filters.max_amount ?? null,
+    min_amount: filters.min_amount === undefined || filters.min_amount === null ? null : pf(filters.min_amount),
+    max_amount: filters.max_amount === undefined || filters.max_amount === null ? null : pf(filters.max_amount),
     include_excluded: filters.include_excluded ?? false,
   };
 }

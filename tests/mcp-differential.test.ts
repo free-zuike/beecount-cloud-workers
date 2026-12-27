@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { bindSelfCall, IMPORT_BYTES, IMPORT_SHA, makeHarness, mcpCtx, seed, type Harness } from './mcp-harness';
 import { diffJson, formatDiffs, normalize, type Json } from './parity-compare';
+import { numericKindDiffs, parseGoldenTyped } from './numeric-kind';
 import {
   getActiveLedger, getAnalyticsSummary, getLedgerStats, getTransaction, listAccounts,
   listBudgets, listCategories, listLedgers, listTags, listTransactions, search,
@@ -131,14 +132,17 @@ describe('差分比对器自检', () => {
 
 describe.skipIf(!hasGolden)('MCP 运行时差分（对上游 golden）', () => {
   it('只读工具输出与上游逐字段一致', async () => {
-    const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
+    const rawGolden = readFileSync(GOLDEN_PATH, 'utf8');
+    const golden = JSON.parse(rawGolden) as Golden;
+    const goldenTyped = parseGoldenTyped(rawGolden) as { cases: Array<{ tool: string; result?: unknown; error?: string }> };
     const h = makeHarness();
     seed(h);
     const c = mcpCtx(h, 'u1');
     c.configuredTimeZone = 'Asia/Shanghai';
 
     const failures: string[] = [];
-    for (const kase of golden.cases) {
+    for (let caseIdx = 0; caseIdx < golden.cases.length; caseIdx++) {
+      const kase = golden.cases[caseIdx];
       const fn = TOOL_FNS[kase.tool];
       if (!fn) { failures.push(`[${kase.tool}] 本地未实现该工具`); continue; }
       // 时间敏感工具：get_net_worth_history 的序列终点取「当前月」，真实时间
@@ -160,8 +164,10 @@ describe.skipIf(!hasGolden)('MCP 运行时差分（对上游 golden）', () => {
         }
       }
       let local: Json;
+      let rawLocal: unknown;
       try {
-        local = normalize(JSON.parse(JSON.stringify(await fn(c, kase.args))) as Json);
+        rawLocal = await fn(c, kase.args);
+        local = normalize(JSON.parse(JSON.stringify(rawLocal)) as Json);
       } catch (err) {
         restoreTime?.();
         // 上游报错时本地必须报错，且**消息文本**要一致（去掉 Python 侧的
@@ -188,6 +194,13 @@ describe.skipIf(!hasGolden)('MCP 运行时差分（对上游 golden）', () => {
       const right = unordered ? sortTop(local) : local;
       const diffs = diffJson(left, right);
       if (diffs.length) failures.push(formatDiffs(kase.tool, diffs));
+      const typedCase = goldenTyped.cases[caseIdx];
+      if (typedCase && !typedCase.error) {
+        const kindDiffs = numericKindDiffs(typedCase.result, rawLocal, { sortTopArrays: unordered });
+        if (kindDiffs.length) {
+          failures.push(`[${kase.tool}] 数值 int/float 类型差异:\n  ${kindDiffs.slice(0, 12).join('\n  ')}`);
+        }
+      }
     }
     expect(failures.join('\n')).toBe('');
   });
@@ -199,7 +212,9 @@ describe.skipIf(!hasGolden)('MCP 运行时差分（对上游 golden）', () => {
  */
 describe.skipIf(!hasGolden)('MCP 写路径差分（对上游 scenario）', () => {
   it('写入 → 回读 → 更新 → 删除，每一步结果都与上游一致', async () => {
-    const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Golden;
+    const rawGolden = readFileSync(GOLDEN_PATH, 'utf8');
+    const golden = JSON.parse(rawGolden) as Golden;
+    const goldenTyped = parseGoldenTyped(rawGolden) as { scenario?: { steps: Array<{ name: string; result?: unknown; error?: string }> } };
     const steps = golden.scenario?.steps ?? [];
     // golden 里没有 scenario（旧版 golden）→ 明确跳过，不假装通过
     if (steps.length === 0) return;
@@ -268,9 +283,11 @@ describe.skipIf(!hasGolden)('MCP 写路径差分（对上游 scenario）', () =>
       const expected = steps.find(s => s.name === name);
       if (!expected) return;
       let actualJson: Json | null = null;
+      let rawResult: unknown = null;
       let thrown: string | null = null;
       try {
-        actualJson = scrub(normalize(JSON.parse(JSON.stringify(await fn())) as Json));
+        rawResult = await fn();
+        actualJson = scrub(normalize(JSON.parse(JSON.stringify(rawResult)) as Json));
       } catch (err) {
         thrown = (err as Error).message;
       }
@@ -285,6 +302,13 @@ describe.skipIf(!hasGolden)('MCP 写路径差分（对上游 scenario）', () =>
       // 期望值也走一遍 scrub：golden 可能是旧规则生成的，重复归一化是幂等的
       const diffs = diffJson(scrub(normalize(expected.result as Json)), actualJson as Json);
       if (diffs.length) failures.push(formatDiffs(name, diffs));
+      const typedStep = goldenTyped.scenario?.steps?.find(s => s.name === name);
+      if (typedStep && !typedStep.error && rawResult !== null) {
+        const kindDiffs = numericKindDiffs(typedStep.result, rawResult);
+        if (kindDiffs.length) {
+          failures.push(`[${name}] 数值 int/float 类型差异:\n  ${kindDiffs.slice(0, 12).join('\n  ')}`);
+        }
+      }
     };
 
     await run('create', async () => {

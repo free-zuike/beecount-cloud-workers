@@ -458,11 +458,11 @@ describe('账户 excludeFromTotal 与统一账户体系（#180）', () => {
     }));
     expect(rec.reconciled).toBe(true);
 
-    const edChanges = await capabilities.listChanges(editor, { ledger_id: 'L1' });
+    const edChanges = toPlainJson(await capabilities.listChanges(editor, { ledger_id: 'L1' })) as Record<string, any>;
     const edAcctChanges = (edChanges.items as Array<Record<string, any>>).filter((c) => c.entity_type === 'account');
     expect(edAcctChanges.length).toBeGreaterThanOrEqual(4);
     for (const c of edAcctChanges) expect(c.payload.initialBalance).toBe(0);
-    const owChanges = await capabilities.listChanges(owner, { ledger_id: 'L1' });
+    const owChanges = toPlainJson(await capabilities.listChanges(owner, { ledger_id: 'L1' })) as Record<string, any>;
     const owPayload = (owChanges.items as Array<Record<string, any>>).find((c) => c.sync_id === depId)!.payload;
     expect(owPayload.initialBalance).toBe(5000);
   });

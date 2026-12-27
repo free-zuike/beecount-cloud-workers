@@ -6973,13 +6973,13 @@
     "application/json"
    ],
    "content-length": [
-    "1462"
+    "1614"
    ],
    "vary": [
     "Origin"
    ]
   },
-  "resp": "{\"jsonrpc\":\"2.0\",\"id\":104,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"sync_id\\\": \\\"t1\\\",\\n  \\\"revision\\\": 1,\\n  \\\"tx_type\\\": \\\"expense\\\",\\n  \\\"amount\\\": 38.0,\\n  \\\"happened_at\\\": \\\"2026-05-02T03:30:00+00:00\\\",\\n  \\\"note\\\": \\\"星巴克\\\",\\n  \\\"category_name\\\": \\\"餐饮\\\",\\n  \\\"category_id\\\": \\\"c1\\\",\\n  \\\"account_name\\\": \\\"现金\\\",\\n  \\\"account_id\\\": \\\"a1\\\",\\n  \\\"from_account_name\\\": null,\\n  \\\"from_account_id\\\": null,\\n  \\\"to_account_name\\\": null,\\n  \\\"to_account_id\\\": null,\\n  \\\"tags\\\": \\\"\\\",\\n  \\\"tag_ids\\\": [],\\n  \\\"currency_code\\\": \\\"CNY\\\",\\n  \\\"native_amount\\\": null,\\n  \\\"exclude_from_stats\\\": false,\\n  \\\"exclude_from_budget\\\": false,\\n  \\\"created_by_user_id\\\": \\\"{UID}\\\",\\n  \\\"last_edited_by_user_id\\\": null,\\n  \\\"ledger\\\": \\\"主账本\\\",\\n  \\\"ledger_id\\\": \\\"L1\\\",\\n  \\\"attachments\\\": []\\n}\"}],\"structuredContent\":{\"result\":{\"sync_id\":\"t1\",\"revision\":1,\"tx_type\":\"expense\",\"amount\":38.0,\"happened_at\":\"2026-05-02T03:30:00+00:00\",\"note\":\"星巴克\",\"category_name\":\"餐饮\",\"category_id\":\"c1\",\"account_name\":\"现金\",\"account_id\":\"a1\",\"from_account_name\":null,\"from_account_id\":null,\"to_account_name\":null,\"to_account_id\":null,\"tags\":\"\",\"tag_ids\":[],\"currency_code\":\"CNY\",\"native_amount\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"created_by_user_id\":\"{UID}\",\"last_edited_by_user_id\":null,\"ledger\":\"主账本\",\"ledger_id\":\"L1\",\"attachments\":[]}},\"isError\":false}}",
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":104,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"sync_id\\\": \\\"t1\\\",\\n  \\\"revision\\\": 1,\\n  \\\"tx_type\\\": \\\"expense\\\",\\n  \\\"amount\\\": 38.0,\\n  \\\"happened_at\\\": \\\"2026-05-02T03:30:00+00:00\\\",\\n  \\\"note\\\": \\\"星巴克\\\",\\n  \\\"category_name\\\": \\\"餐饮\\\",\\n  \\\"category_id\\\": \\\"c1\\\",\\n  \\\"account_name\\\": \\\"现金\\\",\\n  \\\"account_id\\\": \\\"a1\\\",\\n  \\\"from_account_name\\\": null,\\n  \\\"from_account_id\\\": null,\\n  \\\"to_account_name\\\": null,\\n  \\\"to_account_id\\\": null,\\n  \\\"tags\\\": \\\"\\\",\\n  \\\"tag_ids\\\": [],\\n  \\\"currency_code\\\": \\\"CNY\\\",\\n  \\\"native_amount\\\": null,\\n  \\\"exclude_from_stats\\\": false,\\n  \\\"exclude_from_budget\\\": false,\\n  \\\"created_by_user_id\\\": \\\"{UID}\\\",\\n  \\\"last_edited_by_user_id\\\": null,\\n  \\\"ledger\\\": \\\"主账本\\\",\\n  \\\"ledger_id\\\": \\\"L1\\\",\\n  \\\"attachments\\\": [\\n    {\\n      \\\"fileName\\\": \\\"receipt.jpg\\\",\\n      \\\"originalName\\\": \\\"receipt.jpg\\\"\\n    }\\n  ]\\n}\"}],\"structuredContent\":{\"result\":{\"sync_id\":\"t1\",\"revision\":1,\"tx_type\":\"expense\",\"amount\":38.0,\"happened_at\":\"2026-05-02T03:30:00+00:00\",\"note\":\"星巴克\",\"category_name\":\"餐饮\",\"category_id\":\"c1\",\"account_name\":\"现金\",\"account_id\":\"a1\",\"from_account_name\":null,\"from_account_id\":null,\"to_account_name\":null,\"to_account_id\":null,\"tags\":\"\",\"tag_ids\":[],\"currency_code\":\"CNY\",\"native_amount\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"created_by_user_id\":\"{UID}\",\"last_edited_by_user_id\":null,\"ledger\":\"主账本\",\"ledger_id\":\"L1\",\"attachments\":[{\"fileName\":\"receipt.jpg\",\"originalName\":\"receipt.jpg\"}]}},\"isError\":false}}",
   "stream": false,
   "body": "{\"jsonrpc\": \"2.0\", \"id\": 104, \"method\": \"tools/call\", \"params\": {\"name\": \"get_transaction\", \"arguments\": {\"sync_id\": \"t1\"}}}"
  },
@@ -7073,13 +7073,13 @@
     "application/json"
    ],
    "content-length": [
-    "1374"
+    "1380"
    ],
    "vary": [
     "Origin"
    ]
   },
-  "resp": "{\"jsonrpc\":\"2.0\",\"id\":108,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"id\\\": \\\"a2\\\",\\n  \\\"name\\\": \\\"招行\\\",\\n  \\\"account_type\\\": \\\"bank\\\",\\n  \\\"currency\\\": \\\"CNY\\\",\\n  \\\"initial_balance\\\": 0.0,\\n  \\\"hidden\\\": false,\\n  \\\"exclude_from_total\\\": false,\\n  \\\"bank_name\\\": null,\\n  \\\"card_last_four\\\": null,\\n  \\\"credit_limit\\\": null,\\n  \\\"billing_day\\\": null,\\n  \\\"payment_due_day\\\": null,\\n  \\\"billing_day_rule\\\": null\\n}\"},{\"type\":\"text\",\"text\":\"{\\n  \\\"id\\\": \\\"a1\\\",\\n  \\\"name\\\": \\\"现金\\\",\\n  \\\"account_type\\\": \\\"cash\\\",\\n  \\\"currency\\\": \\\"CNY\\\",\\n  \\\"initial_balance\\\": 0.0,\\n  \\\"hidden\\\": false,\\n  \\\"exclude_from_total\\\": false,\\n  \\\"bank_name\\\": null,\\n  \\\"card_last_four\\\": null,\\n  \\\"credit_limit\\\": null,\\n  \\\"billing_day\\\": null,\\n  \\\"payment_due_day\\\": null,\\n  \\\"billing_day_rule\\\": null\\n}\"}],\"structuredContent\":{\"result\":[{\"id\":\"a2\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"bank_name\":null,\"card_last_four\":null,\"credit_limit\":null,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null},{\"id\":\"a1\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"bank_name\":null,\"card_last_four\":null,\"credit_limit\":null,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null}]},\"isError\":false}}",
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":108,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"id\\\": \\\"a2\\\",\\n  \\\"name\\\": \\\"招行\\\",\\n  \\\"account_type\\\": \\\"bank\\\",\\n  \\\"currency\\\": \\\"CNY\\\",\\n  \\\"initial_balance\\\": 0.0,\\n  \\\"hidden\\\": false,\\n  \\\"exclude_from_total\\\": false,\\n  \\\"bank_name\\\": null,\\n  \\\"card_last_four\\\": null,\\n  \\\"credit_limit\\\": null,\\n  \\\"billing_day\\\": null,\\n  \\\"payment_due_day\\\": null,\\n  \\\"billing_day_rule\\\": null\\n}\"},{\"type\":\"text\",\"text\":\"{\\n  \\\"id\\\": \\\"a1\\\",\\n  \\\"name\\\": \\\"现金\\\",\\n  \\\"account_type\\\": \\\"cash\\\",\\n  \\\"currency\\\": \\\"CNY\\\",\\n  \\\"initial_balance\\\": 100.0,\\n  \\\"hidden\\\": false,\\n  \\\"exclude_from_total\\\": false,\\n  \\\"bank_name\\\": null,\\n  \\\"card_last_four\\\": null,\\n  \\\"credit_limit\\\": 500.0,\\n  \\\"billing_day\\\": null,\\n  \\\"payment_due_day\\\": null,\\n  \\\"billing_day_rule\\\": null\\n}\"}],\"structuredContent\":{\"result\":[{\"id\":\"a2\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"bank_name\":null,\"card_last_four\":null,\"credit_limit\":null,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null},{\"id\":\"a1\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"hidden\":false,\"exclude_from_total\":false,\"bank_name\":null,\"card_last_four\":null,\"credit_limit\":500.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null}]},\"isError\":false}}",
   "stream": false,
   "body": "{\"jsonrpc\": \"2.0\", \"id\": 108, \"method\": \"tools/call\", \"params\": {\"name\": \"list_accounts\", \"arguments\": {}}}"
  },
@@ -7298,13 +7298,13 @@
     "application/json"
    ],
    "content-length": [
-    "281"
+    "1371"
    ],
    "vary": [
     "Origin"
    ]
   },
-  "resp": "{\"jsonrpc\":\"2.0\",\"id\":117,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"items\\\": [],\\n  \\\"total\\\": 0,\\n  \\\"transaction_total\\\": 0,\\n  \\\"limit\\\": 40,\\n  \\\"offset\\\": 0\\n}\"}],\"structuredContent\":{\"items\":[],\"total\":0,\"transaction_total\":0,\"limit\":40,\"offset\":0},\"isError\":false}}",
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":117,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"items\\\": [\\n    {\\n      \\\"key\\\": \\\"local:t1:0\\\",\\n      \\\"attachment\\\": {\\n        \\\"fileName\\\": \\\"receipt.jpg\\\",\\n        \\\"originalName\\\": \\\"receipt.jpg\\\"\\n      },\\n      \\\"happened_at\\\": \\\"2026-05-02T03:30:00Z\\\",\\n      \\\"mime_type\\\": null,\\n      \\\"status\\\": \\\"pending\\\",\\n      \\\"transactions\\\": [\\n        {\\n          \\\"id\\\": \\\"t1\\\",\\n          \\\"ledger_id\\\": \\\"L1\\\",\\n          \\\"note\\\": \\\"星巴克\\\",\\n          \\\"category_name\\\": \\\"餐饮\\\",\\n          \\\"category_id\\\": \\\"c1\\\",\\n          \\\"amount\\\": 38.0,\\n          \\\"tx_type\\\": \\\"expense\\\",\\n          \\\"currency_code\\\": \\\"CNY\\\",\\n          \\\"native_amount\\\": null,\\n          \\\"happened_at\\\": \\\"2026-05-02T03:30:00Z\\\"\\n        }\\n      ]\\n    }\\n  ],\\n  \\\"total\\\": 1,\\n  \\\"transaction_total\\\": 1,\\n  \\\"limit\\\": 40,\\n  \\\"offset\\\": 0\\n}\"}],\"structuredContent\":{\"items\":[{\"key\":\"local:t1:0\",\"attachment\":{\"fileName\":\"receipt.jpg\",\"originalName\":\"receipt.jpg\"},\"happened_at\":\"2026-05-02T03:30:00Z\",\"mime_type\":null,\"status\":\"pending\",\"transactions\":[{\"id\":\"t1\",\"ledger_id\":\"L1\",\"note\":\"星巴克\",\"category_name\":\"餐饮\",\"category_id\":\"c1\",\"amount\":38.0,\"tx_type\":\"expense\",\"currency_code\":\"CNY\",\"native_amount\":null,\"happened_at\":\"2026-05-02T03:30:00Z\"}]}],\"total\":1,\"transaction_total\":1,\"limit\":40,\"offset\":0},\"isError\":false}}",
   "stream": false,
   "body": "{\"jsonrpc\": \"2.0\", \"id\": 117, \"method\": \"tools/call\", \"params\": {\"name\": \"list_attachments\", \"arguments\": {\"ledger_id\": \"L1\"}}}"
  },
@@ -7323,13 +7323,13 @@
     "application/json"
    ],
    "content-length": [
-    "2192"
+    "2196"
    ],
    "vary": [
     "Origin"
    ]
   },
-  "resp": "{\"jsonrpc\":\"2.0\",\"id\":118,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"accounts\\\": [\\n    {\\n      \\\"account_id\\\": \\\"a1\\\",\\n      \\\"owner_user_id\\\": \\\"{UID}\\\",\\n      \\\"name\\\": \\\"现金\\\",\\n      \\\"account_type\\\": \\\"cash\\\",\\n      \\\"currency\\\": \\\"CNY\\\",\\n      \\\"initial_balance\\\": 0.0,\\n      \\\"income\\\": 0.0,\\n      \\\"expense\\\": 208.0,\\n      \\\"transfer_in\\\": 0.0,\\n      \\\"transfer_out\\\": 0.0,\\n      \\\"hidden\\\": false,\\n      \\\"exclude_from_total\\\": false,\\n      \\\"balance\\\": -208.0\\n    },\\n    {\\n      \\\"account_id\\\": \\\"a2\\\",\\n      \\\"owner_user_id\\\": \\\"{UID}\\\",\\n      \\\"name\\\": \\\"招行\\\",\\n      \\\"account_type\\\": \\\"bank\\\",\\n      \\\"currency\\\": \\\"CNY\\\",\\n      \\\"initial_balance\\\": 0.0,\\n      \\\"income\\\": 8000.0,\\n      \\\"expense\\\": 0.0,\\n      \\\"transfer_in\\\": 0.0,\\n      \\\"transfer_out\\\": 0.0,\\n      \\\"hidden\\\": false,\\n      \\\"exclude_from_total\\\": false,\\n      \\\"balance\\\": 8000.0\\n    }\\n  ],\\n  \\\"totals_by_currency\\\": {\\n    \\\"CNY\\\": {\\n      \\\"assets\\\": 7792.0,\\n      \\\"liabilities\\\": 0.0,\\n      \\\"net_worth\\\": 7792.0\\n    }\\n  },\\n  \\\"at\\\": null,\\n  \\\"coverage\\\": {\\n    \\\"ledger_ids\\\": [\\n      \\\"L1\\\"\\n    ],\\n    \\\"partial\\\": true,\\n    \\\"scope\\\": \\\"personal\\\",\\n    \\\"opening_balance_effective_date\\\": \\\"not recorded in legacy account model\\\"\\n  }\\n}\"}],\"structuredContent\":{\"accounts\":[{\"account_id\":\"a1\",\"owner_user_id\":\"{UID}\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"income\":0.0,\"expense\":208.0,\"transfer_in\":0.0,\"transfer_out\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"balance\":-208.0},{\"account_id\":\"a2\",\"owner_user_id\":\"{UID}\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"income\":8000.0,\"expense\":0.0,\"transfer_in\":0.0,\"transfer_out\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"balance\":8000.0}],\"totals_by_currency\":{\"CNY\":{\"assets\":7792.0,\"liabilities\":0.0,\"net_worth\":7792.0}},\"at\":null,\"coverage\":{\"ledger_ids\":[\"L1\"],\"partial\":true,\"scope\":\"personal\",\"opening_balance_effective_date\":\"not recorded in legacy account model\"}},\"isError\":false}}",
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":118,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"accounts\\\": [\\n    {\\n      \\\"account_id\\\": \\\"a1\\\",\\n      \\\"owner_user_id\\\": \\\"{UID}\\\",\\n      \\\"name\\\": \\\"现金\\\",\\n      \\\"account_type\\\": \\\"cash\\\",\\n      \\\"currency\\\": \\\"CNY\\\",\\n      \\\"initial_balance\\\": 100.0,\\n      \\\"income\\\": 0.0,\\n      \\\"expense\\\": 208.0,\\n      \\\"transfer_in\\\": 0.0,\\n      \\\"transfer_out\\\": 0.0,\\n      \\\"hidden\\\": false,\\n      \\\"exclude_from_total\\\": false,\\n      \\\"balance\\\": -108.0\\n    },\\n    {\\n      \\\"account_id\\\": \\\"a2\\\",\\n      \\\"owner_user_id\\\": \\\"{UID}\\\",\\n      \\\"name\\\": \\\"招行\\\",\\n      \\\"account_type\\\": \\\"bank\\\",\\n      \\\"currency\\\": \\\"CNY\\\",\\n      \\\"initial_balance\\\": 0.0,\\n      \\\"income\\\": 8000.0,\\n      \\\"expense\\\": 0.0,\\n      \\\"transfer_in\\\": 0.0,\\n      \\\"transfer_out\\\": 0.0,\\n      \\\"hidden\\\": false,\\n      \\\"exclude_from_total\\\": false,\\n      \\\"balance\\\": 8000.0\\n    }\\n  ],\\n  \\\"totals_by_currency\\\": {\\n    \\\"CNY\\\": {\\n      \\\"assets\\\": 7892.0,\\n      \\\"liabilities\\\": 0.0,\\n      \\\"net_worth\\\": 7892.0\\n    }\\n  },\\n  \\\"at\\\": null,\\n  \\\"coverage\\\": {\\n    \\\"ledger_ids\\\": [\\n      \\\"L1\\\"\\n    ],\\n    \\\"partial\\\": true,\\n    \\\"scope\\\": \\\"personal\\\",\\n    \\\"opening_balance_effective_date\\\": \\\"not recorded in legacy account model\\\"\\n  }\\n}\"}],\"structuredContent\":{\"accounts\":[{\"account_id\":\"a1\",\"owner_user_id\":\"{UID}\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"income\":0.0,\"expense\":208.0,\"transfer_in\":0.0,\"transfer_out\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"balance\":-108.0},{\"account_id\":\"a2\",\"owner_user_id\":\"{UID}\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"income\":8000.0,\"expense\":0.0,\"transfer_in\":0.0,\"transfer_out\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"balance\":8000.0}],\"totals_by_currency\":{\"CNY\":{\"assets\":7892.0,\"liabilities\":0.0,\"net_worth\":7892.0}},\"at\":null,\"coverage\":{\"ledger_ids\":[\"L1\"],\"partial\":true,\"scope\":\"personal\",\"opening_balance_effective_date\":\"not recorded in legacy account model\"}},\"isError\":false}}",
   "stream": false,
   "body": "{\"jsonrpc\": \"2.0\", \"id\": 118, \"method\": \"tools/call\", \"params\": {\"name\": \"get_account_balances\", \"arguments\": {\"ledger_id\": \"L1\"}}}"
  },
@@ -7359,7 +7359,32 @@
   "body": "{\"jsonrpc\": \"2.0\", \"id\": 119, \"method\": \"tools/call\", \"params\": {\"name\": \"analyze_transactions\", \"arguments\": {\"ledger_id\": \"L1\", \"group_by\": \"category\"}}}"
  },
  {
-  "name": "data-20-list_transaction_sources",
+  "name": "data-20-analyze_transactions",
+  "method": "POST",
+  "path": "/api/v1/mcp",
+  "req": {
+   "Authorization": "Bearer {PAT}",
+   "Accept": "application/json, text/event-stream",
+   "Content-Type": "application/json"
+  },
+  "status": 200,
+  "headers": {
+   "content-type": [
+    "application/json"
+   ],
+   "content-length": [
+    "4324"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":120,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"totals\\\": {\\n    \\\"income\\\": 8000.0,\\n    \\\"expense\\\": 88.0,\\n    \\\"transfer\\\": 0.0,\\n    \\\"transaction_count\\\": 4,\\n    \\\"transfer_by_currency\\\": {},\\n    \\\"balance\\\": 7912.0\\n  },\\n  \\\"groups\\\": [\\n    {\\n      \\\"key\\\": \\\"c1\\\",\\n      \\\"income\\\": 0.0,\\n      \\\"expense\\\": 88.0,\\n      \\\"transfer\\\": 0.0,\\n      \\\"transfer_by_currency\\\": {},\\n      \\\"transaction_count\\\": 3,\\n      \\\"sample_sync_ids\\\": [\\n        \\\"t1\\\",\\n        \\\"t5\\\",\\n        \\\"t7\\\"\\n      ],\\n      \\\"category_name\\\": \\\"餐饮\\\"\\n    },\\n    {\\n      \\\"key\\\": \\\"c2\\\",\\n      \\\"income\\\": 8000.0,\\n      \\\"expense\\\": 0.0,\\n      \\\"transfer\\\": 0.0,\\n      \\\"transfer_by_currency\\\": {},\\n      \\\"transaction_count\\\": 1,\\n      \\\"sample_sync_ids\\\": [\\n        \\\"t3\\\"\\n      ],\\n      \\\"category_name\\\": \\\"工资\\\"\\n    }\\n  ],\\n  \\\"total_groups\\\": 2,\\n  \\\"groups_truncated\\\": false,\\n  \\\"recorded_coverage\\\": {\\n    \\\"first_transaction\\\": \\\"2026-05-02T11:30:00+08:00\\\",\\n    \\\"last_transaction\\\": \\\"2026-05-14T10:30:00+08:00\\\",\\n    \\\"completeness\\\": \\\"Only recorded data; source/checkpoint coverage is separate\\\"\\n  },\\n  \\\"ledger_id\\\": \\\"L1\\\",\\n  \\\"currency\\\": \\\"CNY\\\",\\n  \\\"revision\\\": 0,\\n  \\\"filters\\\": {\\n    \\\"date_from\\\": null,\\n    \\\"date_to\\\": null,\\n    \\\"tx_type\\\": null,\\n    \\\"category_ids\\\": [],\\n    \\\"include_children\\\": true,\\n    \\\"direct_only\\\": false,\\n    \\\"account_ids\\\": [],\\n    \\\"tag_ids\\\": [],\\n    \\\"member_user_ids\\\": [],\\n    \\\"note_contains\\\": null,\\n    \\\"min_amount\\\": 20.0,\\n    \\\"max_amount\\\": null,\\n    \\\"include_excluded\\\": false\\n  },\\n  \\\"time_zone\\\": \\\"Asia/Shanghai\\\",\\n  \\\"group_by\\\": \\\"category\\\",\\n  \\\"category_level\\\": \\\"leaf\\\",\\n  \\\"calculation\\\": {\\n    \\\"amount\\\": \\\"native_amount or amount in ledger base currency\\\",\\n    \\\"transfer\\\": \\\"excluded from income/expense; transfer numeric subtotal includes known base-currency amounts only, transfer_by_currency preserves every original amount\\\",\\n    \\\"refunds\\\": \\\"no automatic pairing or netting across months\\\",\\n    \\\"tag_groups\\\": \\\"overlap when a transaction has several tags\\\",\\n    \\\"date_to\\\": \\\"local dates inclusive; timestamp boundaries exclusive\\\"\\n  },\\n  \\\"drill_down\\\": {\\n    \\\"tool\\\": \\\"list_transactions\\\",\\n    \\\"ledger_id\\\": \\\"L1\\\",\\n    \\\"date_from\\\": null,\\n    \\\"date_to\\\": null,\\n    \\\"tx_type\\\": null,\\n    \\\"category_ids\\\": [],\\n    \\\"include_children\\\": true,\\n    \\\"direct_only\\\": false,\\n    \\\"include_excluded\\\": false,\\n    \\\"time_zone\\\": \\\"Asia/Shanghai\\\",\\n    \\\"revision\\\": 0\\n  }\\n}\"}],\"structuredContent\":{\"totals\":{\"income\":8000.0,\"expense\":88.0,\"transfer\":0.0,\"transaction_count\":4,\"transfer_by_currency\":{},\"balance\":7912.0},\"groups\":[{\"key\":\"c1\",\"income\":0.0,\"expense\":88.0,\"transfer\":0.0,\"transfer_by_currency\":{},\"transaction_count\":3,\"sample_sync_ids\":[\"t1\",\"t5\",\"t7\"],\"category_name\":\"餐饮\"},{\"key\":\"c2\",\"income\":8000.0,\"expense\":0.0,\"transfer\":0.0,\"transfer_by_currency\":{},\"transaction_count\":1,\"sample_sync_ids\":[\"t3\"],\"category_name\":\"工资\"}],\"total_groups\":2,\"groups_truncated\":false,\"recorded_coverage\":{\"first_transaction\":\"2026-05-02T11:30:00+08:00\",\"last_transaction\":\"2026-05-14T10:30:00+08:00\",\"completeness\":\"Only recorded data; source/checkpoint coverage is separate\"},\"ledger_id\":\"L1\",\"currency\":\"CNY\",\"revision\":0,\"filters\":{\"date_from\":null,\"date_to\":null,\"tx_type\":null,\"category_ids\":[],\"include_children\":true,\"direct_only\":false,\"account_ids\":[],\"tag_ids\":[],\"member_user_ids\":[],\"note_contains\":null,\"min_amount\":20.0,\"max_amount\":null,\"include_excluded\":false},\"time_zone\":\"Asia/Shanghai\",\"group_by\":\"category\",\"category_level\":\"leaf\",\"calculation\":{\"amount\":\"native_amount or amount in ledger base currency\",\"transfer\":\"excluded from income/expense; transfer numeric subtotal includes known base-currency amounts only, transfer_by_currency preserves every original amount\",\"refunds\":\"no automatic pairing or netting across months\",\"tag_groups\":\"overlap when a transaction has several tags\",\"date_to\":\"local dates inclusive; timestamp boundaries exclusive\"},\"drill_down\":{\"tool\":\"list_transactions\",\"ledger_id\":\"L1\",\"date_from\":null,\"date_to\":null,\"tx_type\":null,\"category_ids\":[],\"include_children\":true,\"direct_only\":false,\"include_excluded\":false,\"time_zone\":\"Asia/Shanghai\",\"revision\":0}},\"isError\":false}}",
+  "stream": false,
+  "body": "{\"jsonrpc\": \"2.0\", \"id\": 120, \"method\": \"tools/call\", \"params\": {\"name\": \"analyze_transactions\", \"arguments\": {\"ledger_id\": \"L1\", \"group_by\": \"category\", \"time_zone\": \"Asia/Shanghai\", \"filters\": {\"min_amount\": 20}}}}"
+ },
+ {
+  "name": "data-21-list_transaction_sources",
   "method": "POST",
   "path": "/api/v1/mcp",
   "req": {
@@ -7379,8 +7404,83 @@
     "Origin"
    ]
   },
-  "resp": "{\"jsonrpc\":\"2.0\",\"id\":120,\"result\":{\"content\":[],\"structuredContent\":{\"result\":[]},\"isError\":false}}",
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":121,\"result\":{\"content\":[],\"structuredContent\":{\"result\":[]},\"isError\":false}}",
   "stream": false,
-  "body": "{\"jsonrpc\": \"2.0\", \"id\": 120, \"method\": \"tools/call\", \"params\": {\"name\": \"list_transaction_sources\", \"arguments\": {\"ledger_id\": \"L1\", \"sync_id\": \"t1\"}}}"
+  "body": "{\"jsonrpc\": \"2.0\", \"id\": 121, \"method\": \"tools/call\", \"params\": {\"name\": \"list_transaction_sources\", \"arguments\": {\"ledger_id\": \"L1\", \"sync_id\": \"t1\"}}}"
+ },
+ {
+  "name": "data-22-reconcile_account",
+  "method": "POST",
+  "path": "/api/v1/mcp",
+  "req": {
+   "Authorization": "Bearer {PAT}",
+   "Accept": "application/json, text/event-stream",
+   "Content-Type": "application/json"
+  },
+  "status": 200,
+  "headers": {
+   "content-type": [
+    "application/json"
+   ],
+   "content-length": [
+    "1612"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":122,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"account\\\": {\\n    \\\"account_id\\\": \\\"a1\\\",\\n    \\\"owner_user_id\\\": \\\"{UID}\\\",\\n    \\\"name\\\": \\\"现金\\\",\\n    \\\"account_type\\\": \\\"cash\\\",\\n    \\\"currency\\\": \\\"CNY\\\",\\n    \\\"initial_balance\\\": 100.0,\\n    \\\"income\\\": 0.0,\\n    \\\"expense\\\": 50.5,\\n    \\\"transfer_in\\\": 0.0,\\n    \\\"transfer_out\\\": 0.0,\\n    \\\"hidden\\\": false,\\n    \\\"exclude_from_total\\\": false,\\n    \\\"balance\\\": 49.5\\n  },\\n  \\\"actual_balance\\\": 1000.0,\\n  \\\"calculated_balance\\\": 49.5,\\n  \\\"difference\\\": 950.5,\\n  \\\"reconciled\\\": false,\\n  \\\"at\\\": \\\"2026-05-02T23:59:59Z\\\",\\n  \\\"cutoff_exclusive\\\": \\\"2026-05-02T23:59:59+00:00\\\",\\n  \\\"time_zone\\\": \\\"UTC\\\",\\n  \\\"coverage\\\": {\\n    \\\"ledger_ids\\\": [\\n      \\\"L1\\\"\\n    ],\\n    \\\"revision\\\": 0,\\n    \\\"opening_balance_effective_date\\\": \\\"legacy opening balance has no effective date\\\"\\n  },\\n  \\\"unassigned_candidates\\\": []\\n}\"}],\"structuredContent\":{\"account\":{\"account_id\":\"a1\",\"owner_user_id\":\"{UID}\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"income\":0.0,\"expense\":50.5,\"transfer_in\":0.0,\"transfer_out\":0.0,\"hidden\":false,\"exclude_from_total\":false,\"balance\":49.5},\"actual_balance\":1000.0,\"calculated_balance\":49.5,\"difference\":950.5,\"reconciled\":false,\"at\":\"2026-05-02T23:59:59Z\",\"cutoff_exclusive\":\"2026-05-02T23:59:59+00:00\",\"time_zone\":\"UTC\",\"coverage\":{\"ledger_ids\":[\"L1\"],\"revision\":0,\"opening_balance_effective_date\":\"legacy opening balance has no effective date\"},\"unassigned_candidates\":[]},\"isError\":false}}",
+  "stream": false,
+  "body": "{\"jsonrpc\": \"2.0\", \"id\": 122, \"method\": \"tools/call\", \"params\": {\"name\": \"reconcile_account\", \"arguments\": {\"ledger_id\": \"L1\", \"account_id\": \"a1\", \"at\": \"2026-05-02T23:59:59Z\", \"actual_balance\": 1000, \"time_zone\": \"UTC\"}}}"
+ },
+ {
+  "name": "data-23-list_workflow_records",
+  "method": "POST",
+  "path": "/api/v1/mcp",
+  "req": {
+   "Authorization": "Bearer {PAT}",
+   "Accept": "application/json, text/event-stream",
+   "Content-Type": "application/json"
+  },
+  "status": 200,
+  "headers": {
+   "content-type": [
+    "application/json"
+   ],
+   "content-length": [
+    "2666"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":123,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"items\\\": [\\n    {\\n      \\\"id\\\": \\\"cp1\\\",\\n      \\\"ledger_internal_id\\\": \\\"L1-i\\\",\\n      \\\"kind\\\": \\\"checkpoint\\\",\\n      \\\"revision\\\": 1,\\n      \\\"status\\\": \\\"confirmed\\\",\\n      \\\"data\\\": {\\n        \\\"account\\\": {\\n          \\\"account_id\\\": \\\"a1\\\",\\n          \\\"owner_user_id\\\": \\\"{UID}\\\",\\n          \\\"name\\\": \\\"现金\\\",\\n          \\\"account_type\\\": \\\"cash\\\",\\n          \\\"currency\\\": \\\"CNY\\\",\\n          \\\"initial_balance\\\": 100.0,\\n          \\\"income\\\": 0.0,\\n          \\\"expense\\\": 0.0,\\n          \\\"transfer_in\\\": 0.0,\\n          \\\"transfer_out\\\": 0.0,\\n          \\\"balance\\\": 100.0,\\n          \\\"hidden\\\": false,\\n          \\\"exclude_from_total\\\": false\\n        },\\n        \\\"actual_balance\\\": 1000.0,\\n        \\\"calculated_balance\\\": 100.0,\\n        \\\"difference\\\": 900.0,\\n        \\\"reconciled\\\": false,\\n        \\\"at\\\": \\\"2026-05-02T23:59:59Z\\\",\\n        \\\"cutoff_exclusive\\\": \\\"2026-05-03T00:00:00+00:00\\\",\\n        \\\"time_zone\\\": \\\"UTC\\\",\\n        \\\"coverage\\\": {\\n          \\\"ledger_ids\\\": [\\n            \\\"L1\\\"\\n          ],\\n          \\\"revision\\\": 0,\\n          \\\"opening_balance_effective_date\\\": \\\"legacy opening balance has no effective date\\\"\\n        },\\n        \\\"unassigned_candidates\\\": [],\\n        \\\"source_system\\\": \\\"bank\\\",\\n        \\\"coverage_from\\\": \\\"2026-05-01\\\",\\n        \\\"confirmed_by_user_id\\\": \\\"{UID}\\\"\\n      },\\n      \\\"next_due_at\\\": null,\\n      \\\"created_at\\\": \\\"2026-05-01T00:00:00+00:00\\\",\\n      \\\"updated_at\\\": \\\"2026-05-01T00:00:00+00:00\\\"\\n    }\\n  ],\\n  \\\"total\\\": 1\\n}\"}],\"structuredContent\":{\"items\":[{\"id\":\"cp1\",\"ledger_internal_id\":\"L1-i\",\"kind\":\"checkpoint\",\"revision\":1,\"status\":\"confirmed\",\"data\":{\"account\":{\"account_id\":\"a1\",\"owner_user_id\":\"{UID}\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"income\":0.0,\"expense\":0.0,\"transfer_in\":0.0,\"transfer_out\":0.0,\"balance\":100.0,\"hidden\":false,\"exclude_from_total\":false},\"actual_balance\":1000.0,\"calculated_balance\":100.0,\"difference\":900.0,\"reconciled\":false,\"at\":\"2026-05-02T23:59:59Z\",\"cutoff_exclusive\":\"2026-05-03T00:00:00+00:00\",\"time_zone\":\"UTC\",\"coverage\":{\"ledger_ids\":[\"L1\"],\"revision\":0,\"opening_balance_effective_date\":\"legacy opening balance has no effective date\"},\"unassigned_candidates\":[],\"source_system\":\"bank\",\"coverage_from\":\"2026-05-01\",\"confirmed_by_user_id\":\"{UID}\"},\"next_due_at\":null,\"created_at\":\"2026-05-01T00:00:00+00:00\",\"updated_at\":\"2026-05-01T00:00:00+00:00\"}],\"total\":1},\"isError\":false}}",
+  "stream": false,
+  "body": "{\"jsonrpc\": \"2.0\", \"id\": 123, \"method\": \"tools/call\", \"params\": {\"name\": \"list_workflow_records\", \"arguments\": {\"ledger_id\": \"L1\", \"kind\": \"checkpoint\"}}}"
+ },
+ {
+  "name": "data-24-get_workflow_record",
+  "method": "POST",
+  "path": "/api/v1/mcp",
+  "req": {
+   "Authorization": "Bearer {PAT}",
+   "Accept": "application/json, text/event-stream",
+   "Content-Type": "application/json"
+  },
+  "status": 200,
+  "headers": {
+   "content-type": [
+    "application/json"
+   ],
+   "content-length": [
+    "2463"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "resp": "{\"jsonrpc\":\"2.0\",\"id\":124,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"id\\\": \\\"cp1\\\",\\n  \\\"ledger_internal_id\\\": \\\"L1-i\\\",\\n  \\\"kind\\\": \\\"checkpoint\\\",\\n  \\\"revision\\\": 1,\\n  \\\"status\\\": \\\"confirmed\\\",\\n  \\\"data\\\": {\\n    \\\"account\\\": {\\n      \\\"account_id\\\": \\\"a1\\\",\\n      \\\"owner_user_id\\\": \\\"{UID}\\\",\\n      \\\"name\\\": \\\"现金\\\",\\n      \\\"account_type\\\": \\\"cash\\\",\\n      \\\"currency\\\": \\\"CNY\\\",\\n      \\\"initial_balance\\\": 100.0,\\n      \\\"income\\\": 0.0,\\n      \\\"expense\\\": 0.0,\\n      \\\"transfer_in\\\": 0.0,\\n      \\\"transfer_out\\\": 0.0,\\n      \\\"balance\\\": 100.0,\\n      \\\"hidden\\\": false,\\n      \\\"exclude_from_total\\\": false\\n    },\\n    \\\"actual_balance\\\": 1000.0,\\n    \\\"calculated_balance\\\": 100.0,\\n    \\\"difference\\\": 900.0,\\n    \\\"reconciled\\\": false,\\n    \\\"at\\\": \\\"2026-05-02T23:59:59Z\\\",\\n    \\\"cutoff_exclusive\\\": \\\"2026-05-03T00:00:00+00:00\\\",\\n    \\\"time_zone\\\": \\\"UTC\\\",\\n    \\\"coverage\\\": {\\n      \\\"ledger_ids\\\": [\\n        \\\"L1\\\"\\n      ],\\n      \\\"revision\\\": 0,\\n      \\\"opening_balance_effective_date\\\": \\\"legacy opening balance has no effective date\\\"\\n    },\\n    \\\"unassigned_candidates\\\": [],\\n    \\\"source_system\\\": \\\"bank\\\",\\n    \\\"coverage_from\\\": \\\"2026-05-01\\\",\\n    \\\"confirmed_by_user_id\\\": \\\"{UID}\\\"\\n  },\\n  \\\"next_due_at\\\": null,\\n  \\\"created_at\\\": \\\"2026-05-01T00:00:00+00:00\\\",\\n  \\\"updated_at\\\": \\\"2026-05-01T00:00:00+00:00\\\",\\n  \\\"ledger_id\\\": \\\"L1\\\"\\n}\"}],\"structuredContent\":{\"id\":\"cp1\",\"ledger_internal_id\":\"L1-i\",\"kind\":\"checkpoint\",\"revision\":1,\"status\":\"confirmed\",\"data\":{\"account\":{\"account_id\":\"a1\",\"owner_user_id\":\"{UID}\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"income\":0.0,\"expense\":0.0,\"transfer_in\":0.0,\"transfer_out\":0.0,\"balance\":100.0,\"hidden\":false,\"exclude_from_total\":false},\"actual_balance\":1000.0,\"calculated_balance\":100.0,\"difference\":900.0,\"reconciled\":false,\"at\":\"2026-05-02T23:59:59Z\",\"cutoff_exclusive\":\"2026-05-03T00:00:00+00:00\",\"time_zone\":\"UTC\",\"coverage\":{\"ledger_ids\":[\"L1\"],\"revision\":0,\"opening_balance_effective_date\":\"legacy opening balance has no effective date\"},\"unassigned_candidates\":[],\"source_system\":\"bank\",\"coverage_from\":\"2026-05-01\",\"confirmed_by_user_id\":\"{UID}\"},\"next_due_at\":null,\"created_at\":\"2026-05-01T00:00:00+00:00\",\"updated_at\":\"2026-05-01T00:00:00+00:00\",\"ledger_id\":\"L1\"},\"isError\":false}}",
+  "stream": false,
+  "body": "{\"jsonrpc\": \"2.0\", \"id\": 124, \"method\": \"tools/call\", \"params\": {\"name\": \"get_workflow_record\", \"arguments\": {\"record_id\": \"cp1\"}}}"
  }
 ]
