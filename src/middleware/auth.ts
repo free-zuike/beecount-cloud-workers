@@ -103,9 +103,31 @@ export const authMiddleware = async (c: any, next: Next) => {
     );
   }
 
+  let effectiveScopes = validationResult.scopes ?? ['app_write'];
+  // 兼容历史 Worker 签发的旧 Web access token（无 client_type、scope 仅 app_write）：
+  // 浏览器会带 X-Device-ID；确认该设备是 Web 后恢复完整 Web scope，避免设备/健康页
+  // 一直 403 AUTH_INSUFFICIENT_SCOPE，旧 token 一小时内自然过期。
+  if (
+    !validationResult.clientType
+    && deviceId
+    && effectiveScopes.length === 1
+    && effectiveScopes[0] === 'app_write'
+    && (path.startsWith('/api/v1/admin/') || path.startsWith('/api/v1/devices'))
+  ) {
+    try {
+      const legacyDevice = await (c.env.DB as D1Database)
+        .prepare('SELECT platform, name FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+        .bind(deviceId, userId)
+        .first<{ platform: string | null; name: string | null }>();
+      const isWeb = String(legacyDevice?.platform || '').toLowerCase() === 'web'
+        || String(legacyDevice?.name || '').toLowerCase() === 'beecount web';
+      if (isWeb) effectiveScopes = ['web_read', 'web_write', 'ops_write'];
+    } catch { /* best-effort legacy migration */ }
+  }
+
   c.set('userId', userId);
   c.set('deviceId', deviceId ?? null);
   // scopes 供 scope 门禁中间件使用(对齐上游 get_current_scopes)
-  c.set('scopes', validationResult.scopes ?? ['app_write']);
+  c.set('scopes', effectiveScopes);
   return next();
 };

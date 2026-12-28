@@ -335,7 +335,7 @@ authRouter.post('/refresh', authJsonValidator(z.object({
 
     const { userId: tokenUserId, deviceId } = decoded;
     const tokenScopes = decoded.scopes;
-    const refreshedClientType = decoded.clientType ?? 'app';
+    let refreshedClientType = decoded.clientType ?? 'app';
     let resolvedDeviceId = deviceId || randomUUID();
     serverLogger.info('src.routers.auth', `[REFRESH] OK: user=${tokenUserId} device=${resolvedDeviceId}`);
 
@@ -352,12 +352,20 @@ authRouter.post('/refresh', authJsonValidator(z.object({
     const clientIp = c.req.header('CF-Connecting-IP');
     const refreshStmts: any[] = [];
     const device = await db
-      .prepare('SELECT id, revoked_at FROM devices WHERE id = ? AND user_id = ?')
+      .prepare('SELECT id, revoked_at, platform, name FROM devices WHERE id = ? AND user_id = ?')
       .bind(resolvedDeviceId, tokenUserId)
-      .first<{ id: string; revoked_at: string | null }>();
+      .first<{ id: string; revoked_at: string | null; platform?: string | null; name?: string | null }>();
     if (device) {
       if (device.revoked_at) {
         return httpError(c, 401, 'Device revoked');
+      }
+      // 兼容历史 Worker 签发的旧 Web 会话（无 client_type / 仅 app_write）：
+      // 旧版 Web 登录一直把令牌 scope 记成 app_write，保持旧 scope 会让
+      // 管理台设备/健康等 ops_write 接口永久 403；按设备平台/名称恢复 Web 身份。
+      const legacyWebDevice = String(device.platform || '').toLowerCase() === 'web'
+        || String(device.name || '').toLowerCase() === 'beecount web';
+      if (!decoded.clientType && legacyWebDevice) {
+        refreshedClientType = 'web';
       }
       refreshStmts.push(
         db.prepare('UPDATE devices SET last_seen_at = ?, last_ip = COALESCE(?, last_ip) WHERE id = ?')
@@ -371,9 +379,15 @@ authRouter.post('/refresh', authJsonValidator(z.object({
       );
     }
 
-    const tokenScopesFinal = tokenScopes && tokenScopes.length > 0
+    let tokenScopesFinal = tokenScopes && tokenScopes.length > 0
       ? tokenScopes
       : resolveScopes(refreshedClientType);
+    if (refreshedClientType === 'web') {
+      const full = resolveScopes('web');
+      if (!full.every((scope) => tokenScopesFinal.includes(scope))) {
+        tokenScopesFinal = full;
+      }
+    }
 
     const accessToken = await createAccessToken(tokenUserId, jwtSecret, tokenScopesFinal, 3600, 'access', refreshedClientType);
 

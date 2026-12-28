@@ -309,7 +309,7 @@ export async function validateSignedToken(
   token: string,
   secret: string,
   expectedType: string,
-): Promise<{ userId: string; type: string; scopes: string[] } | { expired: true } | { wrongType: true } | null> {
+): Promise<{ userId: string; type: string; scopes: string[]; clientType?: string } | { expired: true } | { wrongType: true } | null> {
   try {
     const payload = await decodeJwtPayload(token, secret);
     if (!payload) return null;
@@ -326,6 +326,7 @@ export async function validateSignedToken(
       userId: payload.sub,
       type: expectedType,
       scopes: Array.isArray(payload.scopes) ? payload.scopes.map(String) : [],
+      clientType: typeof payload.client_type === 'string' ? payload.client_type : undefined,
     };
   } catch {
     return null;
@@ -342,5 +343,5 @@ export async function validateAccessToken(
   const scopes = Array.isArray(result.scopes)
     ? result.scopes.map(String).filter(s => s)
     : [];
-  return { userId: result.userId, scopes };
+  return { userId: result.userId, scopes, clientType: result.clientType };
 }
