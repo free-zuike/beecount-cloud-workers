@@ -207,7 +207,7 @@ describe('操作回执（移植上游 test_operation_receipts_*）', () => {
     expect(row.amount).toBe(42);
   });
 
-  it('不带 return_results 时响应不含 results 字段（老客户端兼容）', async () => {
+  it('不带 return_results 时响应 results 为 null（对齐上游 SyncPushResponse）', async () => {
     const res = await app.request('/api/v1/sync/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -215,7 +215,7 @@ describe('操作回执（移植上游 test_operation_receipts_*）', () => {
     }, { DB: db, JWT_SECRET: 'x' });
     expect(res.status).toBe(200);
     const body = await res.json() as Record<string, unknown>;
-    expect(body.results).toBeUndefined();
+    expect(body.results).toBeNull();
     expect(body.accepted).toBe(1);
   });
 });

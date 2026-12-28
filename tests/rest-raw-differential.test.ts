@@ -14,7 +14,8 @@ import { insertRow } from './mcp-harness';
 
 interface RawCase {
   name: string; method?: string; path: string; status: number; content_type: string;
-  body: string; request_body?: string; auth?: 'web' | 'app';
+  body?: string; body_base64?: string; request_body?: string; auth?: 'web' | 'app';
+  request_headers?: Record<string, string>;
   capture?: Record<string, string>; auth_var?: string;
   multipart?: { fields: Record<string, string>; file: { field?: string; name: string; mime: string; content_base64: string } };
 }
@@ -30,6 +31,7 @@ const VOLATILE_FIELDS = [
   'exported_at', 'updated_at', 'generated_at', 'server_time',
   'server_timestamp', 'created_at', 'expires_at', 'last_used_at',
   'last_seen_at', 'revoked_at', 'next_due_at', 'time', 'lastSeenAt', 'joined_at', 'enabled_at',
+  'fetched_at', 'next_run_at', 'last_run_at', 'last_test_at',
 ];
 
 function normalizeBody(text: string, uid: string, caseName = ''): string {
@@ -54,6 +56,10 @@ function normalizeBody(text: string, uid: string, caseName = ''): string {
   }
   out = out.replace(/("recovery_codes"\s*:\s*\[)[^\]]*(\])/g, '$1"{RECOVERY_CODE}"$2');
   out = out.replace(/"request_id":"[0-9a-f]{32}"/g, '"request_id":"{RID}"');
+  out = out.replace(/("days_since_first_tx"\s*:\s*)\d+/g, '$1"{DAYS}"');
+  if (caseName === 'version') {
+    out = out.replace(/("version"\s*:\s*")[^"]*(")/g, '$1{VERSION}$2');
+  }
   return out;
 }
 
@@ -120,6 +126,15 @@ function seedFixture(): void {
   });
   insertRow(s, 'ledger_members', {
     ledger_id: 'L1-i', user_id: uid, role: 'owner', joined_at: '2026-05-01T00:00:00Z',
+  });
+  insertRow(s, 'devices', {
+    id: 'raw-device', user_id: uid, name: 'Raw Device', platform: 'web', app_version: '1.0.0',
+    created_at: '2026-05-01T00:00:00Z', last_seen_at: '2026-05-01T00:00:00Z',
+  });
+  insertRow(s, 'exchange_rate_cache', {
+    base_currency: 'CNY', rate_date: '2026-05-01', source: 'seed',
+    payload_json: JSON.stringify({ USD: '7.2', EUR: '7.8' }),
+    fetched_at: new Date().toISOString(),
   });
   insertRow(s, 'ledgers', {
     id: 'L2-i', user_id: uid, external_id: 'L2', name: '目标账本', currency: 'CNY',
@@ -268,7 +283,7 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
 
   for (const c of golden.cases) {
     it(`${c.name} ${c.path}`, async () => {
-      if (['twofa_confirm', 'twofa_verify', 'twofa_disable'].includes(c.name)) {
+      if (['twofa_confirm', 'twofa_verify', 'twofa_disable', 'twofa_recovery_regenerate'].includes(c.name)) {
         stepVars.twofa_totp = totpCode(stepVars.twofa_secret || '');
       }
       const path = substitute(c.path, stepVars);
@@ -291,12 +306,15 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
         }
       }
       const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, 'CF-Connecting-IP': '127.0.0.1' };
+      if (c.request_headers) {
+        for (const [k, v] of Object.entries(c.request_headers)) headers[k] = substitute(v, stepVars);
+      }
       let sendBody: BodyInit | null = requestBody;
       if (c.multipart) {
         if (!(h.env as Record<string, unknown>).BEECOUNT_DO) {
           (h.env as Record<string, unknown>).BEECOUNT_DO = makeImportDo();
         }
-        if (c.name === 'attachment_upload' && !(h.env as Record<string, unknown>).R2) {
+        if (!(h.env as Record<string, unknown>).R2) {
           const store = new Map<string, Uint8Array>();
           (h.env as Record<string, unknown>).R2 = {
             put: async (key: string, value: ArrayBuffer | Uint8Array | string) => {
@@ -307,7 +325,12 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
             get: async (key: string) => {
               const bytes = store.get(key);
               if (!bytes) return null;
-              return { arrayBuffer: async () => bytes.slice().buffer };
+              return {
+                key,
+                size: bytes.length,
+                body: new Blob([bytes.slice()]).stream(),
+                arrayBuffer: async () => bytes.slice().buffer,
+              };
             },
             delete: async (key: string) => { store.delete(key); },
             head: async (key: string) => {
@@ -332,7 +355,14 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
         headers['Content-Type'] = 'application/json';
       }
       const res = await fetchApp(h.env, c.method ?? 'GET', path, headers, sendBody);
-      const text = await res.text();
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (c.body_base64 !== undefined) {
+        expect(res.status, c.name).toBe(c.status);
+        expect(buf.toString('base64'), `${c.name} body`).toBe(c.body_base64);
+        return;
+      }
+      // Response#text() 会吞掉 UTF-8 BOM；CSV 导出必须按原始字节保留 BOM。
+      const text = new TextDecoder('utf-8', { ignoreBOM: true, fatal: false }).decode(buf);
       if (c.capture) {
         try {
           const parsed = JSON.parse(text);

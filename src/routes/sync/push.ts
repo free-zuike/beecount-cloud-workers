@@ -176,6 +176,7 @@ pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) 
       maxCursor = maxRow?.max_id ?? 0;
       
       return c.json({
+        results: req.return_results === true ? [] : null,
         accepted: 0,
         rejected: 0,
         conflict_count: 0,
@@ -1008,15 +1009,15 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
     }
 
     const response: SyncPushResponse = {
+      // 对齐上游 SyncPushResponse.response_model：results 字段始终输出（未请求时 null）
+      results: returnResults ? itemReceipts : null,
       accepted,
       rejected,
       conflict_count: conflictCount,
       conflict_samples: conflictSamples,
       server_cursor: maxCursor,
       server_timestamp: serverTimestampPydantic,
-      projection_errors: projectionErrors.length > 0 ? projectionErrors : undefined,
-      // #150：仅请求方要求时返回逐项回执（避免影响既有 golden 差分）
-      results: returnResults ? itemReceipts : undefined,
+      ...(projectionErrors.length > 0 ? { projection_errors: projectionErrors } : {}),
     };
 
     serverLogger.info('src.routers.sync', '[SYNC] /sync/push result - accepted:', accepted, 'rejected:', rejected, 'conflicts:', conflictCount, 'server_cursor:', maxCursor, 'projection_errors:', projectionErrors.length);

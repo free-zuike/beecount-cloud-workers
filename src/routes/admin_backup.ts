@@ -670,72 +670,37 @@ backupRouter.use('/*', requireAdmin);
 backupRouter.get('/rclone-config', async (c) => {
   const db = c.env.DB;
   const userId = c.get('userId');
-  
+
   try {
     const remotes = await db
-      .prepare('SELECT id, name, backend_type, config_summary FROM backup_remotes WHERE user_id = ?')
+      .prepare('SELECT id, name, backend_type, config_summary FROM backup_remotes WHERE user_id = ? ORDER BY id ASC')
       .bind(userId)
       .all<{ id: number; name: string; backend_type: string; config_summary: string }>();
-    
-    let configContent = '# BeeCount Cloud rclone configuration\n';
-    configContent += '# Auto-generated - do not edit manually\n\n';
-    
-    let hasRcloneConfig = false;
-    
+
+    // 对齐上游 ConfigParser.write：无 remote 时输出空串；每段 type 在前，
+    // 非敏感字段保持 config_summary 顺序，敏感字段明文追加在后面。
+    let configContent = '';
     for (const row of (remotes.results || [])) {
-      // R2 使用 Worker 绑定，不使用 rclone，跳�?
-      if (row.backend_type === 'r2') continue;
-      
-      let config: Record<string, string> = {};
+      let raw: Record<string, unknown> = {};
       try {
-        config = safeParseConfig(row.config_summary);
-        // 移除内部字段
-        delete config._secrets;
-      } catch {}
-      
-      configContent += `[${row.name}]\n`;
-      configContent += `type = ${row.backend_type}\n`;
-      
-      // 根据 backend_type 生成配置
-      if (row.backend_type === 's3') {
-        if (config.endpoint) configContent += `endpoint = ${config.endpoint}\n`;
-        if (config.access_key_id) configContent += `access_key_id = ${config.access_key_id}\n`;
-        if (config.secret_access_key) configContent += `secret_access_key = ${config.secret_access_key}\n`;
-        if (config.region) configContent += `region = ${config.region}\n`;
-        if (config.bucket) configContent += `bucket = ${config.bucket}\n`;
-        configContent += `provider = Cloudflare\n`;
-      } else if (row.backend_type === 'b2') {
-        // B2 使用 S3 兼容 API
-        configContent += `endpoint = ${config.endpoint || 'https://s3.eu-central-003.backblazeb2.com'}\n`;
-        if (config.access_key_id) configContent += `access_key_id = ${config.access_key_id}\n`;
-        if (config.secret_access_key) configContent += `secret_access_key = ${config.secret_access_key}\n`;
-        if (config.bucket) configContent += `bucket = ${config.bucket}\n`;
-        configContent += `provider = Backblaze\n`;
-      } else if (row.backend_type === 'ftp') {
-        if (config.host) configContent += `host = ${config.host}\n`;
-        if (config.port) configContent += `port = ${config.port}\n`;
-        if (config.username) configContent += `user = ${config.username}\n`;
-        if (config.password) configContent += `pass = ${config.password}\n`;
-      } else if (row.backend_type === 'sftp') {
-        if (config.host) configContent += `host = ${config.host}\n`;
-        if (config.port) configContent += `port = ${config.port}\n`;
-        if (config.username) configContent += `user = ${config.username}\n`;
-        if (config.password) configContent += `pass = ${config.password}\n`;
-      } else if (row.backend_type === 'webdav') {
-        if (config.url) configContent += `url = ${config.url}\n`;
-        if (config.username) configContent += `user = ${config.username}\n`;
-        if (config.password) configContent += `pass = ${config.password}\n`;
+        raw = safeParseConfig(row.config_summary) as unknown as Record<string, unknown>;
+      } catch { /* ignore malformed old row */ }
+      const secrets = raw._secrets && typeof raw._secrets === 'object' && !Array.isArray(raw._secrets)
+        ? raw._secrets as Record<string, unknown> : {};
+      const lines = [`[${row.name}]`, `type = ${row.backend_type}`];
+      const PATH_PREFIX_FIELDS = new Set(['bucket']);
+      for (const [k, v] of Object.entries(raw)) {
+        if (k.startsWith('_') || REMOTE_SENSITIVE_FIELDS.has(k) || PATH_PREFIX_FIELDS.has(k)) continue;
+        const clean = typeof v === 'string' ? v.trim() : String(v);
+        lines.push(`${k} = ${clean}`);
       }
-      
-      configContent += '\n';
-      hasRcloneConfig = true;
+      for (const [k, v] of Object.entries(secrets)) {
+        if (k === REMOTE_AGE_PASSPHRASE_KEY || k === 'password' || k === 'password2') continue;
+        lines.push(`${k} = ${String(v)}`);
+      }
+      configContent += `${lines.join('\n')}\n\n`;
     }
-    
-    if (!hasRcloneConfig) {
-      configContent += '# No rclone-compatible remotes configured.\n';
-      configContent += '# R2 backups use Worker binding (no rclone needed).\n';
-    }
-    
+
     return new Response(configContent, {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',

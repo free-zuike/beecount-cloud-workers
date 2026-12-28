@@ -10,6 +10,8 @@
  * 回代验证固定点（offset(tz, N - o) === o），得到 0/1/2 个候选 → gap/唯一/歧义。
  */
 import { ValueError } from '../lib/value-error';
+import { pyFloat } from '../lib/py-repr';
+import { pythonJsonDumps } from '../lib/python-json';
 import { requireLedger, runWrite } from './capability-tools';
 import { parseDateBoundary, timeZoneOffsetMinutes } from './query-context';
 import { prepareTransaction, dictionaryEntry } from './transaction-service';
@@ -420,17 +422,83 @@ async function checkRecurringAccounts(
   if (hidden) throw new ValueError('A recurring account is hidden');
 }
 
-function mappingHash(values: Record<string, string>): string {
-  const sorted = Object.keys(values).sort()
-    .map((k) => `${JSON.stringify(k)}:${JSON.stringify(values[k])}`).join(',');
-  return createHash('sha256').update(`{${sorted}}`).digest('hex');
+function normalizeRecurringRuleConfig(data: RecurringRule): Record<string, unknown> {
+  const tx = (data.transaction ?? {}) as Record<string, unknown>;
+  const normalizedTx: Record<string, unknown> = {
+    amount: tx.amount,
+    tx_type: tx.tx_type ?? 'expense',
+    happened_at: tx.happened_at ?? null,
+    note: tx.note ?? null,
+    category: tx.category ?? null,
+    account: tx.account ?? null,
+    tags: tx.tags ?? null,
+  };
+  if (tx.tag_ids !== undefined && tx.tag_ids !== null) normalizedTx.tag_ids = tx.tag_ids;
+  Object.assign(normalizedTx, {
+    currency: tx.currency ?? null,
+    category_id: tx.category_id ?? null,
+    account_id: tx.account_id ?? null,
+    from_account_id: tx.from_account_id ?? null,
+    to_account_id: tx.to_account_id ?? null,
+    from_account: tx.from_account ?? null,
+    to_account: tx.to_account ?? null,
+    native_amount: tx.native_amount ?? null,
+    exclude_from_stats: tx.exclude_from_stats ?? false,
+    exclude_from_budget: tx.exclude_from_budget ?? false,
+    attachments: tx.attachments ?? null,
+  });
+  return {
+    name: data.name,
+    transaction: normalizedTx,
+    frequency: data.frequency,
+    interval: data.interval ?? 1,
+    starts_at: data.starts_at,
+    time_zone: data.time_zone,
+    day_of_month: data.day_of_month ?? null,
+    day_of_week: data.day_of_week ?? null,
+    month_of_year: data.month_of_year ?? null,
+    ends_at: data.ends_at ?? null,
+    enabled: data.enabled ?? true,
+    allow_backfill: data.allow_backfill ?? false,
+    dst_policy: data.dst_policy ?? 'skip',
+  };
 }
 
-function sortKeysJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(sortKeysJson).join(',')}]`;
-  const keys = Object.keys(value as Record<string, unknown>).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${sortKeysJson((value as Record<string, unknown>)[k])}`).join(',')}}`;
+function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeysDeep);
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(src).sort()) out[key] = sortKeysDeep(src[key]);
+    return out;
+  }
+  return value;
+}
+
+/** Python `json.dumps(value, sort_keys=True)`（ensure_ascii=True + 默认 ", "/": " 分隔符）。 */
+function pythonSortedJson(value: unknown): string {
+  const text = pythonJsonDumps(sortKeysDeep(value));
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code > 0x7f) out += `\\u${code.toString(16).padStart(4, '0')}`;
+    else out += text[i];
+  }
+  return out;
+}
+
+function hashConfigWithFloats(config: Record<string, unknown>): Record<string, unknown> {
+  const clone = JSON.parse(JSON.stringify(config)) as Record<string, unknown>;
+  const tx = clone.transaction as Record<string, unknown> | undefined;
+  if (tx) {
+    if (typeof tx.amount === 'number') tx.amount = pyFloat(tx.amount);
+    if (typeof tx.native_amount === 'number') tx.native_amount = pyFloat(tx.native_amount);
+  }
+  return clone;
+}
+
+function mappingHash(values: Record<string, string>): string {
+  return createHash('sha256').update(pythonSortedJson(values)).digest('hex');
 }
 
 function handoffReceiptId(ledgerId: string, userId: string, clientId: string): string {
@@ -531,12 +599,7 @@ export async function changeRecurringRule(
   // tag_ids 缺省（None）时不进入指纹/存储，兼容旧客户端与在途创建的原始 hash。
   let config: Record<string, unknown> | null = null;
   if (args.data) {
-    config = JSON.parse(JSON.stringify(args.data)) as Record<string, unknown>;
-    const cfgTx = config.transaction;
-    if (cfgTx && typeof cfgTx === 'object' && !Array.isArray(cfgTx)) {
-      const t = cfgTx as Record<string, unknown>;
-      if (t.tag_ids === undefined || t.tag_ids === null) delete t.tag_ids;
-    }
+    config = normalizeRecurringRuleConfig(args.data);
   }
 
   // App 迁移创建：client_id 派生稳定 ID；fingerprint 幂等防重放
@@ -544,7 +607,9 @@ export async function changeRecurringRule(
   let fingerprint: string | null = null;
   if (action === 'create' && args.client_id && config) {
     createId = uuid5(NAMESPACE_URL_BYTES, `beecount:recurring:${ledger.id}:${userId}:${args.client_id}`);
-    fingerprint = createHash('sha256').update(sortKeysJson([config, args.consumed_through ?? null])).digest('hex');
+    fingerprint = createHash('sha256')
+      .update(pythonSortedJson([hashConfigWithFloats(config), args.consumed_through ?? null]))
+      .digest('hex');
     if (args.confirm) {
       const prior = await db
         .prepare('SELECT * FROM mcp_state_records WHERE id = ?')
@@ -602,28 +667,7 @@ export async function changeRecurringRule(
       if (!validatedIds.has(id)) throw new ValueError('A recurring tag is not available in this ledger');
     }
     if (appSchedule) await checkRecurringAccounts(db, ledger, body);
-    const txDefaults: Record<string, unknown> = {
-      account: null, attachments: null, category: null, currency: null,
-      exclude_from_budget: false, exclude_from_stats: false,
-      from_account: null, from_account_id: null, native_amount: null,
-      tags: null, to_account: null, to_account_id: null,
-    };
-    const ruleTx = { ...txDefaults, ...transaction };
-    const rulePayload: Record<string, unknown> = {
-      name: data.name,
-      transaction: ruleTx,
-      frequency: data.frequency,
-      interval: data.interval ?? 1,
-      starts_at: data.starts_at,
-      time_zone: data.time_zone,
-      day_of_month: data.day_of_month ?? null,
-      day_of_week: data.day_of_week ?? null,
-      month_of_year: data.month_of_year ?? null,
-      ends_at: data.ends_at ?? null,
-      enabled: data.enabled ?? true,
-      allow_backfill: data.allow_backfill ?? false,
-      dst_policy: data.dst_policy ?? 'skip',
-    };
+    const rulePayload = config as Record<string, unknown>;
     payload = { ...prevAll };
     payload.rule = rulePayload;
     payload.anchor_local = zoneLocalIso(anchor, tz);

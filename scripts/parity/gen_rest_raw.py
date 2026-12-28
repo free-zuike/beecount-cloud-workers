@@ -40,8 +40,8 @@ def seed_db(email: str) -> str:
     from datetime import datetime, timezone
     from src.database import SessionLocal
     from src.models import (
-        Ledger, LedgerMember, ReadBudgetProjection, ReadTxProjection, SyncChange, User,
-        UserAccountProjection, UserCategoryProjection, UserTagProjection,
+        Device, ExchangeRateCache, Ledger, LedgerMember, ReadBudgetProjection, ReadTxProjection,
+        SyncChange, User, UserAccountProjection, UserCategoryProjection, UserTagProjection,
     )
     now = datetime(2026, 5, 1, tzinfo=timezone.utc)
     with SessionLocal() as db:
@@ -55,6 +55,13 @@ def seed_db(email: str) -> str:
         db.add(Ledger(id='L1-i', external_id='L1', user_id=uid, name='主账本', currency='CNY',
                       month_start_day=1, created_at=now))
         db.add(LedgerMember(ledger_id='L1-i', user_id=uid, role='owner', joined_at=now))
+        db.add(Device(id='raw-device', user_id=uid, name='Raw Device', platform='web',
+                      app_version='1.0.0', created_at=now, last_seen_at=now))
+        db.add(ExchangeRateCache(
+            base_currency='CNY', rate_date='2026-05-01', source='seed',
+            payload_json={'USD': '7.2', 'EUR': '7.8'},
+            fetched_at=datetime.now(timezone.utc),
+        ))
         db.add(Ledger(id='L2-i', external_id='L2', user_id=uid, name='目标账本', currency='CNY',
                       month_start_day=1, created_at=datetime(2026, 5, 2, tzinfo=timezone.utc)))
         db.add(LedgerMember(ledger_id='L2-i', user_id=uid, role='owner',
@@ -148,6 +155,7 @@ VOLATILE_FIELDS = (
     'exported_at', 'updated_at', 'generated_at', 'server_time',
     'server_timestamp', 'created_at', 'expires_at', 'last_used_at',
     'last_seen_at', 'revoked_at', 'next_due_at', 'time', 'lastSeenAt', 'joined_at', 'enabled_at',
+    'fetched_at', 'next_run_at', 'last_run_at', 'last_test_at',
 )
 
 
@@ -177,6 +185,10 @@ def normalize_body(text: str, uid: str, case_name: str = '') -> str:
     text = re.sub(r'("recovery_codes"\s*:\s*\[)[^\]]*(\])',
                   lambda m: m.group(1) + '"{RECOVERY_CODE}"' + m.group(2), text)
     text = re.sub(r'"request_id":"[0-9a-f]{32}"', '"request_id":"{RID}"', text)
+    text = re.sub(r'("days_since_first_tx"\s*:\s*)\d+', lambda m: m.group(1) + '"{DAYS}"', text)
+    if case_name == 'version':
+        text = re.sub(r'("version"\s*:\s*")[^"]*(")',
+                      lambda m: m.group(1) + '{VERSION}' + m.group(2), text)
     return text
 
 
@@ -248,10 +260,11 @@ with UpstreamServer() as srv:
     jwt_header = {'Authorization': f'Bearer {jwt}'}
     app_jwt_header = {'Authorization': f'Bearer {app_jwt}'}
 
-    def step(name, method, path, body=None, auth='web', capture=None, auth_var=None, multipart=None):
+    def step(name, method, path, body=None, auth='web', capture=None, auth_var=None,
+             multipart=None, binary=False, headers=None):
         return {'name': name, 'method': method, 'path': path, 'body': body,
                 'auth': auth, 'capture': capture or {}, 'auth_var': auth_var,
-                'multipart': multipart}
+                'multipart': multipart, 'binary': binary, 'headers': headers}
 
     steps = [
         # ---------------- 只读数据接口 ----------------
@@ -265,6 +278,10 @@ with UpstreamServer() as srv:
         step('categories', 'GET', '/api/v1/read/ledgers/L1/categories'),
         step('tags', 'GET', '/api/v1/read/ledgers/L1/tags'),
         step('budgets', 'GET', '/api/v1/read/ledgers/L1/budgets'),
+        step('budgets_usage', 'GET', '/api/v1/read/ledgers/L1/budgets/usage'),
+        step('workspace_csv', 'GET', '/api/v1/read/workspace/transactions.csv?ledger_id=L1&tx_ids=t1&tx_ids=t3'),
+        step('ledger_counts', 'GET', '/api/v1/read/workspace/ledger-counts?ledger_id=L1'),
+        step('exchange_rates', 'GET', '/api/v1/read/exchange-rates?base=cny'),
         step('exchange_rate_overrides', 'GET', '/api/v1/read/exchange-rate-overrides'),
         step('workspace_transactions', 'GET', '/api/v1/read/workspace/transactions?ledger_id=L1'),
         step('workspace_accounts', 'GET', '/api/v1/read/workspace/accounts?ledger_id=L1'),
@@ -280,6 +297,7 @@ with UpstreamServer() as srv:
         step('sync_pull', 'GET', '/api/v1/sync/pull?since=0'),
         step('sync_full', 'GET', '/api/v1/sync/full?ledger_id=L1'),
         step('sync_ledgers', 'GET', '/api/v1/sync/ledgers'),
+        step('recurring_rules_list', 'GET', '/api/v1/ledgers/L1/recurring-rules'),
         # ---------------- move prepare（403 web / 200 app） ----------------
         step('move_prepare_web_forbidden', 'POST', '/api/v1/write/ledgers/L1/transactions/batch/move/prepare',
              {'target_ledger_id': 'L2', 'transaction_ids': ['t2']}, 'web'),
@@ -368,12 +386,20 @@ with UpstreamServer() as srv:
         step('attachment_upload', 'POST', '/api/v1/attachments/upload',
              multipart={
                  'fields': {'ledger_id': 'L1'},
-                 'file': {'field': 'image', 'name': 'receipt.png', 'mime': 'image/png',
+                 'file': {'field': 'file', 'name': 'receipt.png', 'mime': 'image/png',
                           'content_base64': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='},
              },
              capture={'upload_file_id': 'file_id', 'uploaded_sha': 'sha256'}),
         step('attachment_batch_exists_after', 'POST', '/api/v1/attachments/batch-exists',
              {'ledger_id': 'L1', 'sha256_list': ['{uploaded_sha}']}),
+        step('category_icon_upload', 'POST', '/api/v1/attachments/category-icons/upload',
+             multipart={
+                 'fields': {},
+                 'file': {'field': 'file', 'name': 'icon.png', 'mime': 'image/png',
+                          'content_base64': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='},
+             },
+             capture={'icon_file_id': 'file_id'}),
+        step('attachment_download', 'GET', '/api/v1/attachments/{upload_file_id}', binary=True),
         step('import_upload', 'POST', '/api/v1/import/upload',
              multipart={
                  'fields': {'target_ledger_id': 'L1'},
@@ -406,6 +432,25 @@ with UpstreamServer() as srv:
         step('admin_backup_runs', 'GET', '/api/v1/admin/backup/runs'),
         step('admin_backup_restores', 'GET', '/api/v1/admin/backup/restores'),
         step('admin_backups_artifacts', 'GET', '/api/v1/admin/backups/artifacts'),
+        step('admin_backup_rclone_config_empty', 'GET', '/api/v1/admin/backup/rclone-config'),
+        step('admin_backup_remote_create', 'POST', '/api/v1/admin/backup/remotes',
+             {'name': 'raw-s3', 'backend_type': 's3',
+              'config': {'endpoint': 'https://s3.example.com', 'access_key_id': 'AK',
+                         'secret_access_key': 'SK', 'region': 'us-east-1', 'bucket': 'bucket'},
+              'encrypted': False}),
+        step('admin_backup_remotes_after_create', 'GET', '/api/v1/admin/backup/remotes'),
+        step('admin_backup_remote_reveal', 'GET', '/api/v1/admin/backup/remotes/1/reveal'),
+        step('admin_backup_remote_update', 'PATCH', '/api/v1/admin/backup/remotes/1',
+             {'config': {'bucket': 'bucket2'}}),
+        step('admin_backup_rclone_config_after', 'GET', '/api/v1/admin/backup/rclone-config'),
+        step('admin_backup_schedule_create', 'POST', '/api/v1/admin/backup/schedules',
+             {'name': 'daily', 'cron_expr': '0 3 * * *', 'retention_days': 7,
+              'include_attachments': False, 'enabled': True, 'remote_ids': [1]}),
+        step('admin_backup_schedules_after_create', 'GET', '/api/v1/admin/backup/schedules'),
+        step('admin_backup_schedule_update', 'PATCH', '/api/v1/admin/backup/schedules/1',
+             {'name': 'daily2', 'enabled': False}),
+        step('admin_backup_schedule_delete', 'DELETE', '/api/v1/admin/backup/schedules/1', None),
+        step('admin_backup_remote_delete', 'DELETE', '/api/v1/admin/backup/remotes/1', None),
         step('admin_debug_snapshot', 'GET', '/api/v1/admin/debug/snapshot/L1'),
         step('admin_user_create', 'POST', '/api/v1/admin/users',
              {'email': 'admin-created@example.com', 'password': 'password123',
@@ -418,6 +463,16 @@ with UpstreamServer() as srv:
         step('admin_user_delete', 'DELETE', '/api/v1/admin/users/{admin_user_id}', None),
         step('admin_data_cleanup_clean', 'POST', '/api/v1/admin/data-cleanup/clean',
              {'records': []}),
+        step('move_batch', 'POST', '/api/v1/write/ledgers/L1/transactions/batch/move',
+             {'target_ledger_id': 'L2', 'items': [{'sync_id': 't2', 'revision': 1}]}, 'app',
+             headers={'X-Device-ID': 'raw-device', 'Idempotency-Key': 'raw-move-t2'}),
+        step('recurring_rule_create', 'POST', '/api/v1/ledgers/L1/recurring-rules',
+             {'action': 'create', 'client_id': '11111111-1111-4111-8111-111111111111',
+              'data': {'name': '房租', 'transaction': {'amount': 32.0, 'note': 'rent'},
+                       'frequency': 'monthly', 'starts_at': '2030-01-01',
+                       'day_of_month': 5, 'time_zone': 'UTC'},
+              'confirm': True}),
+        step('recurring_rules_after', 'GET', '/api/v1/ledgers/L1/recurring-rules'),
         # ---------------- 第二个用户 / 邀请 / 成员 / 转让 ----------------
         step('user2_register', 'POST', '/api/v1/auth/register',
              {'email': 'member@example.com', 'password': 'password123',
@@ -448,6 +503,7 @@ with UpstreamServer() as srv:
         step('healthz', 'GET', '/healthz'),
         step('ready', 'GET', '/ready'),
         step('web_config', 'GET', '/api/v1/web-config'),
+        step('version', 'GET', '/api/v1/version'),
         step('auth_login', 'POST', '/api/v1/auth/login',
              {'email': 'rest-raw@example.com', 'password': 'password123',
               'client_type': 'web', 'device_name': 'CI2'},
@@ -468,6 +524,8 @@ with UpstreamServer() as srv:
              capture={'twofa_secret': 'secret'}),
         step('twofa_confirm', 'POST', '/api/v1/auth/2fa/confirm', {'code': '{twofa_totp}'}),
         step('twofa_status_after', 'GET', '/api/v1/auth/2fa/status'),
+        step('twofa_recovery_regenerate', 'POST', '/api/v1/auth/2fa/recovery-codes/regenerate',
+             {'code': '{twofa_totp}'}),
         step('twofa_login', 'POST', '/api/v1/auth/login',
              {'email': 'rest-raw@example.com', 'password': 'password123',
               'client_type': 'web', 'device_name': 'CI3'},
@@ -478,13 +536,28 @@ with UpstreamServer() as srv:
         step('twofa_disable', 'POST', '/api/v1/auth/2fa/disable',
              {'password': 'password123', 'code': '{twofa_totp}'}),
         step('twofa_status_disabled', 'GET', '/api/v1/auth/2fa/status'),
+        step('avatar_upload', 'POST', '/api/v1/profile/avatar',
+             multipart={
+                 'fields': {},
+                 'file': {'field': 'file', 'name': 'avatar.png', 'mime': 'image/png',
+                          'content_base64': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='},
+             }),
+        step('avatar_get', 'GET', '/api/v1/profile/avatar/{UID}', binary=True),
+        step('sync_push', 'POST', '/api/v1/sync/push',
+             {'device_id': 'raw-device',
+              'changes': [{
+                  'ledger_id': 'L2', 'entity_type': 'account', 'entity_sync_id': 'accpush1',
+                  'action': 'upsert', 'updated_at': '2026-05-20T00:00:00Z',
+                  'payload': {'syncId': 'accpush1', 'name': '推送账户', 'type': 'cash',
+                              'currency': 'CNY', 'initialBalance': 10.0},
+              }]}, 'app'),
     ]
 
     variables: dict[str, str] = {'UID': uid}
     for st in steps:
         name = st['name']
         method = st['method']
-        if name in ('twofa_confirm', 'twofa_verify', 'twofa_disable'):
+        if name in ('twofa_confirm', 'twofa_verify', 'twofa_disable', 'twofa_recovery_regenerate'):
             variables['twofa_totp'] = totp_code(variables.get('twofa_secret', ''))
         path = subst_vars(st['path'], variables)
         body_obj = st['body']
@@ -500,6 +573,8 @@ with UpstreamServer() as srv:
             headers = {**(app_jwt_header if auth == 'app' else jwt_header), 'Accept': 'application/json'}
         if req_body is not None:
             headers['Content-Type'] = 'application/json'
+        req_headers = subst_vars(st.get('headers') or {}, variables)
+        headers.update(req_headers)
         raw_body = req_body.encode('utf-8') if req_body is not None else None
         if mp:
             boundary = '----beecountrawboundary'
@@ -530,7 +605,8 @@ with UpstreamServer() as srv:
         try:
             conn.request(method, path, body=raw_body, headers=headers)
             r = conn.getresponse()
-            raw = r.read().decode('utf-8', 'replace')
+            raw_bytes = r.read()
+            raw = raw_bytes.decode('utf-8', 'replace')
             if st.get('capture'):
                 try:
                     parsed = json.loads(raw)
@@ -546,12 +622,17 @@ with UpstreamServer() as srv:
                 'path': st['path'] if body_obj is not None or '{' in st['path'] else path,
                 'status': r.status,
                 'content_type': (r.getheader('content-type') or ''),
-                'body': normalize_body(raw, uid, name),
             }
+            if st.get('binary'):
+                case['body_base64'] = base64.b64encode(raw_bytes).decode('ascii')
+            else:
+                case['body'] = normalize_body(raw, uid, name)
             if body_obj is not None:
                 case['request_body'] = template_body
             if mp:
                 case['multipart'] = mp
+            if st.get('headers'):
+                case['request_headers'] = st['headers']
             if auth != 'web' and not auth_var:
                 case['auth'] = auth
             if auth_var:

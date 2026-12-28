@@ -102,6 +102,15 @@ const SUPPLEMENTS: Record<string, Supplement> = {
   },
   'POST /api/v1/ai/parse-tx-image': (body) => tagAiDraftAmounts(body),
   'POST /api/v1/ai/parse-tx-text': (body) => tagAiDraftAmounts(body),
+  'GET /api/v1/ledgers/{ledger_id}/recurring-rules': (body) => {
+    let changed = false;
+    for (const item of Array.isArray(body?.items) ? body.items : []) {
+      if (tagNumberKeys(item?.data?.rule?.transaction, ['amount', 'native_amount'])) changed = true;
+    }
+    return changed;
+  },
+  'POST /api/v1/ledgers/{ledger_id}/recurring-rules': (body) =>
+    tagNumberKeys(body?.data?.rule?.transaction, ['amount', 'native_amount']),
 };
 
 function deref(schema: any, spec: OpenApiSpec): any {

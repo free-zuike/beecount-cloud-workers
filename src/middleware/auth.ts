@@ -94,11 +94,10 @@ export const authMiddleware = async (c: any, next: Next) => {
   try { execCtx = c.executionCtx ?? null; } catch { execCtx = null; }
   if (deviceId && execCtx) {
     const now = new Date().toISOString();
-    const clientIp = c.req.header('CF-Connecting-IP');
     execCtx.waitUntil(
       c.env.DB
-        .prepare('UPDATE devices SET last_seen_at = ?, last_ip = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
-        .bind(now, clientIp ?? null, deviceId, userId)
+        .prepare('UPDATE devices SET last_seen_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+        .bind(now, deviceId, userId)
         .run()
         .catch((err: unknown) => console.error('[DEVICE-BUMP] failed:', deviceId, (err as Error)?.message))
     );
