@@ -230,7 +230,7 @@ function main() {
         const dumpOutput = `${dumpRes.stdout}\n${dumpRes.stderr}`;
         report.generator.warnings = dumpOutput
           .split(/\r?\n/)
-          .filter((line) => /\[warn\].*(跳过|skip)/i.test(line) || /Traceback \(most recent call last\)/.test(line));
+          .filter((line) => /\[warn\].*(跳过|skip)/i.test(line) || /^Traceback \(most recent call last\):/m.test(line));
         if (dumpRes.error) errors.push(`无法启动 Python 生成器: ${dumpRes.error.message}`);
         if (dumpRes.status !== 0) {
           errors.push(`上游 golden 生成失败（exit=${dumpRes.status}）`);
@@ -260,7 +260,7 @@ function main() {
             errors.push(`校验矩阵生成失败 ${script}（exit=${vres.status}）`);
             const tail = output.trim().split(/\r?\n/).slice(-20).join('\n');
             if (tail) console.error(tail);
-          } else if (/Traceback \(most recent call last\)/.test(output)) {
+          } else if (/^Traceback \(most recent call last\):/m.test(output)) {
             errors.push(`校验矩阵生成器 ${script} 输出 Traceback`);
           }
         }
@@ -286,7 +286,7 @@ function main() {
             errors.push(`协议层 golden 生成失败 ${script}（exit=${pres.status}）`);
             const tail = output.trim().split(/\r?\n/).slice(-20).join('\n');
             if (tail) console.error(tail);
-          } else if (/Traceback \(most recent call last\)/.test(output)) {
+          } else if (/^Traceback \(most recent call last\):/m.test(output)) {
             errors.push(`协议层生成器 ${script} 输出 Traceback`);
           }
         }
