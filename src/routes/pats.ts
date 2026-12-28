@@ -176,8 +176,8 @@ patsRouter.get('/', async (c) => {
     expires_at: patTs(row.expires_at),
     last_used_at: patTs(row.last_used_at),
     last_used_ip: row.last_used_ip,
-    revoked_at: patTs(row.revoked_at),
     created_at: patTs(row.created_at) as string,
+    revoked_at: patTs(row.revoked_at),
   }));
 
   return c.json(result);

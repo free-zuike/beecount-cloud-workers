@@ -301,7 +301,6 @@ authRouter.post('/login', authJsonValidator(z.object({
   // 返回符合蜜蜂记账 APP 期望的格式
   return c.json({
     requires_2fa: false,
-    available_methods: [],
     user: {
       id: user.id,
       email: user.email || null,
@@ -313,6 +312,7 @@ authRouter.post('/login', authJsonValidator(z.object({
     device_id: resolvedDeviceId,
     scopes: tokenScopes,
     challenge_token: null,
+    available_methods: [],
   });
 });
 

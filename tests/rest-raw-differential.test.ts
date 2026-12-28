@@ -5,6 +5,7 @@
  * 浮点整数值 `.0`、字段顺序、时间格式（Z / +00:00）、null 字段等全部一致。
  * 夹具与 scripts/parity/gen_rest_raw.py 的 seed_db 一一对应。
  */
+import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
@@ -14,6 +15,8 @@ import { insertRow } from './mcp-harness';
 interface RawCase {
   name: string; method?: string; path: string; status: number; content_type: string;
   body: string; request_body?: string; auth?: 'web' | 'app';
+  capture?: Record<string, string>; auth_var?: string;
+  multipart?: { fields: Record<string, string>; file: { field?: string; name: string; mime: string; content_base64: string } };
 }
 interface RawGolden { cases: RawCase[] }
 
@@ -23,15 +26,87 @@ const golden: RawGolden = hasGolden
   ? JSON.parse(readFileSync(GOLDEN_PATH, 'utf-8')) as RawGolden
   : { cases: [] };
 
-const VOLATILE_FIELDS = ['exported_at', 'updated_at', 'generated_at', 'server_time'];
+const VOLATILE_FIELDS = [
+  'exported_at', 'updated_at', 'generated_at', 'server_time',
+  'server_timestamp', 'created_at', 'expires_at', 'last_used_at',
+  'last_seen_at', 'revoked_at', 'next_due_at', 'time', 'lastSeenAt', 'joined_at', 'enabled_at',
+];
 
-function normalizeBody(text: string, uid: string): string {
+function normalizeBody(text: string, uid: string, caseName = ''): string {
   let out = text.split(uid).join('{UID}');
+  out = out.replace(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, '{UUID}');
+  out = out.replace(/\b(?:tx|acc|cat|tag|bgt)_[0-9a-f]{4,}/g, '{SYNC_ID}');
+  out = out.replace(/bcmcp_[A-Za-z0-9_-]{4,}/g, '{TOKEN}');
+  out = out.replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '{JWT}');
+  out = out.replace(/imp_[0-9a-f]{24}/g, '{IMPORT_TOKEN}');
+  if (caseName.startsWith('invite')) {
+    for (const [key, ph] of [['code', '{INVITE_CODE}'], ['formatted_code', '{FORMATTED_CODE}'], ['share_url', '{SHARE_URL}']] as const) {
+      out = out.replace(new RegExp(`("${key}"\\s*:\\s*")[^"]*(")`, 'g'), `$1${ph}$2`);
+    }
+  }
   for (const key of VOLATILE_FIELDS) {
     out = out.replace(new RegExp(`("${key}"\\s*:\\s*")[^"]*(")`, 'g'), `$1{TIME}$2`);
   }
+  out = out.replace(/("file_path"\s*:\s*")[^"]*(")/g, '$1{FILE_PATH}$2');
+  out = out.replace(/("image_id"\s*:\s*")[^"]*(")/g, '$1{IMAGE_ID}$2');
+  for (const [key, ph] of [['secret', '{TOTP_SECRET}'], ['qr_code_uri', '{QR_CODE_URI}']] as const) {
+    out = out.replace(new RegExp(`("${key}"\\s*:\\s*")[^"]*(")`, 'g'), `$1${ph}$2`);
+  }
+  out = out.replace(/("recovery_codes"\s*:\s*\[)[^\]]*(\])/g, '$1"{RECOVERY_CODE}"$2');
   out = out.replace(/"request_id":"[0-9a-f]{32}"/g, '"request_id":"{RID}"');
   return out;
+}
+
+const stepVars: Record<string, string> = {};
+const AI_DRAFT = {
+  type: 'expense', amount: 38, currency: 'CNY', happened_at: '2026-05-20',
+  category_name: '餐饮', account_name: '现金', note: '午饭', tags: ['出差'], confidence: 'high',
+};
+const AI_CONFIG_JSON = JSON.stringify({
+  providers: [{ id: 'p1', apiKey: 'sk-test', baseUrl: 'https://example.com/v1',
+    textModel: 'glm-4-flash', visionModel: 'glm-4v-flash' }],
+  binding: { textProviderId: 'p1', visionProviderId: 'p1' },
+});
+let aiFetchReady = false;
+let originalFetch: typeof fetch | null = null;
+
+function substitute(text: string, vars: Record<string, string>): string {
+  let out = text;
+  for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(v);
+  return out;
+}
+
+function extractPath(obj: any, path: string): unknown {
+  let cur = obj;
+  for (const part of path.split('.')) {
+    if (Array.isArray(cur)) cur = cur[Number(part)];
+    else if (cur && typeof cur === 'object') cur = cur[part];
+    else return null;
+    if (cur === undefined || cur === null) return null;
+  }
+  return cur;
+}
+
+function totpCode(secret: string): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = (secret || '').trim().replace(/ /g, '').toUpperCase();
+  let bits = '';
+  for (const ch of clean) {
+    const idx = alphabet.indexOf(ch);
+    if (idx < 0) continue;
+    bits += idx.toString(2).padStart(5, '0');
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  const key = Buffer.from(bytes);
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 2 ** 32), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const digest = createHmac('sha1', key).update(buf).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const code = ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
+  return code;
 }
 
 let h: FullAppHarness;
@@ -118,32 +193,69 @@ function seedFixture(): void {
   });
 }
 
+function makeImportDo(): unknown {
+  const store = new Map<string, { data: unknown; createdAt: number; expiresAt: number }>();
+  return {
+    idFromName: () => 'do-import',
+    get: () => ({
+      fetch: async (input: string | URL, init?: RequestInit) => {
+        const u = new URL(String(input));
+        if (u.pathname.endsWith('/import/save')) {
+          const body = JSON.parse(String(init?.body)) as { token: string; data: { userId?: string } };
+          const now = Date.now();
+          const prev = body.data?.userId ? store.get(`active:${body.data.userId}`) : undefined;
+          const prevToken = (prev?.data as { token?: string } | undefined)?.token;
+          if (prevToken && prevToken !== body.token) store.delete(`import:${prevToken}`);
+          if (body.data?.userId) store.set(`active:${body.data.userId}`, { data: body.data, createdAt: now, expiresAt: now + 30 * 60 * 1000 });
+          store.set(`import:${body.token}`, { data: body.data, createdAt: now, expiresAt: now + 30 * 60 * 1000 });
+          return Response.json({ ok: true });
+        }
+        if (u.pathname.endsWith('/import/get')) {
+          const token = u.searchParams.get('token') || '';
+          const entry = store.get(`import:${token}`);
+          if (!entry || Date.now() > entry.expiresAt) return Response.json({ data: null });
+          return Response.json({ data: entry.data });
+        }
+        if (u.pathname.endsWith('/import/delete')) {
+          const body = JSON.parse(String(init?.body)) as { token: string };
+          store.delete(`import:${body.token}`);
+          return new Response('ok');
+        }
+        return new Response('Not found', { status: 404 });
+      },
+    }),
+  };
+}
+
 describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
   beforeAll(async () => {
     h = createFullAppHarness();
     await initFullApp(h);
     const email = 'rest-raw@example.com';
     const reg = await fetchApp(h.env, 'POST', '/api/v1/auth/register',
-      { 'Content-Type': 'application/json' },
+      { 'Content-Type': 'application/json', 'CF-Connecting-IP': '127.0.0.1' },
       JSON.stringify({ email, password: 'password123', client_type: 'web', device_name: 'CI' }));
     expect(reg.status).toBeLessThan(300);
     const login = await fetchApp(h.env, 'POST', '/api/v1/auth/login',
-      { 'Content-Type': 'application/json' },
+      { 'Content-Type': 'application/json', 'CF-Connecting-IP': '127.0.0.1' },
       JSON.stringify({ email, password: 'password123', client_type: 'web' }));
     const loginBody = (await login.json()) as { access_token?: string };
     expect(loginBody.access_token).toBeTruthy();
     const appLogin = await fetchApp(h.env, 'POST', '/api/v1/auth/login',
-      { 'Content-Type': 'application/json' },
+      { 'Content-Type': 'application/json', 'CF-Connecting-IP': '127.0.0.1' },
       JSON.stringify({ email, password: 'password123', client_type: 'app', device_name: 'CI' }));
     const appLoginBody = (await appLogin.json()) as { access_token?: string };
     expect(appLoginBody.access_token).toBeTruthy();
     uid = (h.sqlite.prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: string }).id;
+    h.sqlite.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(uid);
     seedFixture();
     token = loginBody.access_token as string;
     appToken = appLoginBody.access_token as string;
+    stepVars.UID = uid;
   });
 
   afterAll(() => {
+    if (originalFetch) globalThis.fetch = originalFetch;
     h?.sqlite.close();
   });
 
@@ -156,11 +268,82 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
 
   for (const c of golden.cases) {
     it(`${c.name} ${c.path}`, async () => {
-      const headers: Record<string, string> = { Authorization: `Bearer ${c.auth === 'app' ? appToken : token}` };
-      if (c.request_body !== undefined) headers['Content-Type'] = 'application/json';
-      const res = await fetchApp(h.env, c.method ?? 'GET', c.path, headers, c.request_body ?? null);
+      if (['twofa_confirm', 'twofa_verify', 'twofa_disable'].includes(c.name)) {
+        stepVars.twofa_totp = totpCode(stepVars.twofa_secret || '');
+      }
+      const path = substitute(c.path, stepVars);
+      const requestBody = c.request_body !== undefined ? substitute(c.request_body, stepVars) : null;
+      const bearer = c.auth_var ? stepVars[c.auth_var] : (c.auth === 'app' ? appToken : token);
+      if (c.name.startsWith('ai_')) {
+        if (!aiFetchReady) {
+          h.sqlite.prepare('UPDATE user_profiles SET ai_config_json = ? WHERE user_id = ?').run(AI_CONFIG_JSON, uid);
+          originalFetch = globalThis.fetch;
+          globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+            if (url.includes('example.com')) {
+              return new Response(JSON.stringify({
+                choices: [{ message: { content: JSON.stringify({ tx_drafts: [AI_DRAFT] }) } }],
+              }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return originalFetch!(input as never, init);
+          }) as typeof fetch;
+          aiFetchReady = true;
+        }
+      }
+      const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, 'CF-Connecting-IP': '127.0.0.1' };
+      let sendBody: BodyInit | null = requestBody;
+      if (c.multipart) {
+        if (!(h.env as Record<string, unknown>).BEECOUNT_DO) {
+          (h.env as Record<string, unknown>).BEECOUNT_DO = makeImportDo();
+        }
+        if (c.name === 'attachment_upload' && !(h.env as Record<string, unknown>).R2) {
+          const store = new Map<string, Uint8Array>();
+          (h.env as Record<string, unknown>).R2 = {
+            put: async (key: string, value: ArrayBuffer | Uint8Array | string) => {
+              const bytes = typeof value === 'string' ? new TextEncoder().encode(value)
+                : value instanceof Uint8Array ? value : new Uint8Array(value);
+              store.set(key, bytes);
+            },
+            get: async (key: string) => {
+              const bytes = store.get(key);
+              if (!bytes) return null;
+              return { arrayBuffer: async () => bytes.slice().buffer };
+            },
+            delete: async (key: string) => { store.delete(key); },
+            head: async (key: string) => {
+              const bytes = store.get(key);
+              return bytes ? { key, size: bytes.length } : null;
+            },
+            list: async (opts?: { prefix?: string }) => {
+              const prefix = opts?.prefix ?? '';
+              return {
+                objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ key: k, size: store.get(k)!.length })),
+                truncated: false,
+              };
+            },
+          };
+        }
+        const form = new FormData();
+        for (const [k, v] of Object.entries(c.multipart.fields)) form.append(k, v);
+        const f = c.multipart.file;
+        form.append(f.field ?? 'file', new Blob([Buffer.from(f.content_base64, 'base64')], { type: f.mime }), f.name);
+        sendBody = form;
+      } else if (requestBody !== null) {
+        headers['Content-Type'] = 'application/json';
+      }
+      const res = await fetchApp(h.env, c.method ?? 'GET', path, headers, sendBody);
+      const text = await res.text();
+      if (c.capture) {
+        try {
+          const parsed = JSON.parse(text);
+          for (const [varName, src] of Object.entries(c.capture)) {
+            const val = extractPath(parsed, src);
+            if (typeof val === 'string') stepVars[varName] = val;
+          }
+        } catch { /* 非 JSON 响应 */ }
+      }
       expect(res.status, c.name).toBe(c.status);
-      const body = normalizeBody(await res.text(), uid);
+      const body = normalizeBody(text, uid, c.name);
       expect(body, `${c.name} body`).toBe(c.body);
     });
   }

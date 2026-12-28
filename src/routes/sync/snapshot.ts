@@ -15,6 +15,10 @@ import { queryInt } from '../../lib/pydantic-query';
 import { requireAnyScopes } from '../../middleware/scope';
 import { incMetric } from '../../lib/metrics';
 import { toPydanticUtcIso, toPythonUtcIso } from '../../lib/datetime';
+import { pyFloat } from '../../lib/py-repr';
+import { pythonJsonDumps } from '../../lib/python-json';
+
+const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
 
 export const snapshotRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -458,7 +462,7 @@ snapshotRouter.get('/full', async (c) => {
         const item: Record<string, unknown> = {
           syncId: row.sync_id,
           type: row.tx_type,
-          amount: row.amount,
+          amount: pf(row.amount),
           happenedAt: toPythonUtcIso(row.happened_at as string) ?? row.happened_at,
           excludeFromStats: Boolean(row.exclude_from_stats),
           excludeFromBudget: Boolean(row.exclude_from_budget),
@@ -490,7 +494,7 @@ snapshotRouter.get('/full', async (c) => {
         if (row.created_by_user_id) item.createdByUserId = row.created_by_user_id;
         if (row.currency_code) item.currencyCode = row.currency_code;
         if (row.native_amount !== null && row.native_amount !== undefined) {
-          item.nativeAmount = row.native_amount;
+          item.nativeAmount = pf(row.native_amount);
         }
         return item;
       });
@@ -499,9 +503,9 @@ snapshotRouter.get('/full', async (c) => {
         const acc: Record<string, unknown> = { syncId: row.sync_id, name: (row.name as string) || '' };
         if (row.account_type) acc.type = row.account_type;
         if (row.currency) acc.currency = row.currency;
-        if (row.initial_balance !== null && row.initial_balance !== undefined) acc.initialBalance = row.initial_balance;
+        if (row.initial_balance !== null && row.initial_balance !== undefined) acc.initialBalance = pf(row.initial_balance);
         if (row.note) acc.note = row.note;
-        if (row.credit_limit !== null && row.credit_limit !== undefined) acc.creditLimit = row.credit_limit;
+        if (row.credit_limit !== null && row.credit_limit !== undefined) acc.creditLimit = pf(row.credit_limit);
         if (row.billing_day !== null && row.billing_day !== undefined) acc.billingDay = row.billing_day;
         if (row.payment_due_day !== null && row.payment_due_day !== undefined) acc.paymentDueDay = row.payment_due_day;
         if (row.billing_day_rule !== null && row.billing_day_rule !== undefined) acc.billingDayRule = row.billing_day_rule;
@@ -537,7 +541,7 @@ snapshotRouter.get('/full', async (c) => {
         const b: Record<string, unknown> = { syncId: row.sync_id, ledgerSyncId: ledger.external_id };
         if (row.budget_type) b.type = row.budget_type;
         if (row.category_sync_id) b.categoryId = row.category_sync_id;
-        if (row.amount !== null && row.amount !== undefined) b.amount = row.amount;
+        if (row.amount !== null && row.amount !== undefined) b.amount = pf(row.amount);
         if (row.period) b.period = row.period;
         if (row.start_day !== null && row.start_day !== undefined) b.startDay = row.start_day;
         b.enabled = Boolean(row.enabled);
@@ -569,7 +573,7 @@ snapshotRouter.get('/full', async (c) => {
         ...(snapshot as Record<string, unknown>),
         accounts: cachedAccounts.map((acc) =>
           acc && typeof acc === 'object' && !Array.isArray(acc)
-            ? { ...(acc as Record<string, unknown>), initialBalance: 0.0 }
+            ? { ...(acc as Record<string, unknown>), initialBalance: pf(0.0) }
             : acc
         ),
       };
@@ -577,18 +581,18 @@ snapshotRouter.get('/full', async (c) => {
 
     return c.json({
       ledger_id: ledgerId,
-      latest_cursor: latestCursor,
       snapshot: {
         change_id: ledgerChangeId,
         ledger_id: ledgerId,
         entity_type: 'ledger_snapshot',
         entity_sync_id: ledger.external_id,
         action: 'upsert',
-        payload: { content: JSON.stringify(snapshotOut), metadata: { source: 'lazy_rebuild' } },
+        payload: { content: pythonJsonDumps(snapshotOut), metadata: { source: 'lazy_rebuild' } },
         updated_at: toPydanticUtcIso(new Date().toISOString()),
         updated_by_device_id: null,
         scope: 'ledger',
       },
+      latest_cursor: latestCursor,
     });
   } catch (error) {
     serverLogger.error('src.routers.sync', '[SYNC] /sync/full error:', error);

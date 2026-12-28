@@ -921,7 +921,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
   }
 
   // 7. 缓存 image bytes（R2 优先，无 R2 则用 S3）
-  const imageId = randomUUID();
+  const imageId = randomUUID().replace(/-/g, '');
   const r2Key = `ai-tmp/${userId}/${imageId}`;
   if (c.env.R2) {
     try {

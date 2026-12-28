@@ -1711,10 +1711,10 @@ workspaceLedgerRouter.post('/ledgers/:id/invites', apiValidator('json', InviteSc
   return c.json({
     code: inviteCode,
     formatted_code: formatInviteCode(inviteCode),
-    expires_at: toPythonUtcIso(expiresAt),
-    created_at: toPythonUtcIso(now),
     target_role: req.role,
+    expires_at: toPythonUtcIso(expiresAt),
     share_url: shareUrl,
+    created_at: toPythonUtcIso(now),
   }, 201);
 });
 
@@ -1767,9 +1767,9 @@ workspaceLedgerRouter.get('/ledgers/:id/invites', async (c) => {
       code: inv.code,
       formatted_code: formatInviteCode(inv.code),
       target_role: inv.target_role,
-      invited_by_user_id: inv.invited_by,
       expires_at: toPythonUtcIso(inv.expires_at),
       created_at: toPythonUtcIso(inv.created_at),
+      invited_by_user_id: inv.invited_by,
       share_url: `${shareOrigin.replace(/\/+$/, '')}/invite/${inv.code}`,
     }));
 
@@ -1879,13 +1879,13 @@ workspaceLedgerRouter.post('/invites/:code/preview', async (c) => {
 
   return c.json({
     code: invite.code,
-    target_role: invite.target_role,
     ledger_external_id: invite.external_id,
     ledger_name: invite.ledger_name,
     ledger_currency: invite.currency || 'CNY',
     invited_by_display: invite.inviter_display_name
       || (invite.inviter_email ? invite.inviter_email.split('@')[0] : '')
       || 'Unknown',
+    target_role: invite.target_role,
     expires_at: toPythonUtcIso(invite.expires_at),
   });
 });
@@ -2114,9 +2114,9 @@ async function hydrateMember(
   if (!row) return null;
   return {
     user_id: row.user_id,
-    role: row.role,
     email: row.email ?? '',
     display_name: row.display_name ?? null,
+    role: row.role,
     joined_at: formatJoinedAt(row.joined_at),
     invited_by_user_id: row.invited_by ?? null,
     is_self: row.user_id === callerUserId,

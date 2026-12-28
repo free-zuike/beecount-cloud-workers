@@ -1204,7 +1204,26 @@ adminRouter.get('/data-cleanup/scan', async (c) => {
   const db = c.env.DB;
   const { scanAll } = await import('../services/data-cleanup/scanner');
   const report = await scanAll(db, c.env.R2);
-  return c.json(report);
+  // 对齐上游 DataCleanupRecord response_model：字段顺序 + 缺省字段显式输出
+  const mapRecord = (r: Record<string, unknown>) => ({
+    type: r.type,
+    title: r.title,
+    subtitle: r.subtitle,
+    user_id: r.user_id ?? null,
+    row_id: r.row_id ?? null,
+    sync_id: r.sync_id ?? null,
+    file_path: r.file_path ?? null,
+    size_bytes: r.size_bytes ?? null,
+    can_clean: r.can_clean ?? true,
+    extra: r.extra ?? null,
+  });
+  return c.json({
+    db_orphans: (report.db_orphans ?? []).map(mapRecord as never),
+    file_orphans: (report.file_orphans ?? []).map(mapRecord as never),
+    sync_orphans: (report.sync_orphans ?? []).map(mapRecord as never),
+    total_count: report.total_count,
+    total_size_bytes: report.total_size_bytes,
+  });
 });
 
 // ---------------------------------------------------------------------------

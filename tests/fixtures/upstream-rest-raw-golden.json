@@ -158,7 +158,7 @@
    "path": "/api/v1/ledgers/L1/members",
    "status": 200,
    "content_type": "application/json",
-   "body": "[{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"role\":\"owner\",\"joined_at\":\"2026-05-01T00:00:00+00:00\",\"invited_by_user_id\":null,\"is_self\":true,\"avatar_url\":null,\"avatar_version\":0}]"
+   "body": "[{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"role\":\"owner\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":null,\"is_self\":true,\"avatar_url\":null,\"avatar_version\":0}]"
   },
   {
    "name": "member_stats_all",
@@ -183,6 +183,14 @@
    "status": 200,
    "content_type": "application/json",
    "body": "{\"changes\":[{\"change_id\":1,\"ledger_id\":\"L1\",\"entity_type\":\"transaction\",\"entity_sync_id\":\"t1\",\"action\":\"upsert\",\"payload\":{\"syncId\":\"t1\",\"type\":\"expense\",\"amount\":38.0,\"happenedAt\":\"2026-05-02T03:30:00Z\",\"note\":\"星巴克\",\"excludeFromStats\":false,\"excludeFromBudget\":false,\"categoryId\":\"c1\",\"categoryName\":\"餐饮\",\"categoryKind\":\"expense\",\"accountId\":\"a1\",\"accountName\":\"现金\",\"currencyCode\":\"CNY\",\"nativeAmount\":null,\"createdByUserId\":\"{UID}\",\"updatedByUserId\":\"{UID}\"},\"updated_at\":\"{TIME}\",\"updated_by_device_id\":null,\"scope\":\"ledger\"}],\"server_cursor\":1,\"has_more\":false}"
+  },
+  {
+   "name": "sync_full",
+   "method": "GET",
+   "path": "/api/v1/sync/full?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"snapshot\":{\"change_id\":1,\"ledger_id\":\"L1\",\"entity_type\":\"ledger_snapshot\",\"entity_sync_id\":\"L1\",\"action\":\"upsert\",\"payload\":{\"content\":\"{\\\"ledgerSyncId\\\": \\\"L1\\\", \\\"ledgerName\\\": \\\"主账本\\\", \\\"currency\\\": \\\"CNY\\\", \\\"monthStartDay\\\": 1, \\\"count\\\": 7, \\\"items\\\": [{\\\"syncId\\\": \\\"t7\\\", \\\"type\\\": \\\"expense\\\", \\\"amount\\\": 30.0, \\\"happenedAt\\\": \\\"2026-05-14T02:30:00+00:00\\\", \\\"excludeFromStats\\\": false, \\\"excludeFromBudget\\\": false, \\\"categoryId\\\": \\\"c1\\\", \\\"categoryName\\\": \\\"餐饮\\\", \\\"categoryKind\\\": \\\"expense\\\", \\\"accountId\\\": \\\"a1\\\", \\\"accountName\\\": \\\"现金\\\", \\\"tags\\\": \\\"出差,客户\\\", \\\"txIndex\\\": 6, \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"CNY\\\"}, {\\\"syncId\\\": \\\"t6\\\", \\\"type\\\": \\\"expense\\\", \\\"amount\\\": 7.5, \\\"happenedAt\\\": \\\"2026-05-13T02:30:00+00:00\\\", \\\"excludeFromStats\\\": false, \\\"excludeFromBudget\\\": false, \\\"accountId\\\": \\\"a1\\\", \\\"accountName\\\": \\\"现金\\\", \\\"txIndex\\\": 5, \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"USD\\\", \\\"nativeAmount\\\": 1.03}, {\\\"syncId\\\": \\\"t5\\\", \\\"type\\\": \\\"expense\\\", \\\"amount\\\": 20.0, \\\"happenedAt\\\": \\\"2026-05-12T02:30:00+00:00\\\", \\\"excludeFromStats\\\": false, \\\"excludeFromBudget\\\": true, \\\"categoryId\\\": \\\"c1\\\", \\\"categoryName\\\": \\\"餐饮\\\", \\\"categoryKind\\\": \\\"expense\\\", \\\"accountId\\\": \\\"a1\\\", \\\"accountName\\\": \\\"现金\\\", \\\"txIndex\\\": 4, \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"CNY\\\"}, {\\\"syncId\\\": \\\"t4\\\", \\\"type\\\": \\\"expense\\\", \\\"amount\\\": 100.0, \\\"happenedAt\\\": \\\"2026-05-11T02:30:00+00:00\\\", \\\"excludeFromStats\\\": true, \\\"excludeFromBudget\\\": false, \\\"categoryId\\\": \\\"c1\\\", \\\"categoryName\\\": \\\"餐饮\\\", \\\"categoryKind\\\": \\\"expense\\\", \\\"accountId\\\": \\\"a1\\\", \\\"accountName\\\": \\\"现金\\\", \\\"txIndex\\\": 3, \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"CNY\\\"}, {\\\"syncId\\\": \\\"t3\\\", \\\"type\\\": \\\"income\\\", \\\"amount\\\": 8000.0, \\\"happenedAt\\\": \\\"2026-05-10T02:30:00+00:00\\\", \\\"excludeFromStats\\\": false, \\\"excludeFromBudget\\\": false, \\\"categoryId\\\": \\\"c2\\\", \\\"categoryName\\\": \\\"工资\\\", \\\"categoryKind\\\": \\\"income\\\", \\\"accountId\\\": \\\"a2\\\", \\\"accountName\\\": \\\"招行\\\", \\\"txIndex\\\": 2, \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"CNY\\\"}, {\\\"syncId\\\": \\\"t2\\\", \\\"type\\\": \\\"expense\\\", \\\"amount\\\": 12.5, \\\"happenedAt\\\": \\\"2026-05-02T03:30:00+00:00\\\", \\\"excludeFromStats\\\": false, \\\"excludeFromBudget\\\": false, \\\"note\\\": \\\"同秒第二笔\\\", \\\"categoryId\\\": \\\"c1\\\", \\\"categoryName\\\": \\\"餐饮\\\", \\\"categoryKind\\\": \\\"expense\\\", \\\"accountId\\\": \\\"a1\\\", \\\"accountName\\\": \\\"现金\\\", \\\"txIndex\\\": 1, \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"CNY\\\"}, {\\\"syncId\\\": \\\"t1\\\", \\\"type\\\": \\\"expense\\\", \\\"amount\\\": 38.0, \\\"happenedAt\\\": \\\"2026-05-02T03:30:00+00:00\\\", \\\"excludeFromStats\\\": false, \\\"excludeFromBudget\\\": false, \\\"note\\\": \\\"星巴克\\\", \\\"categoryId\\\": \\\"c1\\\", \\\"categoryName\\\": \\\"餐饮\\\", \\\"categoryKind\\\": \\\"expense\\\", \\\"accountId\\\": \\\"a1\\\", \\\"accountName\\\": \\\"现金\\\", \\\"attachments\\\": [{\\\"fileName\\\": \\\"receipt.jpg\\\", \\\"originalName\\\": \\\"receipt.jpg\\\"}], \\\"createdByUserId\\\": \\\"{UID}\\\", \\\"currencyCode\\\": \\\"CNY\\\"}], \\\"accounts\\\": [{\\\"syncId\\\": \\\"a1\\\", \\\"name\\\": \\\"现金\\\", \\\"type\\\": \\\"cash\\\", \\\"currency\\\": \\\"CNY\\\", \\\"initialBalance\\\": 100.0, \\\"creditLimit\\\": 500.0, \\\"hidden\\\": false, \\\"excludeFromTotal\\\": false}, {\\\"syncId\\\": \\\"a2\\\", \\\"name\\\": \\\"招行\\\", \\\"type\\\": \\\"bank\\\", \\\"currency\\\": \\\"CNY\\\", \\\"initialBalance\\\": 0.0, \\\"creditLimit\\\": 2000.0, \\\"hidden\\\": false, \\\"excludeFromTotal\\\": false}], \\\"categories\\\": [{\\\"syncId\\\": \\\"c1\\\", \\\"name\\\": \\\"餐饮\\\", \\\"kind\\\": \\\"expense\\\", \\\"sortOrder\\\": 1, \\\"icon\\\": \\\"🍜\\\"}, {\\\"syncId\\\": \\\"c2\\\", \\\"name\\\": \\\"工资\\\", \\\"kind\\\": \\\"income\\\", \\\"sortOrder\\\": 2}], \\\"tags\\\": [{\\\"syncId\\\": \\\"g1\\\", \\\"name\\\": \\\"出差\\\", \\\"color\\\": \\\"#00bcf2\\\"}, {\\\"syncId\\\": \\\"g2\\\", \\\"name\\\": \\\"客户\\\", \\\"color\\\": \\\"#ff9800\\\"}], \\\"budgets\\\": [{\\\"syncId\\\": \\\"b1\\\", \\\"ledgerSyncId\\\": \\\"L1\\\", \\\"type\\\": \\\"total\\\", \\\"amount\\\": 500.0, \\\"period\\\": \\\"monthly\\\", \\\"startDay\\\": 1, \\\"enabled\\\": true}, {\\\"syncId\\\": \\\"b2\\\", \\\"ledgerSyncId\\\": \\\"L1\\\", \\\"type\\\": \\\"category\\\", \\\"categoryId\\\": \\\"c1\\\", \\\"amount\\\": 100.0, \\\"period\\\": \\\"monthly\\\", \\\"startDay\\\": 1, \\\"enabled\\\": true}]}\",\"metadata\":{\"source\":\"lazy_rebuild\"}},\"updated_at\":\"{TIME}\",\"updated_by_device_id\":null,\"scope\":\"ledger\"},\"latest_cursor\":1}"
   },
   {
    "name": "sync_ledgers",
@@ -210,6 +218,840 @@
    "body": "[{\"sync_id\":\"t2\",\"revision\":1,\"transaction\":{\"syncId\":\"t2\",\"type\":\"expense\",\"amount\":12.5,\"happenedAt\":\"2026-05-02T03:30:00+00:00\",\"note\":\"同秒第二笔\",\"categoryId\":\"c1\",\"categoryName\":\"餐饮\",\"categoryKind\":\"expense\",\"accountId\":\"a1\",\"accountName\":\"现金\",\"txIndex\":1,\"createdByUserId\":\"{UID}\",\"excludeFromStats\":false,\"excludeFromBudget\":false,\"currencyCode\":\"CNY\"}}]",
    "request_body": "{\"target_ledger_id\": \"L2\", \"transaction_ids\": [\"t2\"]}",
    "auth": "app"
+  },
+  {
+   "name": "ledger_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L9X\",\"base_change_id\":0,\"new_change_id\":2,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"L9X\"}",
+   "request_body": "{\"ledger_id\": \"L9X\", \"ledger_name\": \"新账本\", \"currency\": \"CNY\", \"month_start_day\": 1}"
+  },
+  {
+   "name": "ledger_meta_update",
+   "method": "PATCH",
+   "path": "/api/v1/write/ledgers/L9X/meta",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L9X\",\"base_change_id\":0,\"new_change_id\":3,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"L9X\"}",
+   "request_body": "{\"base_change_id\": 0, \"ledger_name\": \"新账本改名\", \"currency\": \"USD\", \"month_start_day\": 5}"
+  },
+  {
+   "name": "account_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/accounts",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":4,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"name\": \"新账户\", \"account_type\": \"bank\", \"currency\": \"CNY\", \"initial_balance\": 50.0, \"credit_limit\": 1000.0, \"billing_day\": 10, \"payment_due_day\": 20, \"billing_day_rule\": \"next_cycle\", \"bank_name\": \"招行\", \"card_last_four\": \"1234\", \"hidden\": false, \"exclude_from_total\": false}",
+   "capture": {
+    "last_account": "entity_id"
+   }
+  },
+  {
+   "name": "account_update",
+   "method": "PATCH",
+   "path": "/api/v1/write/ledgers/L1/accounts/{last_account}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":5,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"name\": \"新账户改名\", \"note\": \"备注\", \"initial_balance\": 75.0}"
+  },
+  {
+   "name": "account_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/ledgers/L1/accounts/{last_account}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":6,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0}"
+  },
+  {
+   "name": "transaction_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/transactions",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":7,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"tx_type\": \"expense\", \"amount\": 25.5, \"happened_at\": \"2026-05-16T12:00:00Z\", \"note\": \"新增交易\", \"category_name\": \"餐饮\", \"category_kind\": \"expense\", \"account_name\": \"现金\", \"tags\": [\"出差\"], \"exclude_from_stats\": false, \"exclude_from_budget\": false}",
+   "capture": {
+    "last_tx": "entity_id"
+   }
+  },
+  {
+   "name": "transaction_update",
+   "method": "PATCH",
+   "path": "/api/v1/write/ledgers/L1/transactions/{last_tx}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":8,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"amount\": 30.0, \"note\": \"改后\"}"
+  },
+  {
+   "name": "transaction_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/ledgers/L1/transactions/{last_tx}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":9,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0}"
+  },
+  {
+   "name": "batch_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/transactions/batch",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":11,\"server_timestamp\":\"{TIME}\",\"created_sync_ids\":[\"{SYNC_ID}\",\"{SYNC_ID}\"],\"attachment_id\":null}",
+   "request_body": "{\"base_change_id\": 0, \"transactions\": [{\"tx_type\": \"expense\", \"amount\": 12.0, \"happened_at\": \"2026-05-17T12:00:00Z\"}, {\"tx_type\": \"income\", \"amount\": 20.0, \"happened_at\": \"2026-05-18T12:00:00Z\"}], \"auto_ai_tag\": false}",
+   "capture": {
+    "batch_tx": "created_sync_ids.0"
+   }
+  },
+  {
+   "name": "batch_delete",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/transactions/batch/delete",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":12,\"server_timestamp\":\"{TIME}\",\"deleted_tx_ids\":[\"{SYNC_ID}\"],\"failed\":[]}",
+   "request_body": "{\"base_change_id\": 0, \"tx_ids\": [\"{batch_tx}\"]}"
+  },
+  {
+   "name": "category_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/categories",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":13,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"name\": \"新分类\", \"kind\": \"expense\", \"level\": 1, \"sort_order\": 5, \"icon\": \"☕\"}",
+   "capture": {
+    "last_category": "entity_id"
+   }
+  },
+  {
+   "name": "category_update",
+   "method": "PATCH",
+   "path": "/api/v1/write/ledgers/L1/categories/{last_category}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":14,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"name\": \"新分类改名\", \"sort_order\": 6}"
+  },
+  {
+   "name": "category_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/ledgers/L1/categories/{last_category}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":15,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0}"
+  },
+  {
+   "name": "tag_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/tags",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":16,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"name\": \"新标签\", \"color\": \"#112233\"}",
+   "capture": {
+    "last_tag": "entity_id"
+   }
+  },
+  {
+   "name": "tag_update",
+   "method": "PATCH",
+   "path": "/api/v1/write/ledgers/L1/tags/{last_tag}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":17,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"name\": \"新标签改名\", \"color\": \"#445566\"}"
+  },
+  {
+   "name": "tag_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/ledgers/L1/tags/{last_tag}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":18,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0}"
+  },
+  {
+   "name": "budget_create",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/budgets",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":19,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"type\": \"category\", \"category_id\": \"c2\", \"amount\": 300.0, \"period\": \"monthly\", \"start_day\": 1, \"enabled\": true}",
+   "capture": {
+    "last_budget": "entity_id"
+   }
+  },
+  {
+   "name": "budget_update",
+   "method": "PATCH",
+   "path": "/api/v1/write/ledgers/L1/budgets/{last_budget}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":20,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0, \"amount\": 400.0}"
+  },
+  {
+   "name": "budget_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/ledgers/L1/budgets/{last_budget}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"base_change_id\":0,\"new_change_id\":21,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"{SYNC_ID}\"}",
+   "request_body": "{\"base_change_id\": 0}"
+  },
+  {
+   "name": "fx_override_put",
+   "method": "PUT",
+   "path": "/api/v1/write/exchange-rate-overrides",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"sync_id\":\"rate-{UUID}\",\"base_currency\":\"CNY\",\"quote_currency\":\"USD\",\"rate\":\"0.14\"}",
+   "request_body": "{\"base_currency\": \"CNY\", \"quote_currency\": \"USD\", \"rate\": \"0.14\"}"
+  },
+  {
+   "name": "fx_override_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/exchange-rate-overrides?base_currency=CNY&quote_currency=USD",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"sync_id\":\"rate-{UUID}\",\"base_currency\":\"CNY\",\"quote_currency\":\"USD\",\"rate\":null}"
+  },
+  {
+   "name": "profile_me",
+   "method": "GET",
+   "path": "/api/v1/profile/me",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0,\"income_is_red\":null,\"theme_primary_color\":null,\"appearance\":null,\"ai_config\":null,\"primary_currency\":null}"
+  },
+  {
+   "name": "profile_mcp_calls",
+   "method": "GET",
+   "path": "/api/v1/profile/mcp-calls",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"total\":0,\"items\":[]}"
+  },
+  {
+   "name": "profile_patch",
+   "method": "PATCH",
+   "path": "/api/v1/profile/me",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":\"测试用户\",\"avatar_url\":null,\"avatar_version\":0,\"income_is_red\":true,\"theme_primary_color\":null,\"appearance\":null,\"ai_config\":null,\"primary_currency\":\"CNY\"}",
+   "request_body": "{\"display_name\": \"测试用户\", \"income_is_red\": true, \"primary_currency\": \"CNY\"}"
+  },
+  {
+   "name": "pat_create",
+   "method": "POST",
+   "path": "/api/v1/profile/pats",
+   "status": 201,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"name\":\"ci-pat\",\"token\":\"{TOKEN}\",\"prefix\":\"{TOKEN}\",\"scopes\":[\"mcp:read\"],\"expires_at\":\"{TIME}\",\"created_at\":\"{TIME}\"}",
+   "request_body": "{\"name\": \"ci-pat\", \"scopes\": [\"mcp:read\"], \"expires_in_days\": 30}",
+   "capture": {
+    "last_pat": "id"
+   }
+  },
+  {
+   "name": "pats_list",
+   "method": "GET",
+   "path": "/api/v1/profile/pats",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"{UUID}\",\"name\":\"ci-pat\",\"prefix\":\"{TOKEN}\",\"scopes\":[\"mcp:read\"],\"expires_at\":\"{TIME}\",\"last_used_at\":null,\"last_used_ip\":null,\"created_at\":\"{TIME}\",\"revoked_at\":null}]"
+  },
+  {
+   "name": "pat_update",
+   "method": "PATCH",
+   "path": "/api/v1/profile/pats/{last_pat}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"name\":\"ci-pat-renamed\",\"prefix\":\"{TOKEN}\",\"scopes\":[\"mcp:read\"],\"expires_at\":\"{TIME}\",\"last_used_at\":null,\"last_used_ip\":null,\"created_at\":\"{TIME}\",\"revoked_at\":null}",
+   "request_body": "{\"name\": \"ci-pat-renamed\"}"
+  },
+  {
+   "name": "pat_delete",
+   "method": "DELETE",
+   "path": "/api/v1/profile/pats/{last_pat}",
+   "status": 204,
+   "content_type": "application/json",
+   "body": ""
+  },
+  {
+   "name": "notifications_list",
+   "method": "GET",
+   "path": "/api/v1/notifications",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "notifications_read",
+   "method": "POST",
+   "path": "/api/v1/notifications/read",
+   "status": 204,
+   "content_type": "application/json",
+   "body": "",
+   "request_body": "{\"ids\": [\"nope\"]}"
+  },
+  {
+   "name": "attachment_batch_exists",
+   "method": "POST",
+   "path": "/api/v1/attachments/batch-exists",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"exists\":false,\"file_id\":null,\"size\":null,\"mime_type\":null}]}",
+   "request_body": "{\"ledger_id\": \"L1\", \"sha256_list\": [\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}"
+  },
+  {
+   "name": "attachment_upload",
+   "method": "POST",
+   "path": "/api/v1/attachments/upload",
+   "status": 422,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"VALIDATION_ERROR\",\"message\":\"Request validation failed\",\"request_id\":\"{RID}\"},\"detail\":\"Request validation failed\",\"validation\":[{\"type\":\"missing\",\"loc\":[\"body\",\"file\"],\"msg\":\"Field required\",\"input\":null}]}",
+   "multipart": {
+    "fields": {
+     "ledger_id": "L1"
+    },
+    "file": {
+     "field": "image",
+     "name": "receipt.png",
+     "mime": "image/png",
+     "content_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    }
+   },
+   "capture": {
+    "upload_file_id": "file_id",
+    "uploaded_sha": "sha256"
+   }
+  },
+  {
+   "name": "attachment_batch_exists_after",
+   "method": "POST",
+   "path": "/api/v1/attachments/batch-exists",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"sha256\":\"{uploaded_sha}\",\"exists\":false,\"file_id\":null,\"size\":null,\"mime_type\":null}]}",
+   "request_body": "{\"ledger_id\": \"L1\", \"sha256_list\": [\"{uploaded_sha}\"]}"
+  },
+  {
+   "name": "import_upload",
+   "method": "POST",
+   "path": "/api/v1/import/upload",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"import_token\":\"{IMPORT_TOKEN}\",\"expires_at\":\"{TIME}\",\"source_format\":\"beecount\",\"headers\":[\"Type\",\"Category\",\"Subcategory\",\"Amount\",\"Account\",\"From Account\",\"To Account\",\"Note\",\"Time\",\"Tags\",\"Attachments\"],\"suggested_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"current_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"target_ledger_id\":\"L1\",\"dedup_strategy\":\"skip_duplicates\",\"auto_tag_names\":[],\"stats\":{\"total_rows\":3,\"time_range_start\":\"2024-05-01T12:30:00+00:00\",\"time_range_end\":\"2024-05-05T18:00:00+00:00\",\"total_signed_amount\":\"7937.00\",\"by_type\":{\"expense_count\":2,\"expense_total\":\"63.00\",\"income_count\":1,\"income_total\":\"8000.00\",\"transfer_count\":0},\"accounts\":{\"new_names\":[\"微信\"],\"matched_names\":[\"招行\"]},\"categories\":{\"new_names\":[\"Coffee\",\"Food\",\"Lunch\",\"Salary\"],\"matched_names\":[]},\"tags\":{\"new_names\":[],\"matched_names\":[]},\"skipped_dedup\":0,\"parse_errors\":[],\"parse_errors_total\":0,\"parse_warnings\":[],\"parse_warnings_total\":0},\"sample_rows\":[{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Lunch\",\"Amount\":\"35.00\",\"Account\":\"招行\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"星巴克\",\"Time\":\"2024-05-01 12:30:00\",\"Tags\":\"\",\"Attachments\":\"\"},{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Coffee\",\"Amount\":\"28.00\",\"Account\":\"微信\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"瑞幸\",\"Time\":\"2024-05-02 09:15:00\",\"Tags\":\"\",\"Attachments\":\"\"},{\"Type\":\"Income\",\"Category\":\"Salary\",\"Subcategory\":\"\",\"Amount\":\"8000.00\",\"Account\":\"招行\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"5月工资\",\"Time\":\"2024-05-05 18:00:00\",\"Tags\":\"\",\"Attachments\":\"\"}],\"sample_transactions\":[{\"tx_type\":\"expense\",\"amount\":\"35.00\",\"happened_at\":\"2024-05-01T12:30:00+00:00\",\"note\":\"星巴克\",\"category_name\":\"Lunch\",\"parent_category_name\":\"Food\",\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":2},{\"tx_type\":\"expense\",\"amount\":\"28.00\",\"happened_at\":\"2024-05-02T09:15:00+00:00\",\"note\":\"瑞幸\",\"category_name\":\"Coffee\",\"parent_category_name\":\"Food\",\"account_name\":\"微信\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":3},{\"tx_type\":\"income\",\"amount\":\"8000.00\",\"happened_at\":\"2024-05-05T18:00:00+00:00\",\"note\":\"5月工资\",\"category_name\":\"Salary\",\"parent_category_name\":null,\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":4}]}",
+   "multipart": {
+    "fields": {
+     "target_ledger_id": "L1"
+    },
+    "file": {
+     "name": "test.csv",
+     "mime": "text/csv",
+     "content_base64": "VHlwZSxDYXRlZ29yeSxTdWJjYXRlZ29yeSxBbW91bnQsQWNjb3VudCxGcm9tIEFjY291bnQsVG8gQWNjb3VudCxOb3RlLFRpbWUsVGFncyxBdHRhY2htZW50cwpFeHBlbnNlLEZvb2QsTHVuY2gsMzUuMDAs5oub6KGMLCws5pif5be05YWLLDIwMjQtMDUtMDEgMTI6MzA6MDAsLApFeHBlbnNlLEZvb2QsQ29mZmVlLDI4LjAwLOW+ruS/oSwsLOeRnuW5uCwyMDI0LTA1LTAyIDA5OjE1OjAwLCwKSW5jb21lLFNhbGFyeSwsODAwMC4wMCzmi5vooYwsLCw15pyI5bel6LWELDIwMjQtMDUtMDUgMTg6MDA6MDAsLAo="
+    }
+   },
+   "capture": {
+    "import_token": "import_token"
+   }
+  },
+  {
+   "name": "import_preview",
+   "method": "POST",
+   "path": "/api/v1/import/{import_token}/preview",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"import_token\":\"{IMPORT_TOKEN}\",\"expires_at\":\"{TIME}\",\"source_format\":\"beecount\",\"headers\":[\"Type\",\"Category\",\"Subcategory\",\"Amount\",\"Account\",\"From Account\",\"To Account\",\"Note\",\"Time\",\"Tags\",\"Attachments\"],\"suggested_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"current_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"target_ledger_id\":\"L1\",\"dedup_strategy\":\"skip_duplicates\",\"auto_tag_names\":[],\"stats\":{\"total_rows\":3,\"time_range_start\":\"2024-05-01T12:30:00+00:00\",\"time_range_end\":\"2024-05-05T18:00:00+00:00\",\"total_signed_amount\":\"7937.00\",\"by_type\":{\"expense_count\":2,\"expense_total\":\"63.00\",\"income_count\":1,\"income_total\":\"8000.00\",\"transfer_count\":0},\"accounts\":{\"new_names\":[\"微信\"],\"matched_names\":[\"招行\"]},\"categories\":{\"new_names\":[\"Coffee\",\"Food\",\"Lunch\",\"Salary\"],\"matched_names\":[]},\"tags\":{\"new_names\":[],\"matched_names\":[]},\"skipped_dedup\":0,\"parse_errors\":[],\"parse_errors_total\":0,\"parse_warnings\":[],\"parse_warnings_total\":0},\"sample_rows\":[{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Lunch\",\"Amount\":\"35.00\",\"Account\":\"招行\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"星巴克\",\"Time\":\"2024-05-01 12:30:00\",\"Tags\":\"\",\"Attachments\":\"\"},{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Coffee\",\"Amount\":\"28.00\",\"Account\":\"微信\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"瑞幸\",\"Time\":\"2024-05-02 09:15:00\",\"Tags\":\"\",\"Attachments\":\"\"},{\"Type\":\"Income\",\"Category\":\"Salary\",\"Subcategory\":\"\",\"Amount\":\"8000.00\",\"Account\":\"招行\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"5月工资\",\"Time\":\"2024-05-05 18:00:00\",\"Tags\":\"\",\"Attachments\":\"\"}],\"sample_transactions\":[{\"tx_type\":\"expense\",\"amount\":\"35.00\",\"happened_at\":\"2024-05-01T12:30:00+00:00\",\"note\":\"星巴克\",\"category_name\":\"Lunch\",\"parent_category_name\":\"Food\",\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":2},{\"tx_type\":\"expense\",\"amount\":\"28.00\",\"happened_at\":\"2024-05-02T09:15:00+00:00\",\"note\":\"瑞幸\",\"category_name\":\"Coffee\",\"parent_category_name\":\"Food\",\"account_name\":\"微信\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":3},{\"tx_type\":\"income\",\"amount\":\"8000.00\",\"happened_at\":\"2024-05-05T18:00:00+00:00\",\"note\":\"5月工资\",\"category_name\":\"Salary\",\"parent_category_name\":null,\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":4}]}",
+   "request_body": "{\"target_ledger_id\": \"L1\"}"
+  },
+  {
+   "name": "import_delete",
+   "method": "DELETE",
+   "path": "/api/v1/import/{import_token}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"cancelled\":true}"
+  },
+  {
+   "name": "ledger_delete",
+   "method": "DELETE",
+   "path": "/api/v1/write/ledgers/L9X",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L9X\",\"base_change_id\":0,\"new_change_id\":24,\"server_timestamp\":\"{TIME}\",\"idempotency_replayed\":false,\"entity_id\":\"L9X\"}",
+   "request_body": "{\"base_change_id\": 0}"
+  },
+  {
+   "name": "admin_users",
+   "method": "GET",
+   "path": "/api/v1/admin/users",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"total\":1,\"items\":[{\"id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"is_admin\":true,\"is_enabled\":true,\"created_at\":\"{TIME}\",\"display_name\":\"测试用户\",\"avatar_url\":null,\"avatar_version\":0}]}"
+  },
+  {
+   "name": "admin_overview",
+   "method": "GET",
+   "path": "/api/v1/admin/overview",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"users_total\":1,\"users_enabled_total\":1,\"ledgers_total\":3,\"transactions_total\":8,\"accounts_total\":2,\"categories_total\":2,\"tags_total\":2}"
+  },
+  {
+   "name": "admin_devices",
+   "method": "GET",
+   "path": "/api/v1/admin/devices",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"total\":3,\"items\":[{\"id\":\"{UUID}\",\"name\":\"CI\",\"platform\":\"unknown\",\"app_version\":null,\"os_version\":null,\"device_model\":null,\"last_ip\":\"127.0.0.1\",\"created_at\":\"{TIME}\",\"last_seen_at\":\"{TIME}\",\"is_online\":true,\"user_id\":\"{UID}\",\"user_email\":\"rest-raw@example.com\"},{\"id\":\"{UUID}\",\"name\":\"Unknown Device\",\"platform\":\"unknown\",\"app_version\":null,\"os_version\":null,\"device_model\":null,\"last_ip\":\"127.0.0.1\",\"created_at\":\"{TIME}\",\"last_seen_at\":\"{TIME}\",\"is_online\":true,\"user_id\":\"{UID}\",\"user_email\":\"rest-raw@example.com\"},{\"id\":\"{UUID}\",\"name\":\"CI\",\"platform\":\"unknown\",\"app_version\":null,\"os_version\":null,\"device_model\":null,\"last_ip\":\"127.0.0.1\",\"created_at\":\"{TIME}\",\"last_seen_at\":\"{TIME}\",\"is_online\":true,\"user_id\":\"{UID}\",\"user_email\":\"rest-raw@example.com\"}]}"
+  },
+  {
+   "name": "admin_devices_online",
+   "method": "GET",
+   "path": "/api/v1/admin/devices/online",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"count\":3,\"devices\":[{\"id\":\"{UUID}\",\"name\":\"CI\",\"platform\":\"unknown\",\"lastSeenAt\":\"{TIME}\"},{\"id\":\"{UUID}\",\"name\":\"Unknown Device\",\"platform\":\"unknown\",\"lastSeenAt\":\"{TIME}\"},{\"id\":\"{UUID}\",\"name\":\"CI\",\"platform\":\"unknown\",\"lastSeenAt\":\"{TIME}\"}]}"
+  },
+  {
+   "name": "admin_health",
+   "method": "GET",
+   "path": "/api/v1/admin/health",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"status\":\"ok\",\"db\":\"connected\",\"online_ws_users\":0,\"time\":\"{TIME}\"}"
+  },
+  {
+   "name": "admin_data_cleanup_scan",
+   "method": "GET",
+   "path": "/api/v1/admin/data-cleanup/scan",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"db_orphans\":[],\"file_orphans\":[],\"sync_orphans\":[{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #7\",\"subtitle\":\"transaction · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"7\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":7,\"entity_type\":\"transaction\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #8\",\"subtitle\":\"transaction · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"8\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":8,\"entity_type\":\"transaction\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #10\",\"subtitle\":\"transaction · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"10\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":10,\"entity_type\":\"transaction\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #4\",\"subtitle\":\"account · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"4\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":4,\"entity_type\":\"account\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #5\",\"subtitle\":\"account · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"5\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":5,\"entity_type\":\"account\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #13\",\"subtitle\":\"category · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"13\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":13,\"entity_type\":\"category\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #14\",\"subtitle\":\"category · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"14\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":14,\"entity_type\":\"category\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #16\",\"subtitle\":\"tag · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"16\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":16,\"entity_type\":\"tag\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #17\",\"subtitle\":\"tag · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"17\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":17,\"entity_type\":\"tag\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #19\",\"subtitle\":\"budget · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"19\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":19,\"entity_type\":\"budget\"}},{\"type\":\"sync_change_missing_entity\",\"title\":\"SyncChange #20\",\"subtitle\":\"budget · upsert · 实体已删 {SYNC_ID}…\",\"user_id\":\"{UID}\",\"row_id\":\"20\",\"sync_id\":\"{SYNC_ID}\",\"file_path\":null,\"size_bytes\":null,\"can_clean\":true,\"extra\":{\"change_id\":20,\"entity_type\":\"budget\"}}],\"total_count\":11,\"total_size_bytes\":0}"
+  },
+  {
+   "name": "admin_sync_errors",
+   "method": "GET",
+   "path": "/api/v1/admin/sync/errors",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"count\":0,\"items\":[]}"
+  },
+  {
+   "name": "admin_backup_remotes",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/remotes",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "admin_backup_schedules",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/schedules",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "admin_backup_runs",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/runs",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "name": "admin_backup_restores",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/restores",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[]}"
+  },
+  {
+   "name": "admin_backups_artifacts",
+   "method": "GET",
+   "path": "/api/v1/admin/backups/artifacts",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "admin_debug_snapshot",
+   "method": "GET",
+   "path": "/api/v1/admin/debug/snapshot/L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"ledger_internal_id\":\"L1-i\",\"snapshot\":{\"exists\":false},\"recent_changes\":{\"count\":10,\"entity_type_distribution\":{\"budget\":3,\"transaction\":7},\"items\":[{\"change_id\":21,\"entity_type\":\"budget\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"delete\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":20,\"entity_type\":\"budget\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":19,\"entity_type\":\"budget\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":12,\"entity_type\":\"transaction\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"delete\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":11,\"entity_type\":\"transaction\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":10,\"entity_type\":\"transaction\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":9,\"entity_type\":\"transaction\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"delete\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":8,\"entity_type\":\"transaction\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":7,\"entity_type\":\"transaction\",\"entity_sync_id\":\"{SYNC_ID}\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":\"web-console\"},{\"change_id\":1,\"entity_type\":\"transaction\",\"entity_sync_id\":\"t1\",\"action\":\"upsert\",\"updated_at\":\"{TIME}\",\"updated_by_device_id\":null}]}}"
+  },
+  {
+   "name": "admin_user_create",
+   "method": "POST",
+   "path": "/api/v1/admin/users",
+   "status": 201,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"email\":\"admin-created@example.com\",\"is_admin\":false,\"is_enabled\":true,\"created_at\":\"{TIME}\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0}",
+   "request_body": "{\"email\": \"admin-created@example.com\", \"password\": \"password123\", \"is_admin\": false, \"is_enabled\": true}",
+   "capture": {
+    "admin_user_id": "id"
+   }
+  },
+  {
+   "name": "admin_user_patch",
+   "method": "PATCH",
+   "path": "/api/v1/admin/users/{admin_user_id}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"email\":\"admin-created@example.com\",\"is_admin\":false,\"is_enabled\":false,\"created_at\":\"{TIME}\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0}",
+   "request_body": "{\"is_enabled\": false}"
+  },
+  {
+   "name": "admin_user_password",
+   "method": "POST",
+   "path": "/api/v1/admin/users/{admin_user_id}/password",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"email\":\"admin-created@example.com\",\"is_admin\":false,\"is_enabled\":false,\"created_at\":\"{TIME}\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0}",
+   "request_body": "{\"admin_password\": \"password123\", \"new_password\": \"newpassword123\"}"
+  },
+  {
+   "name": "admin_user_delete",
+   "method": "DELETE",
+   "path": "/api/v1/admin/users/{admin_user_id}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"email\":\"admin-created@example.com\",\"is_admin\":false,\"is_enabled\":false,\"created_at\":\"{TIME}\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0}"
+  },
+  {
+   "name": "admin_data_cleanup_clean",
+   "method": "POST",
+   "path": "/api/v1/admin/data-cleanup/clean",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"success_count\":0,\"failures\":[]}",
+   "request_body": "{\"records\": []}"
+  },
+  {
+   "name": "user2_register",
+   "method": "POST",
+   "path": "/api/v1/auth/register",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"user\":{\"id\":\"{UUID}\",\"email\":\"member@example.com\",\"is_admin\":false},\"access_token\":\"{JWT}\",\"refresh_token\":\"{JWT}\",\"expires_in\":3600,\"device_id\":\"{UUID}\",\"scopes\":[\"web_read\",\"web_write\",\"ops_write\"]}",
+   "request_body": "{\"email\": \"member@example.com\", \"password\": \"password123\", \"client_type\": \"web\", \"device_name\": \"CI\"}",
+   "capture": {
+    "user2_id": "user.id",
+    "user2_token": "access_token",
+    "user2_device_id": "device_id"
+   }
+  },
+  {
+   "name": "invite_create",
+   "method": "POST",
+   "path": "/api/v1/ledgers/L1/invites",
+   "status": 201,
+   "content_type": "application/json",
+   "body": "{\"code\":\"{INVITE_CODE}\",\"formatted_code\":\"{FORMATTED_CODE}\",\"target_role\":\"editor\",\"expires_at\":\"{TIME}\",\"share_url\":\"{SHARE_URL}\",\"created_at\":\"{TIME}\"}",
+   "request_body": "{\"role\": \"editor\", \"expires_in_hours\": 24}",
+   "capture": {
+    "invite_code": "code"
+   }
+  },
+  {
+   "name": "invite_preview",
+   "method": "POST",
+   "path": "/api/v1/invites/{invite_code}/preview",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"code\":\"{INVITE_CODE}\",\"ledger_external_id\":\"L1\",\"ledger_name\":\"主账本\",\"ledger_currency\":\"CNY\",\"invited_by_display\":\"测试用户\",\"target_role\":\"editor\",\"expires_at\":\"{TIME}\"}"
+  },
+  {
+   "name": "invite_accept",
+   "method": "POST",
+   "path": "/api/v1/invites/{invite_code}/accept",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_external_id\":\"L1\",\"ledger_name\":\"主账本\",\"ledger_currency\":\"CNY\",\"role\":\"editor\",\"member_count\":2}",
+   "auth_var": "user2_token"
+  },
+  {
+   "name": "invites_after_accept",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/invites",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "invite_create2",
+   "method": "POST",
+   "path": "/api/v1/ledgers/L1/invites",
+   "status": 201,
+   "content_type": "application/json",
+   "body": "{\"code\":\"{INVITE_CODE}\",\"formatted_code\":\"{FORMATTED_CODE}\",\"target_role\":\"editor\",\"expires_at\":\"{TIME}\",\"share_url\":\"{SHARE_URL}\",\"created_at\":\"{TIME}\"}",
+   "request_body": "{\"role\": \"editor\", \"expires_in_hours\": 24}",
+   "capture": {
+    "invite_code2": "code"
+   }
+  },
+  {
+   "name": "invites_with_active",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/invites",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"code\":\"{INVITE_CODE}\",\"formatted_code\":\"{FORMATTED_CODE}\",\"target_role\":\"editor\",\"expires_at\":\"{TIME}\",\"created_at\":\"{TIME}\",\"invited_by_user_id\":\"{UID}\",\"share_url\":\"{SHARE_URL}\"}]"
+  },
+  {
+   "name": "invite_revoke",
+   "method": "DELETE",
+   "path": "/api/v1/ledgers/L1/invites/{invite_code2}",
+   "status": 204,
+   "content_type": "application/json",
+   "body": ""
+  },
+  {
+   "name": "members_after_accept",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/members",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":\"测试用户\",\"role\":\"owner\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":null,\"is_self\":true,\"avatar_url\":null,\"avatar_version\":0},{\"user_id\":\"{UUID}\",\"email\":\"member@example.com\",\"display_name\":null,\"role\":\"editor\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":\"{UID}\",\"is_self\":false,\"avatar_url\":null,\"avatar_version\":0}]"
+  },
+  {
+   "name": "member_role_update",
+   "method": "PATCH",
+   "path": "/api/v1/ledgers/L1/members/{user2_id}",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"user_id\":\"{UUID}\",\"email\":\"member@example.com\",\"display_name\":null,\"role\":\"editor\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":\"{UID}\",\"is_self\":false,\"avatar_url\":null,\"avatar_version\":0}",
+   "request_body": "{\"role\": \"editor\"}"
+  },
+  {
+   "name": "transfer_ownership",
+   "method": "POST",
+   "path": "/api/v1/ledgers/L1/transfer",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":\"测试用户\",\"role\":\"editor\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":null,\"is_self\":true,\"avatar_url\":null,\"avatar_version\":0},{\"user_id\":\"{UUID}\",\"email\":\"member@example.com\",\"display_name\":null,\"role\":\"owner\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":\"{UID}\",\"is_self\":false,\"avatar_url\":null,\"avatar_version\":0}]",
+   "request_body": "{\"new_owner_user_id\": \"{user2_id}\"}"
+  },
+  {
+   "name": "member_self_leave",
+   "method": "DELETE",
+   "path": "/api/v1/ledgers/L1/members/{UID}",
+   "status": 204,
+   "content_type": "application/json",
+   "body": ""
+  },
+  {
+   "name": "members_after_leave",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/members",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"user_id\":\"{UUID}\",\"email\":\"member@example.com\",\"display_name\":null,\"role\":\"owner\",\"joined_at\":\"{TIME}\",\"invited_by_user_id\":\"{UID}\",\"is_self\":true,\"avatar_url\":null,\"avatar_version\":0}]",
+   "auth_var": "user2_token"
+  },
+  {
+   "name": "devices_list",
+   "method": "GET",
+   "path": "/api/v1/devices",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"{UUID}\",\"name\":\"CI\",\"platform\":\"unknown\",\"app_version\":null,\"os_version\":null,\"device_model\":null,\"last_ip\":\"127.0.0.1\",\"last_seen_at\":\"{TIME}\",\"created_at\":\"{TIME}\",\"session_count\":2},{\"id\":\"{UUID}\",\"name\":\"Unknown Device\",\"platform\":\"unknown\",\"app_version\":null,\"os_version\":null,\"device_model\":null,\"last_ip\":\"127.0.0.1\",\"last_seen_at\":\"{TIME}\",\"created_at\":\"{TIME}\",\"session_count\":1}]"
+  },
+  {
+   "name": "device_sync_health",
+   "method": "GET",
+   "path": "/api/v1/devices/{user2_device_id}/sync-health",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"device_id\":\"{UUID}\",\"device_name\":\"CI\",\"failures\":[]}",
+   "auth_var": "user2_token"
+  },
+  {
+   "name": "device_revoke",
+   "method": "POST",
+   "path": "/api/v1/devices/{user2_device_id}/revoke",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ok\":true,\"device_id\":\"{UUID}\"}",
+   "auth_var": "user2_token"
+  },
+  {
+   "name": "healthz",
+   "method": "GET",
+   "path": "/healthz",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"status\":\"ok\"}"
+  },
+  {
+   "name": "ready",
+   "method": "GET",
+   "path": "/ready",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"status\":\"ready\"}"
+  },
+  {
+   "name": "web_config",
+   "method": "GET",
+   "path": "/api/v1/web-config",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"project_partnerships_enabled\":true}"
+  },
+  {
+   "name": "auth_login",
+   "method": "POST",
+   "path": "/api/v1/auth/login",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"requires_2fa\":false,\"user\":{\"id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"is_admin\":true},\"access_token\":\"{JWT}\",\"refresh_token\":\"{JWT}\",\"expires_in\":3600,\"device_id\":\"{UUID}\",\"scopes\":[\"web_read\",\"web_write\",\"ops_write\"],\"challenge_token\":null,\"available_methods\":[]}",
+   "request_body": "{\"email\": \"rest-raw@example.com\", \"password\": \"password123\", \"client_type\": \"web\", \"device_name\": \"CI2\"}",
+   "capture": {
+    "login_token": "access_token",
+    "login_refresh": "refresh_token"
+   }
+  },
+  {
+   "name": "auth_refresh",
+   "method": "POST",
+   "path": "/api/v1/auth/refresh",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"user\":{\"id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"is_admin\":true},\"access_token\":\"{JWT}\",\"refresh_token\":\"{JWT}\",\"expires_in\":3600,\"device_id\":\"{UUID}\",\"scopes\":[\"web_read\",\"web_write\",\"ops_write\"]}",
+   "request_body": "{\"refresh_token\": \"{login_refresh}\"}",
+   "capture": {
+    "refresh2": "refresh_token"
+   }
+  },
+  {
+   "name": "auth_logout",
+   "method": "POST",
+   "path": "/api/v1/auth/logout",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ok\":true}",
+   "request_body": "{\"refresh_token\": \"{refresh2}\"}",
+   "auth_var": "login_token"
+  },
+  {
+   "name": "ai_parse_text",
+   "method": "POST",
+   "path": "/api/v1/ai/parse-tx-text",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"tx_drafts\":[{\"type\":\"expense\",\"amount\":38.0,\"currency\":\"CNY\",\"happened_at\":\"2026-05-20\",\"category_name\":\"餐饮\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"note\":\"午饭\",\"tags\":[\"出差\"],\"confidence\":\"high\"}]}",
+   "request_body": "{\"text\": \"午饭38元\", \"ledger_id\": \"L1\", \"locale\": \"zh\"}"
+  },
+  {
+   "name": "ai_parse_image",
+   "method": "POST",
+   "path": "/api/v1/ai/parse-tx-image",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"tx_drafts\":[{\"type\":\"expense\",\"amount\":38.0,\"currency\":\"CNY\",\"happened_at\":\"2026-05-20\",\"category_name\":\"餐饮\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"note\":\"午饭\",\"tags\":[\"出差\"],\"confidence\":\"high\"}],\"image_id\":\"{IMAGE_ID}\"}",
+   "multipart": {
+    "fields": {
+     "ledger_id": "L1",
+     "locale": "zh"
+    },
+    "file": {
+     "field": "image",
+     "name": "receipt.png",
+     "mime": "image/png",
+     "content_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    }
+   }
+  },
+  {
+   "name": "twofa_status_before",
+   "method": "GET",
+   "path": "/api/v1/auth/2fa/status",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"enabled\":false,\"enabled_at\":null}"
+  },
+  {
+   "name": "twofa_setup",
+   "method": "POST",
+   "path": "/api/v1/auth/2fa/setup",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"secret\":\"{TOTP_SECRET}\",\"qr_code_uri\":\"{QR_CODE_URI}\",\"expires_in\":300}",
+   "capture": {
+    "twofa_secret": "secret"
+   }
+  },
+  {
+   "name": "twofa_confirm",
+   "method": "POST",
+   "path": "/api/v1/auth/2fa/confirm",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"enabled\":true,\"recovery_codes\":[\"{RECOVERY_CODE}\"]}",
+   "request_body": "{\"code\": \"{twofa_totp}\"}"
+  },
+  {
+   "name": "twofa_status_after",
+   "method": "GET",
+   "path": "/api/v1/auth/2fa/status",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"enabled\":true,\"enabled_at\":\"{TIME}\"}"
+  },
+  {
+   "name": "twofa_login",
+   "method": "POST",
+   "path": "/api/v1/auth/login",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"requires_2fa\":true,\"user\":null,\"access_token\":null,\"refresh_token\":null,\"expires_in\":null,\"device_id\":null,\"scopes\":[],\"challenge_token\":\"{JWT}\",\"available_methods\":[\"totp\",\"recovery_code\"]}",
+   "request_body": "{\"email\": \"rest-raw@example.com\", \"password\": \"password123\", \"client_type\": \"web\", \"device_name\": \"CI3\"}",
+   "capture": {
+    "challenge_token": "challenge_token"
+   }
+  },
+  {
+   "name": "twofa_verify",
+   "method": "POST",
+   "path": "/api/v1/auth/2fa/verify",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"requires_2fa\":false,\"user\":{\"id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"is_admin\":true},\"access_token\":\"{JWT}\",\"refresh_token\":\"{JWT}\",\"expires_in\":3600,\"device_id\":\"{UUID}\",\"scopes\":[\"web_read\",\"web_write\",\"ops_write\"],\"challenge_token\":null,\"available_methods\":[]}",
+   "request_body": "{\"challenge_token\": \"{challenge_token}\", \"method\": \"totp\", \"code\": \"{twofa_totp}\", \"device_name\": \"CI3\", \"client_type\": \"web\"}"
+  },
+  {
+   "name": "twofa_disable",
+   "method": "POST",
+   "path": "/api/v1/auth/2fa/disable",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"disabled\":true}",
+   "request_body": "{\"password\": \"password123\", \"code\": \"{twofa_totp}\"}"
+  },
+  {
+   "name": "twofa_status_disabled",
+   "method": "GET",
+   "path": "/api/v1/auth/2fa/status",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"enabled\":false,\"enabled_at\":null}"
   }
  ]
 }

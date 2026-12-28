@@ -142,8 +142,8 @@ mcpCallsRouter.get('/', async (c) => {
   });
 
   return c.json({
-    items,
     total: totalRow?.cnt ?? 0,
+    items,
   });
 });
 
