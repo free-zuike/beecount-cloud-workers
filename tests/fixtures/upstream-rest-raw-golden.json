@@ -14,7 +14,7 @@
    "path": "/api/v1/read/ledgers",
    "status": 200,
    "content_type": "application/json",
-   "body": "[{\"ledger_id\":\"L2\",\"ledger_name\":\"目标账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":0,\"income_total\":0.0,\"expense_total\":0.0,\"balance\":0.0,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1},{\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":7,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7798.47,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1}]"
+   "body": "[{\"ledger_id\":\"L2\",\"ledger_name\":\"目标账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":3,\"income_total\":100.0,\"expense_total\":50.0,\"balance\":50.0,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1},{\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":7,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7798.47,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1}]"
   },
   {
    "name": "ledger_detail",
@@ -30,7 +30,7 @@
    "path": "/api/v1/read/ledgers/L1/stats",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"transaction_count\":7,\"transaction_total\":7,\"attachment_count\":0,\"attachment_total\":0,\"category_attachment_total\":0,\"budget_count\":2,\"budget_total\":2,\"account_count\":2,\"account_total\":2,\"category_count\":2,\"category_total\":2,\"tag_count\":2,\"tag_total\":2}"
+   "body": "{\"transaction_count\":7,\"transaction_total\":10,\"attachment_count\":0,\"attachment_total\":0,\"category_attachment_total\":0,\"budget_count\":2,\"budget_total\":2,\"account_count\":2,\"account_total\":2,\"category_count\":2,\"category_total\":2,\"tag_count\":2,\"tag_total\":2}"
   },
   {
    "name": "transactions",
@@ -110,7 +110,7 @@
    "path": "/api/v1/read/workspace/net-worth-history?ledger_id=L2&tz_offset_minutes=0",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"series\":[{\"bucket\":\"{CURRENT_MONTH}\",\"net_worth\":100.0,\"assets\":100.0,\"liabilities\":0.0}],\"multi_currency\":false}"
+   "body": "{\"series\":[{\"bucket\":\"2026-01\",\"net_worth\":200.0,\"assets\":200.0,\"liabilities\":0.0},{\"bucket\":\"2026-02\",\"net_worth\":170.0,\"assets\":170.0,\"liabilities\":0.0},{\"bucket\":\"2026-03\",\"net_worth\":150.0,\"assets\":150.0,\"liabilities\":0.0}],\"multi_currency\":false}"
   },
   {
    "name": "exchange_rates",
@@ -682,7 +682,7 @@
    "path": "/api/v1/admin/overview",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"users_total\":1,\"users_enabled_total\":1,\"ledgers_total\":3,\"transactions_total\":8,\"accounts_total\":2,\"categories_total\":2,\"tags_total\":2}"
+   "body": "{\"users_total\":1,\"users_enabled_total\":1,\"ledgers_total\":3,\"transactions_total\":11,\"accounts_total\":2,\"categories_total\":2,\"tags_total\":2}"
   },
   {
    "name": "admin_devices",
@@ -739,6 +739,22 @@
    "status": 200,
    "content_type": "application/json",
    "body": "{\"source\":\"bundled-image\",\"corpus_hash\":null,\"embedding_model\":\"BAAI/bge-m3\",\"languages\":{\"zh\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0},\"en\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0}},\"last_checked_at\":\"{TIME}\",\"last_updated_at\":null,\"last_error\":\"RAG_INDEX_SOURCE_URL is empty\",\"remote_corpus_hash\":null,\"is_latest\":null}"
+  },
+  {
+   "name": "admin_rag_refresh_success",
+   "method": "POST",
+   "path": "/api/v1/admin/rag/refresh",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"source\":\"runtime-cache\",\"corpus_hash\":\"raw-hash\",\"embedding_model\":\"BAAI/bge-m3\",\"languages\":{\"zh\":{\"build_time\":\"2026-12-24T15:22:43Z\",\"chunk_count\":1,\"dim\":2},\"en\":{\"build_time\":\"2026-12-24T15:22:43Z\",\"chunk_count\":1,\"dim\":2}},\"last_checked_at\":\"{TIME}\",\"last_updated_at\":\"{TIME}\",\"last_error\":null,\"remote_corpus_hash\":\"raw-hash\",\"is_latest\":true}"
+  },
+  {
+   "name": "docs_index_status_success",
+   "method": "GET",
+   "path": "/api/v1/ai/docs-index/status",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"source\":\"runtime-cache\",\"corpus_hash\":\"raw-hash\",\"embedding_model\":\"BAAI/bge-m3\",\"languages\":{\"zh\":{\"build_time\":\"2026-12-24T15:22:43Z\",\"chunk_count\":1,\"dim\":2},\"en\":{\"build_time\":\"2026-12-24T15:22:43Z\",\"chunk_count\":1,\"dim\":2}},\"last_checked_at\":\"{TIME}\",\"last_updated_at\":\"{TIME}\",\"last_error\":null,\"remote_corpus_hash\":\"raw-hash\",\"is_latest\":true}"
   },
   {
    "name": "ai_test_provider",
@@ -1597,7 +1613,7 @@
    "path": "/metrics",
    "status": 200,
    "content_type": "text/plain; charset=utf-8",
-   "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 175.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 166.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 8.0\n# TYPE beecount_shared_ledger_invites_accepted_total counter\nbeecount_shared_ledger_invites_accepted_total 1.0\n# TYPE beecount_shared_ledger_invites_created_total counter\nbeecount_shared_ledger_invites_created_total 2.0\n# TYPE beecount_shared_ledger_invites_revoked_total counter\nbeecount_shared_ledger_invites_revoked_total 1.0\n# TYPE beecount_sync_pull_requests_total counter\nbeecount_sync_pull_requests_total 1.0\n# TYPE beecount_sync_push_requests_total counter\nbeecount_sync_push_requests_total 2.0\n# TYPE beecount_shared_ledger_member_removed_total counter\nbeecount_shared_ledger_member_removed_total{self_leave=\"true\"} 1.0\n"
+   "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 177.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 168.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 8.0\n# TYPE beecount_shared_ledger_invites_accepted_total counter\nbeecount_shared_ledger_invites_accepted_total 1.0\n# TYPE beecount_shared_ledger_invites_created_total counter\nbeecount_shared_ledger_invites_created_total 2.0\n# TYPE beecount_shared_ledger_invites_revoked_total counter\nbeecount_shared_ledger_invites_revoked_total 1.0\n# TYPE beecount_sync_pull_requests_total counter\nbeecount_sync_pull_requests_total 1.0\n# TYPE beecount_sync_push_requests_total counter\nbeecount_sync_push_requests_total 2.0\n# TYPE beecount_shared_ledger_member_removed_total counter\nbeecount_shared_ledger_member_removed_total{self_leave=\"true\"} 1.0\n"
   }
  ]
 }

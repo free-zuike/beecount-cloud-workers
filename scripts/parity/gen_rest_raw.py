@@ -109,6 +109,22 @@ def seed_db(email: str) -> str:
                 tx_index=idx, created_by_user_id=uid, source_change_id=1,
                 exclude_from_stats=(sync == 't4'), exclude_from_budget=(sync == 't5'),
             ))
+        for idx, (sync, kind, amount, day, cat, acc, note) in enumerate([
+            ('l2t1', 'income', 100.0, '2026-01-10', 'c2', 'a2', None),
+            ('l2t2', 'expense', 30.0, '2026-02-10', 'c1', 'a1', None),
+            ('l2t3', 'expense', 20.0, '2026-03-10', 'c1', 'a2', None),
+        ]):
+            db.add(ReadTxProjection(
+                sync_id=sync, ledger_id='L2-i', user_id=uid, tx_type=kind, amount=amount,
+                happened_at=datetime.fromisoformat(f'{day}T03:00:00+00:00'),
+                note=note, category_sync_id=cat,
+                category_name={'c1': '餐饮', 'c2': '工资'}.get(cat or ''),
+                category_kind={'c1': 'expense', 'c2': 'income'}.get(cat or ''),
+                account_sync_id=acc,
+                account_name={'a1': '现金', 'a2': '招行'}.get(acc or ''),
+                currency_code='CNY', tx_index=idx, created_by_user_id=uid,
+                source_change_id=0, exclude_from_stats=False, exclude_from_budget=False,
+            ))
         db.add(ReadBudgetProjection(
             ledger_id='L1-i', sync_id='b1', user_id=uid, budget_type='total',
             category_sync_id=None, amount=500.0, period='monthly', start_day=1, enabled=True,
@@ -197,8 +213,11 @@ def normalize_body(text: str, uid: str, case_name: str = '') -> str:
     text = re.sub(r'("days_since_first_tx"\s*:\s*)\d+', lambda m: m.group(1) + '"{DAYS}"', text)
     text = re.sub(r'("latency_ms"\s*:\s*)\d+', lambda m: m.group(1) + '"{LATENCY}"', text)
     if case_name == 'net_worth_history':
-        cur_month = time.strftime('%Y-%m')
-        text = text.replace(f'"bucket":"{cur_month}"', '"bucket":"{CURRENT_MONTH}"')
+        def _trim_series(m):
+            entries = re.findall(r'\{[^{}]*\}', m.group(1))
+            kept = [e for e in entries if re.search(r'"bucket":"(\d{4}-\d{2})"', e).group(1) <= '2026-03']
+            return '"series":[' + ','.join(kept) + ']'
+        text = re.sub(r'"series":\[(.*?)\]', _trim_series, text)
     if case_name == 'version':
         text = re.sub(r'("version"\s*:\s*")[^"]*(")',
                       lambda m: m.group(1) + '{VERSION}' + m.group(2), text)
@@ -461,6 +480,8 @@ with UpstreamServer() as srv:
         step('admin_rag_refresh', 'POST', '/api/v1/admin/rag/refresh'),
         step('admin_rag_status', 'GET', '/api/v1/admin/rag/status'),
         step('docs_index_status', 'GET', '/api/v1/ai/docs-index/status'),
+        step('admin_rag_refresh_success', 'POST', '/api/v1/admin/rag/refresh'),
+        step('docs_index_status_success', 'GET', '/api/v1/ai/docs-index/status'),
         step('ai_test_provider', 'POST', '/api/v1/ai/test-provider',
              {'provider': {'apiKey': 'sk-test', 'baseUrl': 'https://example.com/v1',
                            'textModel': 'test-model'}, 'capability': 'text'}),
@@ -699,6 +720,33 @@ with UpstreamServer() as srv:
             chunks.append(f'\r\n--{boundary}--\r\n'.encode())
             raw_body = b''.join(chunks)
             headers['Content-Type'] = f'multipart/form-data; boundary={boundary}'
+        if name == 'admin_rag_refresh_success':
+            class _FakeStatus:
+                def __init__(self):
+                    self._d = {
+                        'source': 'runtime-cache', 'corpus_hash': 'raw-hash',
+                        'embedding_model': 'BAAI/bge-m3',
+                        'languages': {
+                            'zh': {'build_time': '2026-12-24T15:22:43Z', 'chunk_count': 1, 'dim': 2},
+                            'en': {'build_time': '2026-12-24T15:22:43Z', 'chunk_count': 1, 'dim': 2},
+                        },
+                        'last_checked_at': '2026-12-28T00:00:00+00:00',
+                        'last_updated_at': '2026-12-28T00:00:00+00:00',
+                        'last_error': None, 'remote_corpus_hash': 'raw-hash',
+                        'is_latest': True,
+                    }
+                def as_dict(self):
+                    return dict(self._d)
+            class _FakeService:
+                async def refresh(self):
+                    return _FakeStatus()
+                def status(self):
+                    return _FakeStatus()
+            import src.routers.admin as _admin_mod
+            import src.routers.ai.ask as _ask_mod
+            _fake_svc = _FakeService()
+            _admin_mod.get_docs_refresh_service = lambda: _fake_svc
+            _ask_mod.get_docs_refresh_service = lambda: _fake_svc
         if name == 'admin_logs':
             import logging as _logging
             from src.logging_ring import get_ring_buffer as _get_ring_buffer

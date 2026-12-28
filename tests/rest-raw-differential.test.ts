@@ -63,8 +63,14 @@ function normalizeBody(text: string, uid: string, caseName = ''): string {
   out = out.replace(/("days_since_first_tx"\s*:\s*)\d+/g, '$1"{DAYS}"');
   out = out.replace(/("latency_ms"\s*:\s*)\d+/g, '$1"{LATENCY}"');
   if (caseName === 'net_worth_history') {
-    const curMonth = new Date().toISOString().slice(0, 7);
-    out = out.split(`"bucket":"${curMonth}"`).join('"bucket":"{CURRENT_MONTH}"');
+    out = out.replace(/"series":\[(.*?)\]/g, (_m, inner: string) => {
+      const entries = inner.match(/\{[^{}]*\}/g) ?? [];
+      const kept = entries.filter((e) => {
+        const b = /"bucket":"(\d{4}-\d{2})"/.exec(e)?.[1] ?? '';
+        return b <= '2026-03';
+      });
+      return `"series":[${kept.join(',')}]`;
+    });
   }
   if (caseName === 'version') {
     out = out.replace(/("version"\s*:\s*")[^"]*(")/g, '$1{VERSION}$2');
@@ -84,6 +90,7 @@ const AI_CONFIG_JSON = JSON.stringify({
 });
 let aiFetchReady = false;
 let originalFetch: typeof fetch | null = null;
+let ragFetchBytes: Uint8Array | null = null;
 
 async function buildRagIndexBytes(): Promise<Uint8Array> {
   const SQL = await initSqlJs();
@@ -243,6 +250,23 @@ function seedFixture(): void {
       exclude_from_budget: sync === 't5' ? 1 : 0,
     });
   });
+  const l2txs = [
+    ['l2t1', 'income', 100, '2026-01-10T03:00:00Z', 'c2', 'a2'],
+    ['l2t2', 'expense', 30, '2026-02-10T03:00:00Z', 'c1', 'a1'],
+    ['l2t3', 'expense', 20, '2026-03-10T03:00:00Z', 'c1', 'a2'],
+  ] as const;
+  l2txs.forEach(([sync, kind, amount, happened, cat, acc], idx) => {
+    insertRow(s, 'read_tx_projection', {
+      sync_id: sync, user_id: uid, ledger_id: 'L2-i', tx_type: kind, amount,
+      happened_at: happened, category_sync_id: cat, account_sync_id: acc,
+      category_name: cat === 'c1' ? '餐饮' : '工资',
+      category_kind: cat === 'c1' ? 'expense' : 'income',
+      account_name: acc === 'a1' ? '现金' : '招行',
+      note: null, tags_csv: null, currency_code: 'CNY', native_amount: null,
+      attachments_json: null, tx_index: idx, created_by_user_id: uid, source_change_id: 0,
+      exclude_from_stats: 0, exclude_from_budget: 0,
+    });
+  });
   insertRow(s, 'read_budget_projection', {
     ledger_id: 'L1-i', sync_id: 'b1', user_id: uid, budget_type: 'total',
     category_sync_id: null, amount: 500, period: 'monthly', start_day: 1, enabled: 1, source_change_id: 0,
@@ -349,6 +373,16 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
       const requestBody = c.request_body !== undefined ? substitute(c.request_body, stepVars) : null;
       const bearer = c.auth_var ? stepVars[c.auth_var] : (c.auth === 'app' ? appToken : token);
       let restoreAfterRequest: (() => void) | null = null;
+      if (c.name === 'admin_rag_refresh_success') {
+        const zh = await buildRagIndexBytes();
+        ragFetchBytes = zh;
+        const previousR2 = (h.env as Record<string, unknown>).R2;
+        restoreAfterRequest = () => { (h.env as Record<string, unknown>).R2 = previousR2; };
+        (h.env as Record<string, unknown>).R2 = makeRagR2(zh, zh, 'seed-hash');
+        (h.env as Record<string, unknown>).RAG_INDEX_SOURCE_URL = 'https://example.com/rag';
+        (h.env as Record<string, unknown>).EMBEDDING_MODEL = 'BAAI/bge-m3';
+        resetRagService();
+      }
       if (c.name === 'ai_ask_success') {
         const zh = await buildRagIndexBytes();
         const previousR2 = (h.env as Record<string, unknown>).R2;
@@ -360,13 +394,19 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
         resetRagService();
         h.sqlite.prepare('UPDATE user_profiles SET ai_config_json = ? WHERE user_id = ?').run(AI_CONFIG_JSON, uid);
       }
-      if (['ai_test_provider', 'ai_parse_text', 'ai_parse_image', 'ai_ask_success'].includes(c.name)) {
+      if (['admin_rag_refresh_success', 'ai_test_provider', 'ai_parse_text', 'ai_parse_image', 'ai_ask_success'].includes(c.name)) {
         if (!aiFetchReady) {
           originalFetch = globalThis.fetch;
           globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
             if (url.includes('example.com')) {
               const reqText = typeof init?.body === 'string' ? init.body : '';
+              if (url.includes('/rag/docs-index.hash')) {
+                return new Response('raw-hash\n', { status: 200 });
+              }
+              if (url.includes('/rag/docs-index.zh.sqlite') || url.includes('/rag/docs-index.en.sqlite')) {
+                return new Response(ragFetchBytes!, { status: 200 });
+              }
               if (url.endsWith('/embeddings')) {
                 return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.1] }] }),
                   { status: 200, headers: { 'Content-Type': 'application/json' } });
