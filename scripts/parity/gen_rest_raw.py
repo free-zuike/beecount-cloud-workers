@@ -31,6 +31,8 @@ import re
 import struct
 import time
 import warnings
+import logging
+logging.disable(logging.CRITICAL)
 from _upstream_server import UpstreamServer
 
 warnings.filterwarnings('ignore')
@@ -814,11 +816,13 @@ with UpstreamServer() as srv:
             if _buf is not None:
                 _buf._buffer.clear()
                 _buf._seq = 0
+            _logging.disable(_logging.NOTSET)
             _logging.getLogger('raw.test').info('hello raw log')
             _logging.getLogger('src.routers.sync').warning(
                 'sync warn raw',
                 extra={'user_id': uid, 'ledger_id': 'L1-i', 'device_id': 'raw-device'},
             )
+            _logging.disable(_logging.CRITICAL)
         if name == 'ai_ask_success':
             from src.database import SessionLocal
             from src.models import UserProfile

@@ -13,6 +13,8 @@ JSONRPCMessage Pydantic 校验文案 / 协议版本头 / 分发与错误形态 /
 from __future__ import annotations
 import os
 import sys
+import logging
+logging.disable(logging.CRITICAL)
 
 OUT_DIR = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.getcwd(), 'tests', 'fixtures')
 os.makedirs(OUT_DIR, exist_ok=True)
