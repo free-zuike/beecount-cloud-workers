@@ -714,7 +714,7 @@
    "path": "/api/v1/admin/logs",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"items\":[{\"seq\":1,\"ts\":\"{TIME}\",\"level\":\"INFO\",\"logger\":\"raw.test\",\"message\":\"hello raw log\",\"ledger_id\":null,\"user_id\":null,\"device_id\":null},{\"seq\":2,\"ts\":\"{TIME}\",\"level\":\"WARNING\",\"logger\":\"src.routers.sync\",\"message\":\"sync warn raw\",\"ledger_id\":null,\"user_id\":null,\"device_id\":null}],\"capacity\":1000,\"latest_seq\":2}"
+   "body": "{\"items\":[{\"seq\":1,\"ts\":\"{TIME}\",\"level\":\"INFO\",\"logger\":\"raw.test\",\"message\":\"hello raw log\",\"ledger_id\":null,\"user_id\":null,\"device_id\":null},{\"seq\":2,\"ts\":\"{TIME}\",\"level\":\"WARNING\",\"logger\":\"src.routers.sync\",\"message\":\"sync warn raw\",\"ledger_id\":\"L1-i\",\"user_id\":\"{UID}\",\"device_id\":\"raw-device\"}],\"capacity\":1000,\"latest_seq\":2}"
   },
   {
    "name": "admin_rag_refresh",
@@ -757,6 +757,15 @@
    "content_type": "application/json",
    "body": "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"user has no ai_config (kind=text)\",\"request_id\":\"{RID}\"},\"detail\":\"user has no ai_config (kind=text)\",\"error_code\":\"AI_NO_CHAT_PROVIDER\"}",
    "request_body": "{\"query\": \"如何导出账本？\", \"locale\": \"zh\"}"
+  },
+  {
+   "name": "ai_ask_success",
+   "method": "POST",
+   "path": "/api/v1/ai/ask",
+   "status": 200,
+   "content_type": "text/event-stream; charset=utf-8",
+   "body": "data: {\"type\": \"chunk\", \"text\": \"在\"}\n\ndata: {\"type\": \"chunk\", \"text\": \"个人资料页\"}\n\ndata: {\"type\": \"chunk\", \"text\": \"点开 2FA。\"}\n\ndata: {\"type\": \"sources\", \"items\": [{\"doc_path\": \"security/two-factor.md#0\", \"doc_title\": \"2FA 启用\", \"section\": \"section-0\", \"url\": \"https://count.beejz.com/docs/security/two-factor#0\"}]}\n\ndata: {\"type\": \"done\"}\n\n",
+   "request_body": "{\"query\": \"怎么开 2FA\", \"locale\": \"zh\"}"
   },
   {
    "name": "admin_data_cleanup_scan",
@@ -1588,7 +1597,7 @@
    "path": "/metrics",
    "status": 200,
    "content_type": "text/plain; charset=utf-8",
-   "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 174.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 165.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 8.0\n# TYPE beecount_shared_ledger_invites_accepted_total counter\nbeecount_shared_ledger_invites_accepted_total 1.0\n# TYPE beecount_shared_ledger_invites_created_total counter\nbeecount_shared_ledger_invites_created_total 2.0\n# TYPE beecount_shared_ledger_invites_revoked_total counter\nbeecount_shared_ledger_invites_revoked_total 1.0\n# TYPE beecount_sync_pull_requests_total counter\nbeecount_sync_pull_requests_total 1.0\n# TYPE beecount_sync_push_requests_total counter\nbeecount_sync_push_requests_total 2.0\n# TYPE beecount_shared_ledger_member_removed_total counter\nbeecount_shared_ledger_member_removed_total{self_leave=\"true\"} 1.0\n"
+   "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 175.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 166.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 8.0\n# TYPE beecount_shared_ledger_invites_accepted_total counter\nbeecount_shared_ledger_invites_accepted_total 1.0\n# TYPE beecount_shared_ledger_invites_created_total counter\nbeecount_shared_ledger_invites_created_total 2.0\n# TYPE beecount_shared_ledger_invites_revoked_total counter\nbeecount_shared_ledger_invites_revoked_total 1.0\n# TYPE beecount_sync_pull_requests_total counter\nbeecount_sync_pull_requests_total 1.0\n# TYPE beecount_sync_push_requests_total counter\nbeecount_sync_push_requests_total 2.0\n# TYPE beecount_shared_ledger_member_removed_total counter\nbeecount_shared_ledger_member_removed_total{self_leave=\"true\"} 1.0\n"
   }
  ]
 }

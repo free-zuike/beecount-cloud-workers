@@ -771,7 +771,10 @@ adminRouter.get('/logs', async (c) => {
   if (sinceSeq !== null && sinceSeq > 0) params.set('since_seq', String(sinceSeq));
   const resp = await stub.fetch(`https://do/log/get?${params.toString()}`);
   const data = await resp.json() as {
-    logs: Array<{ id: number; level: string; source: string; message: string; timestamp: string }>;
+    logs: Array<{
+      id: number; level: string; source: string; message: string; timestamp: string;
+      ledger_id?: string; user_id?: string; device_id?: string;
+    }>;
     total: number;
   };
   const sourcePrefixes = (source ?? '').split(',').map((v) => v.trim()).filter(Boolean);
@@ -790,9 +793,9 @@ adminRouter.get('/logs', async (c) => {
     level: l.level || 'INFO',
     logger: l.source || 'audit',
     message: l.message,
-    ledger_id: null,
-    user_id: null,
-    device_id: null,
+    ledger_id: l.ledger_id ?? null,
+    user_id: l.user_id ?? null,
+    device_id: l.device_id ?? null,
   }));
   const latestSeq = items.length > 0 ? items[items.length - 1].seq : (sinceSeq ?? 0);
   return c.json({

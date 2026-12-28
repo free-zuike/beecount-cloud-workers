@@ -6,6 +6,9 @@
  * 夹具与 scripts/parity/gen_rest_raw.py 的 seed_db 一一对应。
  */
 import { createHmac } from 'node:crypto';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import initSqlJs from 'sql.js/dist/sql-asm.js';
+import { resetRagService } from '../src/services/rag-refresh';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
@@ -81,6 +84,46 @@ const AI_CONFIG_JSON = JSON.stringify({
 });
 let aiFetchReady = false;
 let originalFetch: typeof fetch | null = null;
+
+async function buildRagIndexBytes(): Promise<Uint8Array> {
+  const SQL = await initSqlJs();
+  const db = new SQL.Database();
+  db.run(`CREATE TABLE chunks (
+    id INTEGER PRIMARY KEY, content TEXT NOT NULL, doc_path TEXT NOT NULL,
+    doc_title TEXT, section TEXT, url TEXT, vector BLOB NOT NULL
+  )`);
+  db.run(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)`);
+  db.run(
+    `INSERT INTO chunks VALUES (1, ?, 'security/two-factor.md#0', '2FA 启用', 'section-0', 'https://count.beejz.com/docs/security/two-factor#0', ?)`,
+    ['chunk 0 content about 2FA setup step 0', new Uint8Array(new Float32Array([1.0, 0.0]).buffer)],
+  );
+  db.run('INSERT INTO meta VALUES (?, ?)', ['embedding_model', 'BAAI/bge-m3']);
+  db.run('INSERT INTO meta VALUES (?, ?)', ['dim', '2']);
+  db.run('INSERT INTO meta VALUES (?, ?)', ['build_time', '2026-12-24T15:22:43Z']);
+  const out = db.export();
+  db.close();
+  return new Uint8Array(out);
+}
+
+function makeRagR2(zh: Uint8Array, en: Uint8Array, hash: string): Record<string, unknown> {
+  const store = new Map<string, Uint8Array>([
+    ['beecount/rag-index/docs-index.hash', new TextEncoder().encode(hash)],
+    ['beecount/rag-index/docs-index.zh.sqlite', zh],
+    ['beecount/rag-index/docs-index.en.sqlite', en],
+  ]);
+  return {
+    get: async (key: string) => {
+      const bytes = store.get(key);
+      if (!bytes) return null;
+      return {
+        text: async () => new TextDecoder().decode(bytes),
+        arrayBuffer: async () => bytes.slice().buffer,
+      };
+    },
+    put: async (key: string, value: Uint8Array) => { store.set(key, value); },
+    delete: async (key: string) => { store.delete(key); },
+  };
+}
 
 function substitute(text: string, vars: Record<string, string>): string {
   let out = text;
@@ -305,13 +348,39 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
       const path = substitute(c.path, stepVars);
       const requestBody = c.request_body !== undefined ? substitute(c.request_body, stepVars) : null;
       const bearer = c.auth_var ? stepVars[c.auth_var] : (c.auth === 'app' ? appToken : token);
-      if (['ai_test_provider', 'ai_parse_text', 'ai_parse_image'].includes(c.name)) {
+      let restoreAfterRequest: (() => void) | null = null;
+      if (c.name === 'ai_ask_success') {
+        const zh = await buildRagIndexBytes();
+        const previousR2 = (h.env as Record<string, unknown>).R2;
+        restoreAfterRequest = () => { (h.env as Record<string, unknown>).R2 = previousR2; };
+        (h.env as Record<string, unknown>).R2 = makeRagR2(zh, zh, 'raw-hash');
+        (h.env as Record<string, unknown>).EMBEDDING_API_KEY = 'sk-server';
+        (h.env as Record<string, unknown>).EMBEDDING_BASE_URL = 'https://example.com/v1';
+        (h.env as Record<string, unknown>).EMBEDDING_MODEL = 'BAAI/bge-m3';
+        resetRagService();
+        h.sqlite.prepare('UPDATE user_profiles SET ai_config_json = ? WHERE user_id = ?').run(AI_CONFIG_JSON, uid);
+      }
+      if (['ai_test_provider', 'ai_parse_text', 'ai_parse_image', 'ai_ask_success'].includes(c.name)) {
         if (!aiFetchReady) {
           originalFetch = globalThis.fetch;
           globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
             if (url.includes('example.com')) {
               const reqText = typeof init?.body === 'string' ? init.body : '';
+              if (url.endsWith('/embeddings')) {
+                return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.1] }] }),
+                  { status: 200, headers: { 'Content-Type': 'application/json' } });
+              }
+              if (reqText.includes('"stream":true')) {
+                const sse = [
+                  'data: {"choices":[{"delta":{"content":"在"}}]}',
+                  'data: {"choices":[{"delta":{"content":"个人资料页"}}]}',
+                  'data: {"choices":[{"delta":{"content":"点开 2FA。"}}]}',
+                  'data: [DONE]',
+                  '',
+                ].join('\n\n');
+                return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+              }
               const content = reqText.includes('test-model')
                 ? 'hi-reply'
                 : JSON.stringify({ tx_drafts: [AI_DRAFT] });
@@ -328,12 +397,14 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
         }
       }
       if (c.name === 'admin_logs') {
-        const entry = (id: number, level: string, source: string, message: string) => ({
-          id, level, source, message, timestamp: '2026-05-01T00:00:00Z',
+        const entry = (id: number, level: string, source: string, message: string, extra: Record<string, string> = {}) => ({
+          id, level, source, message, timestamp: '2026-05-01T00:00:00Z', ...extra,
         });
         const logs = [
           entry(1, 'INFO', 'raw.test', 'hello raw log'),
-          entry(2, 'WARNING', 'src.routers.sync', 'sync warn raw'),
+          entry(2, 'WARNING', 'src.routers.sync', 'sync warn raw', {
+            user_id: uid, ledger_id: 'L1-i', device_id: 'raw-device',
+          }),
         ];
         const logStub = {
           fetch: async (input: string | URL) => {
@@ -398,6 +469,7 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
         headers['Content-Type'] = 'application/json';
       }
       const res = await fetchApp(h.env, c.method ?? 'GET', path, headers, sendBody);
+      if (restoreAfterRequest) restoreAfterRequest();
       const buf = Buffer.from(await res.arrayBuffer());
       if (c.body_arch) {
         // 上游用 Pillow/libjpeg 编码缩略图；Workers 用纯 JS 编码器，二进制字节属架构差异。

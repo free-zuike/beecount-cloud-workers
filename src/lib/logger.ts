@@ -36,7 +36,14 @@ function writeLog(entry: LogEntry): Promise<void> {
       return stub.fetch(new URL('/log/add', 'http://do'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ level: entry.level, source: entry.logger, message: entry.message }),
+        body: JSON.stringify({
+          level: entry.level,
+          source: entry.logger,
+          message: entry.message,
+          ...(entry.ledger_id !== undefined ? { ledger_id: entry.ledger_id } : {}),
+          ...(entry.user_id !== undefined ? { user_id: entry.user_id } : {}),
+          ...(entry.device_id !== undefined ? { device_id: entry.device_id } : {}),
+        }),
       }).then(() => {}).catch(() => {});
     } catch {
       return Promise.resolve();
@@ -53,7 +60,8 @@ export const serverLogger = {
     const logger = String(args[0] ?? '');
     const body = args.slice(1);
     const last = body[body.length - 1];
-    const meta = last && typeof last === 'object' && !(last instanceof Error) ? last as { user_id?: string; ledger_id?: string } : undefined;
+    const meta = last && typeof last === 'object' && !(last instanceof Error)
+      ? last as { user_id?: string; ledger_id?: string; device_id?: string } : undefined;
     const message = last && (last instanceof Error || typeof last === 'object') && meta === undefined ? body.map(stringifyArg).join(' ') : args.slice(1, meta ? -1 : undefined).map(stringifyArg).join(' ');
     return writeLog({ level: 'ERROR', logger, message, ...(meta ?? {}) });
   },

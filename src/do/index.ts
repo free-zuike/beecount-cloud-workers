@@ -41,7 +41,10 @@ async function putTarGzToR2(
  * - pack-{runId}  → 备份打包（DO 有 30s CPU 预算，绕开免费版 10ms 限制）
  */
 export class BeeCountDO extends DurableObject<BackupPackEnv> {
-  private buffer: Array<{ id: number; level: string; source: string; message: string; timestamp: string }> = [];
+  private buffer: Array<{
+    id: number; level: string; source: string; message: string; timestamp: string;
+    ledger_id?: string; user_id?: string; device_id?: string;
+  }> = [];
   private maxLogSize = 1000;
   private nextSeq = 0;
 
@@ -67,8 +70,17 @@ export class BeeCountDO extends DurableObject<BackupPackEnv> {
 
     // ===== 日志缓冲模式 =====
     if (path.endsWith('/log/add')) {
-      const { level, source, message } = await request.json<{ level: string; source: string; message: string }>();
-      this.buffer.push({ id: ++this.nextSeq, level, source, message, timestamp: new Date().toISOString() });
+      const { level, source, message, ledger_id, user_id, device_id } = await request.json<{
+        level: string; source: string; message: string;
+        ledger_id?: string; user_id?: string; device_id?: string;
+      }>();
+      const entry: (typeof this.buffer)[number] = {
+        id: ++this.nextSeq, level, source, message, timestamp: new Date().toISOString(),
+      };
+      if (ledger_id !== undefined) entry.ledger_id = ledger_id;
+      if (user_id !== undefined) entry.user_id = user_id;
+      if (device_id !== undefined) entry.device_id = device_id;
+      this.buffer.push(entry);
       if (this.buffer.length > this.maxLogSize) this.buffer = this.buffer.slice(-this.maxLogSize);
       return new Response('ok');
     }

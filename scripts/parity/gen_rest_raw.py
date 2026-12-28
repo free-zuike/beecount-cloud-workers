@@ -466,6 +466,8 @@ with UpstreamServer() as srv:
                            'textModel': 'test-model'}, 'capability': 'text'}),
         step('ai_ask', 'POST', '/api/v1/ai/ask',
              {'query': '如何导出账本？', 'locale': 'zh'}),
+        step('ai_ask_success', 'POST', '/api/v1/ai/ask',
+             {'query': '怎么开 2FA', 'locale': 'zh'}),
         step('admin_data_cleanup_scan', 'GET', '/api/v1/admin/data-cleanup/scan'),
         step('admin_sync_errors', 'GET', '/api/v1/admin/sync/errors'),
         step('admin_backup_remotes', 'GET', '/api/v1/admin/backup/remotes'),
@@ -705,7 +707,40 @@ with UpstreamServer() as srv:
                 _buf._buffer.clear()
                 _buf._seq = 0
             _logging.getLogger('raw.test').info('hello raw log')
-            _logging.getLogger('src.routers.sync').warning('sync warn raw')
+            _logging.getLogger('src.routers.sync').warning(
+                'sync warn raw',
+                extra={'user_id': uid, 'ledger_id': 'L1-i', 'device_id': 'raw-device'},
+            )
+        if name == 'ai_ask_success':
+            from src.database import SessionLocal
+            from src.models import UserProfile
+            with SessionLocal() as _db:
+                _prof = _db.query(UserProfile).filter(UserProfile.user_id == uid).one_or_none()
+                if _prof is None:
+                    _prof = UserProfile(user_id=uid)
+                    _db.add(_prof)
+                _prof.ai_config_json = json.dumps(AI_CONFIG)
+                _db.commit()
+            from types import SimpleNamespace as _NS
+            import src.routers.ai.ask as _askmod
+            _chunk = _NS(
+                doc_path='security/two-factor.md#0', doc_title='2FA 启用',
+                section='section-0', content='chunk 0 content about 2FA setup step 0',
+                url='https://count.beejz.com/docs/security/two-factor#0',
+            )
+            class _FakeDocsIndex:
+                is_empty = False
+                def hybrid_search(self, *, query, query_vector, k):
+                    return [_NS(chunk=_chunk)]
+            _askmod.get_docs_index = lambda locale: _FakeDocsIndex()
+            async def _fake_embed(query):
+                return [0.1, 0.1]
+            async def _fake_stream(*, config, messages, timeout=30.0):
+                yield '在'
+                yield '个人资料页'
+                yield '点开 2FA。'
+            _askmod.embed_query = _fake_embed
+            _askmod.stream_chat_completion = _fake_stream
         if name == 'ai_test_provider':
             import src.routers.ai.test_provider as _tpm
             async def _fake_test_text(*_args, **_kwargs):
