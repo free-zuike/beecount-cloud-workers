@@ -14,7 +14,7 @@ import { insertRow } from './mcp-harness';
 
 interface RawCase {
   name: string; method?: string; path: string; status: number; content_type: string;
-  body?: string; body_base64?: string; request_body?: string; auth?: 'web' | 'app';
+  body?: string; body_base64?: string; body_arch?: boolean; request_body?: string; auth?: 'web' | 'app';
   request_headers?: Record<string, string>;
   capture?: Record<string, string>; auth_var?: string;
   multipart?: { fields: Record<string, string>; file: { field?: string; name: string; mime: string; content_base64: string } };
@@ -32,6 +32,7 @@ const VOLATILE_FIELDS = [
   'server_timestamp', 'created_at', 'expires_at', 'last_used_at',
   'last_seen_at', 'revoked_at', 'next_due_at', 'time', 'lastSeenAt', 'joined_at', 'enabled_at',
   'fetched_at', 'next_run_at', 'last_run_at', 'last_test_at',
+  'ts', 'last_checked_at', 'last_updated_at', 'started_at', 'finished_at',
 ];
 
 function normalizeBody(text: string, uid: string, caseName = ''): string {
@@ -57,6 +58,11 @@ function normalizeBody(text: string, uid: string, caseName = ''): string {
   out = out.replace(/("recovery_codes"\s*:\s*\[)[^\]]*(\])/g, '$1"{RECOVERY_CODE}"$2');
   out = out.replace(/"request_id":"[0-9a-f]{32}"/g, '"request_id":"{RID}"');
   out = out.replace(/("days_since_first_tx"\s*:\s*)\d+/g, '$1"{DAYS}"');
+  out = out.replace(/("latency_ms"\s*:\s*)\d+/g, '$1"{LATENCY}"');
+  if (caseName === 'net_worth_history') {
+    const curMonth = new Date().toISOString().slice(0, 7);
+    out = out.split(`"bucket":"${curMonth}"`).join('"bucket":"{CURRENT_MONTH}"');
+  }
   if (caseName === 'version') {
     out = out.replace(/("version"\s*:\s*")[^"]*(")/g, '$1{VERSION}$2');
   }
@@ -135,6 +141,16 @@ function seedFixture(): void {
     base_currency: 'CNY', rate_date: '2026-05-01', source: 'seed',
     payload_json: JSON.stringify({ USD: '7.2', EUR: '7.8' }),
     fetched_at: new Date().toISOString(),
+  });
+  insertRow(s, 'backup_runs', {
+    id: 1, user_id: uid, schedule_id: null, status: 'succeeded',
+    backup_filename: 'raw-backup.tar.gz', bytes_total: 1234, error_message: null, log_text: 'raw log',
+    started_at: '2026-05-01T01:00:00Z', finished_at: '2026-05-01T01:05:00Z',
+  });
+  insertRow(s, 'backup_restores', {
+    id: 1, user_id: uid, run_id: 1, status: 'done',
+    created_at: '2026-05-01T01:00:00Z', finished_at: '2026-05-01T01:05:00Z',
+    extracted_path: '/tmp/raw-restore', error_message: null,
   });
   insertRow(s, 'ledgers', {
     id: 'L2-i', user_id: uid, external_id: 'L2', name: '目标账本', currency: 'CNY',
@@ -289,21 +305,48 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
       const path = substitute(c.path, stepVars);
       const requestBody = c.request_body !== undefined ? substitute(c.request_body, stepVars) : null;
       const bearer = c.auth_var ? stepVars[c.auth_var] : (c.auth === 'app' ? appToken : token);
-      if (c.name.startsWith('ai_')) {
+      if (['ai_test_provider', 'ai_parse_text', 'ai_parse_image'].includes(c.name)) {
         if (!aiFetchReady) {
-          h.sqlite.prepare('UPDATE user_profiles SET ai_config_json = ? WHERE user_id = ?').run(AI_CONFIG_JSON, uid);
           originalFetch = globalThis.fetch;
           globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
             if (url.includes('example.com')) {
+              const reqText = typeof init?.body === 'string' ? init.body : '';
+              const content = reqText.includes('test-model')
+                ? 'hi-reply'
+                : JSON.stringify({ tx_drafts: [AI_DRAFT] });
               return new Response(JSON.stringify({
-                choices: [{ message: { content: JSON.stringify({ tx_drafts: [AI_DRAFT] }) } }],
+                choices: [{ message: { content } }],
               }), { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
             return originalFetch!(input as never, init);
           }) as typeof fetch;
           aiFetchReady = true;
         }
+        if (['ai_parse_text', 'ai_parse_image'].includes(c.name)) {
+          h.sqlite.prepare('UPDATE user_profiles SET ai_config_json = ? WHERE user_id = ?').run(AI_CONFIG_JSON, uid);
+        }
+      }
+      if (c.name === 'admin_logs') {
+        const entry = (id: number, level: string, source: string, message: string) => ({
+          id, level, source, message, timestamp: '2026-05-01T00:00:00Z',
+        });
+        const logs = [
+          entry(1, 'INFO', 'raw.test', 'hello raw log'),
+          entry(2, 'WARNING', 'src.routers.sync', 'sync warn raw'),
+        ];
+        const logStub = {
+          fetch: async (input: string | URL) => {
+            const u = new URL(String(input));
+            if (u.pathname.endsWith('/log/get')) return Response.json({ logs, total: logs.length });
+            return Response.json({ ok: true });
+          },
+        };
+        const importDo = makeImportDo() as { get: () => typeof logStub };
+        (h.env as Record<string, unknown>).BEECOUNT_DO = {
+          idFromName: (name: string) => name,
+          get: (id: string) => (id === 'log-global' ? logStub : importDo.get()),
+        };
       }
       const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, 'CF-Connecting-IP': '127.0.0.1' };
       if (c.request_headers) {
@@ -356,6 +399,15 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
       }
       const res = await fetchApp(h.env, c.method ?? 'GET', path, headers, sendBody);
       const buf = Buffer.from(await res.arrayBuffer());
+      if (c.body_arch) {
+        // 上游用 Pillow/libjpeg 编码缩略图；Workers 用纯 JS 编码器，二进制字节属架构差异。
+        // 仍校验状态、Content-Type 与 JPEG 可解码文件头。
+        expect(res.status, c.name).toBe(c.status);
+        expect(res.headers.get('content-type') || '').toBe(c.content_type);
+        expect(buf[0]).toBe(0xff);
+        expect(buf[1]).toBe(0xd8);
+        return;
+      }
       if (c.body_base64 !== undefined) {
         expect(res.status, c.name).toBe(c.status);
         expect(buf.toString('base64'), `${c.name} body`).toBe(c.body_base64);

@@ -610,7 +610,7 @@ describe('e2e:upload / preview / execute(移植上游 test_import_csv.py)', () =
     expect(ex.status).toBe(200);
     const text = await ex.text();
     expect(text).toContain('event: complete');
-    expect(text).toContain('"created_tx_count":3');
+    expect(text).toContain('"created_tx_count": 3');
 
     const cnt = sqlite.prepare('SELECT COUNT(*) AS c FROM read_tx_projection WHERE ledger_id = ?').get('lg1') as { c: number };
     expect(cnt.c).toBe(3);

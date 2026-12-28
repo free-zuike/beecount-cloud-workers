@@ -48,7 +48,9 @@ describe.skipIf(!hasGolden)('ai differential vs upstream', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     // 排除本地计时字段
-    const { latency_ms: _omit, ...local } = body;
+    const local = Object.fromEntries(
+      Object.entries(body).filter(([k, v]) => k !== 'latency_ms' && v !== null),
+    );
     const g = golden.cases.find((c) => c.name === 'test_provider_text');
     expect(g).toBeDefined();
     expect(local).toEqual(g!.result);

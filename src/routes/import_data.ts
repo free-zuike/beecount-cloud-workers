@@ -12,6 +12,7 @@
  */
 
 import { Hono } from 'hono';
+import { pythonJsonDumps } from '../lib/python-json';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { newSyncId } from '../lib/sync-id';
@@ -803,7 +804,7 @@ importRouter.post('/:token/execute', async (c) => {
   const mappingResult = applyMappingDetailed(session.data.rows, mapping);
   if (mappingResult.errors.length > 0) {
     const first = mappingResult.errors[0];
-    const errorPayload = JSON.stringify({
+    const errorPayload = pythonJsonDumps({
       code: first.code,
       row_number: first.rowNumber,
       field_name: first.fieldName ?? null,
@@ -840,7 +841,7 @@ importRouter.post('/:token/execute', async (c) => {
     async start(controller) {
       const sendEvent = (event: string, data: Record<string, unknown>) => {
         try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${pythonJsonDumps(data)}\n\n`));
         } catch { /* ignore */ }
       };
 

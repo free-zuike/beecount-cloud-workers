@@ -49,6 +49,7 @@ import { buildAskMessages, buildParseTxImageMessages, buildParseTxTextMessages, 
 import { buildOwnerHierarchy, type CategoryRow } from '../lib/category-hierarchy';
 import { requireAnyScopes } from '../middleware/scope';
 import { getRequestId } from '../lib/request-id';
+import { pythonJsonDumps } from '../lib/python-json';
 
 function nowUtc(): string {
   return new Date().toISOString();
@@ -676,7 +677,7 @@ aiRouter.get('/docs-index/status', async (c) => {
 // ---------------------------------------------------------------------------
 
 function sseEvent(eventType: string, data: unknown): string {
-  return `data: ${JSON.stringify({ type: eventType, ...(typeof data === 'object' && data !== null ? data : { value: data }) })}\n\n`;
+  return `data: ${pythonJsonDumps({ type: eventType, ...(typeof data === 'object' && data !== null ? data : { value: data }) })}\n\n`;
 }
 
 aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
@@ -1287,6 +1288,8 @@ aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), asyn
 
     return c.json({
       success: true,
+      error_code: null,
+      error_message: null,
       latency_ms: Date.now() - startTime,
       preview: content.slice(0, 200),
     });

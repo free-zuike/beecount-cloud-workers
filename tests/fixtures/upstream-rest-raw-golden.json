@@ -105,6 +105,14 @@
    "body": "{\"tx_count\":7,\"days_since_first_tx\":\"{DAYS}\",\"distinct_days\":6,\"first_tx_at\":\"2026-05-02T03:30:00Z\"}"
   },
   {
+   "name": "net_worth_history",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/net-worth-history?ledger_id=L2&tz_offset_minutes=0",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"series\":[{\"bucket\":\"{CURRENT_MONTH}\",\"net_worth\":100.0,\"assets\":100.0,\"liabilities\":0.0}],\"multi_currency\":false}"
+  },
+  {
    "name": "exchange_rates",
    "method": "GET",
    "path": "/api/v1/read/exchange-rates?base=cny",
@@ -701,6 +709,56 @@
    "body": "{\"status\":\"ok\",\"db\":\"connected\",\"online_ws_users\":0,\"time\":\"{TIME}\"}"
   },
   {
+   "name": "admin_logs",
+   "method": "GET",
+   "path": "/api/v1/admin/logs",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"seq\":1,\"ts\":\"{TIME}\",\"level\":\"INFO\",\"logger\":\"raw.test\",\"message\":\"hello raw log\",\"ledger_id\":null,\"user_id\":null,\"device_id\":null},{\"seq\":2,\"ts\":\"{TIME}\",\"level\":\"WARNING\",\"logger\":\"src.routers.sync\",\"message\":\"sync warn raw\",\"ledger_id\":null,\"user_id\":null,\"device_id\":null}],\"capacity\":1000,\"latest_seq\":2}"
+  },
+  {
+   "name": "admin_rag_refresh",
+   "method": "POST",
+   "path": "/api/v1/admin/rag/refresh",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"source\":\"bundled-image\",\"corpus_hash\":null,\"embedding_model\":\"BAAI/bge-m3\",\"languages\":{\"zh\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0},\"en\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0}},\"last_checked_at\":\"{TIME}\",\"last_updated_at\":null,\"last_error\":\"RAG_INDEX_SOURCE_URL is empty\",\"remote_corpus_hash\":null,\"is_latest\":null}"
+  },
+  {
+   "name": "admin_rag_status",
+   "method": "GET",
+   "path": "/api/v1/admin/rag/status",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"source\":\"bundled-image\",\"corpus_hash\":null,\"embedding_model\":\"BAAI/bge-m3\",\"languages\":{\"zh\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0},\"en\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0}},\"last_checked_at\":\"{TIME}\",\"last_updated_at\":null,\"last_error\":\"RAG_INDEX_SOURCE_URL is empty\",\"remote_corpus_hash\":null,\"is_latest\":null}"
+  },
+  {
+   "name": "docs_index_status",
+   "method": "GET",
+   "path": "/api/v1/ai/docs-index/status",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"source\":\"bundled-image\",\"corpus_hash\":null,\"embedding_model\":\"BAAI/bge-m3\",\"languages\":{\"zh\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0},\"en\":{\"build_time\":null,\"chunk_count\":0,\"dim\":0}},\"last_checked_at\":\"{TIME}\",\"last_updated_at\":null,\"last_error\":\"RAG_INDEX_SOURCE_URL is empty\",\"remote_corpus_hash\":null,\"is_latest\":null}"
+  },
+  {
+   "name": "ai_test_provider",
+   "method": "POST",
+   "path": "/api/v1/ai/test-provider",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"success\":true,\"error_code\":null,\"error_message\":null,\"latency_ms\":\"{LATENCY}\",\"preview\":\"hi-reply\"}",
+   "request_body": "{\"provider\": {\"apiKey\": \"sk-test\", \"baseUrl\": \"https://example.com/v1\", \"textModel\": \"test-model\"}, \"capability\": \"text\"}"
+  },
+  {
+   "name": "ai_ask",
+   "method": "POST",
+   "path": "/api/v1/ai/ask",
+   "status": 400,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"user has no ai_config (kind=text)\",\"request_id\":\"{RID}\"},\"detail\":\"user has no ai_config (kind=text)\",\"error_code\":\"AI_NO_CHAT_PROVIDER\"}",
+   "request_body": "{\"query\": \"如何导出账本？\", \"locale\": \"zh\"}"
+  },
+  {
    "name": "admin_data_cleanup_scan",
    "method": "GET",
    "path": "/api/v1/admin/data-cleanup/scan",
@@ -738,7 +796,23 @@
    "path": "/api/v1/admin/backup/runs",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"items\":[],\"total\":0}"
+   "body": "{\"items\":[{\"id\":1,\"schedule_id\":null,\"schedule_name\":null,\"started_at\":\"{TIME}\",\"finished_at\":\"{TIME}\",\"status\":\"succeeded\",\"backup_filename\":\"raw-backup.tar.gz\",\"bytes_total\":1234,\"error_message\":null,\"log_text\":\"raw log\",\"targets\":[]}],\"total\":1}"
+  },
+  {
+   "name": "admin_backup_run_detail",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/runs/1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":1,\"schedule_id\":null,\"schedule_name\":null,\"started_at\":\"{TIME}\",\"finished_at\":\"{TIME}\",\"status\":\"succeeded\",\"backup_filename\":\"raw-backup.tar.gz\",\"bytes_total\":1234,\"error_message\":null,\"log_text\":\"raw log\",\"targets\":[]}"
+  },
+  {
+   "name": "admin_backup_run_missing",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/runs/999",
+   "status": 404,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"run not found\",\"request_id\":\"{RID}\"},\"detail\":\"run not found\"}"
   },
   {
    "name": "admin_backup_restores",
@@ -746,7 +820,31 @@
    "path": "/api/v1/admin/backup/restores",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"items\":[]}"
+   "body": "{\"items\":[{\"run_id\":1,\"phase\":\"done\",\"started_at\":\"{TIME}\",\"finished_at\":\"{TIME}\",\"bytes_total\":1234,\"bytes_downloaded\":1234,\"error_message\":null,\"extracted_path\":\"/tmp/raw-restore\",\"source_remote_id\":null,\"source_remote_name\":null,\"backup_filename\":\"raw-backup.tar.gz\"}]}"
+  },
+  {
+   "name": "admin_backup_restore_detail",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/restores/1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"run_id\":1,\"phase\":\"done\",\"started_at\":\"{TIME}\",\"finished_at\":\"{TIME}\",\"bytes_total\":1234,\"bytes_downloaded\":1234,\"error_message\":null,\"extracted_path\":\"/tmp/raw-restore\",\"source_remote_id\":null,\"source_remote_name\":null,\"backup_filename\":\"raw-backup.tar.gz\"}"
+  },
+  {
+   "name": "admin_backup_restore_delete",
+   "method": "DELETE",
+   "path": "/api/v1/admin/backup/restores/1",
+   "status": 204,
+   "content_type": "application/json",
+   "body": ""
+  },
+  {
+   "name": "admin_backup_restore_after_delete",
+   "method": "GET",
+   "path": "/api/v1/admin/backup/restores/1",
+   "status": 404,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"restore not found\",\"request_id\":\"{RID}\"},\"detail\":\"restore not found\"}"
   },
   {
    "name": "admin_backups_artifacts",
@@ -833,6 +931,40 @@
    "request_body": "{\"name\": \"daily2\", \"enabled\": false}"
   },
   {
+   "name": "admin_backup_remote2_create",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/remotes",
+   "status": 201,
+   "content_type": "application/json",
+   "body": "{\"id\":2,\"name\":\"raw-s3-2\",\"backend_type\":\"s3\",\"encrypted\":false,\"config_summary\":{\"endpoint\":\"https://s3.example.com\",\"access_key_id\":\"AK\",\"secret_access_key\":\"******\",\"region\":\"us-east-1\",\"bucket\":\"bucket\"},\"last_test_at\":null,\"last_test_ok\":null,\"last_test_error\":null,\"created_at\":\"{TIME}\"}",
+   "request_body": "{\"name\": \"raw-s3-2\", \"backend_type\": \"s3\", \"config\": {\"endpoint\": \"https://s3.example.com\", \"access_key_id\": \"AK\", \"secret_access_key\": \"SK\", \"region\": \"us-east-1\", \"bucket\": \"bucket\"}, \"encrypted\": false}"
+  },
+  {
+   "name": "admin_backup_schedule2_create",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/schedules",
+   "status": 201,
+   "content_type": "application/json",
+   "body": "{\"id\":2,\"name\":\"run-now\",\"cron_expr\":\"0 3 * * *\",\"retention_days\":7,\"include_attachments\":false,\"enabled\":true,\"next_run_at\":\"{TIME}\",\"last_run_at\":null,\"last_run_status\":null,\"remote_ids\":[2],\"created_at\":\"{TIME}\"}",
+   "request_body": "{\"name\": \"run-now\", \"cron_expr\": \"0 3 * * *\", \"retention_days\": 7, \"include_attachments\": false, \"enabled\": true, \"remote_ids\": [2]}"
+  },
+  {
+   "name": "admin_backup_schedule_run_now",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/schedules/2/run-now",
+   "status": 202,
+   "content_type": "application/json",
+   "body": "{\"id\":0,\"schedule_id\":2,\"schedule_name\":\"run-now\",\"started_at\":\"{TIME}\",\"finished_at\":null,\"status\":\"running\",\"backup_filename\":null,\"bytes_total\":null,\"error_message\":null,\"log_text\":null,\"targets\":[]}"
+  },
+  {
+   "name": "admin_backup_schedule_run_now_missing",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/schedules/999/run-now",
+   "status": 404,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"schedule not found\",\"request_id\":\"{RID}\"},\"detail\":\"schedule not found\"}"
+  },
+  {
    "name": "admin_backup_schedule_delete",
    "method": "DELETE",
    "path": "/api/v1/admin/backup/schedules/1",
@@ -841,12 +973,28 @@
    "body": ""
   },
   {
+   "name": "admin_backup_remote_test_missing",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/remotes/999/test",
+   "status": 404,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"remote not found\",\"request_id\":\"{RID}\"},\"detail\":\"remote not found\"}"
+  },
+  {
    "name": "admin_backup_remote_delete",
    "method": "DELETE",
    "path": "/api/v1/admin/backup/remotes/1",
    "status": 204,
    "content_type": "application/json",
    "body": ""
+  },
+  {
+   "name": "admin_backup_prepare_restore_missing",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/runs/999/prepare-restore",
+   "status": 404,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"run not found\",\"request_id\":\"{RID}\"},\"detail\":\"run not found\"}"
   },
   {
    "name": "admin_debug_snapshot",
@@ -1295,6 +1443,152 @@
    "body": "{\"results\":null,\"accepted\":1,\"rejected\":0,\"conflict_count\":0,\"conflict_samples\":[],\"server_cursor\":25,\"server_timestamp\":\"{TIME}\"}",
    "request_body": "{\"device_id\": \"raw-device\", \"changes\": [{\"ledger_id\": \"L2\", \"entity_type\": \"account\", \"entity_sync_id\": \"accpush1\", \"action\": \"upsert\", \"updated_at\": \"2026-05-20T00:00:00Z\", \"payload\": {\"syncId\": \"accpush1\", \"name\": \"推送账户\", \"type\": \"cash\", \"currency\": \"CNY\", \"initialBalance\": 10.0}}]}",
    "auth": "app"
+  },
+  {
+   "name": "sync_push_snapshot",
+   "method": "POST",
+   "path": "/api/v1/sync/push",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"results\":null,\"accepted\":1,\"rejected\":0,\"conflict_count\":0,\"conflict_samples\":[],\"server_cursor\":26,\"server_timestamp\":\"{TIME}\"}",
+   "request_body": "{\"device_id\": \"raw-device\", \"changes\": [{\"ledger_id\": \"L2\", \"entity_type\": \"ledger_snapshot\", \"entity_sync_id\": \"L2\", \"action\": \"upsert\", \"updated_at\": \"2026-05-20T00:00:00Z\", \"payload\": {\"content\": \"{\\\"ledgerName\\\":\\\"目标账本\\\",\\\"currency\\\":\\\"CNY\\\",\\\"count\\\":0,\\\"items\\\":[],\\\"accounts\\\":[],\\\"categories\\\":[],\\\"tags\\\":[]}\"}}]}",
+   "auth": "app"
+  },
+  {
+   "name": "backup_create",
+   "method": "POST",
+   "path": "/api/v1/admin/backups/create",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"snapshot_id\":\"{UUID}\",\"ledger_id\":\"L2\",\"created_at\":\"{TIME}\"}",
+   "request_body": "{\"ledger_id\": \"L2\", \"note\": \"raw-create\"}",
+   "capture": {
+    "created_snapshot_id": "snapshot_id"
+   }
+  },
+  {
+   "name": "backup_restore_created",
+   "method": "POST",
+   "path": "/api/v1/admin/backups/restore",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"restored\":true,\"ledger_id\":\"L2\",\"change_id\":27}",
+   "request_body": "{\"snapshot_id\": \"{created_snapshot_id}\"}"
+  },
+  {
+   "name": "backup_upload_snapshot",
+   "method": "POST",
+   "path": "/api/v1/admin/backups/upload-snapshot",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"ledger_id\":\"L2\",\"kind\":\"snapshot\",\"file_name\":\"L2-{UUID}.json\",\"content_type\":\"application/json\",\"checksum\":\"74aebc3fd676c8941469ed2c4b384fd1415828a01af06080b33cb55d86d95c10\",\"size\":207,\"created_at\":\"{TIME}\",\"created_by\":\"{UID}\",\"note\":\"raw-upload\",\"metadata\":{\"channel\":\"raw\"},\"snapshot_id\":\"{UUID}\"}",
+   "request_body": "{\"ledger_id\": \"L2\", \"payload\": {\"ledgerName\": \"目标账本\", \"currency\": \"CNY\", \"count\": 0, \"items\": [], \"accounts\": [], \"categories\": [], \"tags\": []}, \"note\": \"raw-upload\", \"metadata\": {\"channel\": \"raw\"}}",
+   "capture": {
+    "uploaded_snapshot_id": "snapshot_id"
+   }
+  },
+  {
+   "name": "backup_upload_db",
+   "method": "POST",
+   "path": "/api/v1/admin/backups/upload-db",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"id\":\"{UUID}\",\"ledger_id\":\"L2\",\"kind\":\"db\",\"file_name\":\"raw.sqlite3\",\"content_type\":\"application/octet-stream\",\"checksum\":\"a75dc48043fe1bc851f177fc39708824f328926a42f3e855d1c7a7c05c146d51\",\"size\":14,\"created_at\":\"{TIME}\",\"created_by\":\"{UID}\",\"note\":\"raw-db\",\"metadata\":{\"channel\":\"raw\"},\"snapshot_id\":null}",
+   "multipart": {
+    "fields": {
+     "ledger_id": "L2",
+     "note": "raw-db",
+     "metadata": "{\"channel\":\"raw\"}"
+    },
+    "file": {
+     "field": "file",
+     "name": "raw.sqlite3",
+     "mime": "application/octet-stream",
+     "content_base64": "c3FsaXRlLXBheWxvYWQ="
+    }
+   }
+  },
+  {
+   "name": "backup_artifacts_after",
+   "method": "GET",
+   "path": "/api/v1/admin/backups/artifacts?ledger_id=L2",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"{UUID}\",\"ledger_id\":\"L2\",\"kind\":\"db\",\"file_name\":\"raw.sqlite3\",\"content_type\":\"application/octet-stream\",\"checksum\":\"a75dc48043fe1bc851f177fc39708824f328926a42f3e855d1c7a7c05c146d51\",\"size\":14,\"created_at\":\"{TIME}\",\"created_by\":\"{UID}\",\"note\":\"raw-db\",\"metadata\":{\"channel\":\"raw\"}},{\"id\":\"{UUID}\",\"ledger_id\":\"L2\",\"kind\":\"snapshot\",\"file_name\":\"L2-{UUID}.json\",\"content_type\":\"application/json\",\"checksum\":\"74aebc3fd676c8941469ed2c4b384fd1415828a01af06080b33cb55d86d95c10\",\"size\":207,\"created_at\":\"{TIME}\",\"created_by\":\"{UID}\",\"note\":\"raw-upload\",\"metadata\":{\"channel\":\"raw\"}}]"
+  },
+  {
+   "name": "backup_restore_uploaded",
+   "method": "POST",
+   "path": "/api/v1/admin/backups/restore",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"restored\":true,\"ledger_id\":\"L2\",\"change_id\":28}",
+   "request_body": "{\"snapshot_id\": \"{uploaded_snapshot_id}\"}"
+  },
+  {
+   "name": "import_upload_exec",
+   "method": "POST",
+   "path": "/api/v1/import/upload",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"import_token\":\"{IMPORT_TOKEN}\",\"expires_at\":\"{TIME}\",\"source_format\":\"beecount\",\"headers\":[\"Type\",\"Category\",\"Subcategory\",\"Amount\",\"Account\",\"From Account\",\"To Account\",\"Note\",\"Time\",\"Tags\",\"Attachments\"],\"suggested_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"current_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"target_ledger_id\":\"L2\",\"dedup_strategy\":\"skip_duplicates\",\"auto_tag_names\":[],\"stats\":{\"total_rows\":2,\"time_range_start\":\"2024-05-01T12:30:00+00:00\",\"time_range_end\":\"2024-05-02T09:15:00+00:00\",\"total_signed_amount\":\"-63.00\",\"by_type\":{\"expense_count\":2,\"expense_total\":\"63.00\",\"income_count\":0,\"income_total\":\"0\",\"transfer_count\":0},\"accounts\":{\"new_names\":[\"微信\"],\"matched_names\":[\"招行\"]},\"categories\":{\"new_names\":[\"Coffee\",\"Food\",\"Lunch\"],\"matched_names\":[]},\"tags\":{\"new_names\":[],\"matched_names\":[]},\"skipped_dedup\":0,\"parse_errors\":[],\"parse_errors_total\":0,\"parse_warnings\":[],\"parse_warnings_total\":0},\"sample_rows\":[{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Lunch\",\"Amount\":\"35.00\",\"Account\":\"招行\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"星巴克\",\"Time\":\"2024-05-01 12:30:00\",\"Tags\":\"\",\"Attachments\":\"\"},{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Coffee\",\"Amount\":\"28.00\",\"Account\":\"微信\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"瑞幸\",\"Time\":\"2024-05-02 09:15:00\",\"Tags\":\"\",\"Attachments\":\"\"}],\"sample_transactions\":[{\"tx_type\":\"expense\",\"amount\":\"35.00\",\"happened_at\":\"2024-05-01T12:30:00+00:00\",\"note\":\"星巴克\",\"category_name\":\"Lunch\",\"parent_category_name\":\"Food\",\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":2},{\"tx_type\":\"expense\",\"amount\":\"28.00\",\"happened_at\":\"2024-05-02T09:15:00+00:00\",\"note\":\"瑞幸\",\"category_name\":\"Coffee\",\"parent_category_name\":\"Food\",\"account_name\":\"微信\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":3}]}",
+   "multipart": {
+    "fields": {
+     "target_ledger_id": "L2"
+    },
+    "file": {
+     "name": "exec.csv",
+     "mime": "text/csv",
+     "content_base64": "VHlwZSxDYXRlZ29yeSxTdWJjYXRlZ29yeSxBbW91bnQsQWNjb3VudCxGcm9tIEFjY291bnQsVG8gQWNjb3VudCxOb3RlLFRpbWUsVGFncyxBdHRhY2htZW50cwpFeHBlbnNlLEZvb2QsTHVuY2gsMzUuMDAs5oub6KGMLCws5pif5be05YWLLDIwMjQtMDUtMDEgMTI6MzA6MDAsLApFeHBlbnNlLEZvb2QsQ29mZmVlLDI4LjAwLOW+ruS/oSwsLOeRnuW5uCwyMDI0LTA1LTAyIDA5OjE1OjAwLCwK"
+    }
+   },
+   "capture": {
+    "exec_import_token": "import_token"
+   }
+  },
+  {
+   "name": "import_preview_exec",
+   "method": "POST",
+   "path": "/api/v1/import/{exec_import_token}/preview",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"import_token\":\"{IMPORT_TOKEN}\",\"expires_at\":\"{TIME}\",\"source_format\":\"beecount\",\"headers\":[\"Type\",\"Category\",\"Subcategory\",\"Amount\",\"Account\",\"From Account\",\"To Account\",\"Note\",\"Time\",\"Tags\",\"Attachments\"],\"suggested_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"current_mapping\":{\"tx_type\":\"Type\",\"amount\":\"Amount\",\"happened_at\":\"Time\",\"category_name\":\"Category\",\"subcategory_name\":\"Subcategory\",\"account_name\":\"Account\",\"from_account_name\":\"From Account\",\"to_account_name\":\"To Account\",\"note\":\"Note\",\"currency\":null,\"tags\":[\"Tags\"],\"datetime_format\":null,\"strip_currency_symbols\":false,\"expense_is_negative\":false,\"tz_offset_minutes\":null},\"target_ledger_id\":\"L2\",\"dedup_strategy\":\"skip_duplicates\",\"auto_tag_names\":[],\"stats\":{\"total_rows\":2,\"time_range_start\":\"2024-05-01T12:30:00+00:00\",\"time_range_end\":\"2024-05-02T09:15:00+00:00\",\"total_signed_amount\":\"-63.00\",\"by_type\":{\"expense_count\":2,\"expense_total\":\"63.00\",\"income_count\":0,\"income_total\":\"0\",\"transfer_count\":0},\"accounts\":{\"new_names\":[\"微信\"],\"matched_names\":[\"招行\"]},\"categories\":{\"new_names\":[\"Coffee\",\"Food\",\"Lunch\"],\"matched_names\":[]},\"tags\":{\"new_names\":[],\"matched_names\":[]},\"skipped_dedup\":0,\"parse_errors\":[],\"parse_errors_total\":0,\"parse_warnings\":[],\"parse_warnings_total\":0},\"sample_rows\":[{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Lunch\",\"Amount\":\"35.00\",\"Account\":\"招行\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"星巴克\",\"Time\":\"2024-05-01 12:30:00\",\"Tags\":\"\",\"Attachments\":\"\"},{\"Type\":\"Expense\",\"Category\":\"Food\",\"Subcategory\":\"Coffee\",\"Amount\":\"28.00\",\"Account\":\"微信\",\"From Account\":\"\",\"To Account\":\"\",\"Note\":\"瑞幸\",\"Time\":\"2024-05-02 09:15:00\",\"Tags\":\"\",\"Attachments\":\"\"}],\"sample_transactions\":[{\"tx_type\":\"expense\",\"amount\":\"35.00\",\"happened_at\":\"2024-05-01T12:30:00+00:00\",\"note\":\"星巴克\",\"category_name\":\"Lunch\",\"parent_category_name\":\"Food\",\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":2},{\"tx_type\":\"expense\",\"amount\":\"28.00\",\"happened_at\":\"2024-05-02T09:15:00+00:00\",\"note\":\"瑞幸\",\"category_name\":\"Coffee\",\"parent_category_name\":\"Food\",\"account_name\":\"微信\",\"from_account_name\":null,\"to_account_name\":null,\"tag_names\":[],\"source_row_number\":3}]}",
+   "request_body": "{\"target_ledger_id\": \"L2\"}"
+  },
+  {
+   "name": "import_execute",
+   "method": "POST",
+   "path": "/api/v1/import/{exec_import_token}/execute",
+   "status": 200,
+   "content_type": "text/event-stream; charset=utf-8",
+   "body": "event: stage\ndata: {\"stage\": \"accounts\", \"done\": 1, \"total\": 1}\n\nevent: stage\ndata: {\"stage\": \"categories\", \"done\": 1, \"total\": 3}\n\nevent: stage\ndata: {\"stage\": \"categories\", \"done\": 2, \"total\": 3}\n\nevent: stage\ndata: {\"stage\": \"categories\", \"done\": 3, \"total\": 3}\n\nevent: stage\ndata: {\"stage\": \"transactions\", \"done\": 2, \"total\": 2, \"skipped\": 0}\n\nevent: complete\ndata: {\"created_tx_count\": 2, \"skipped_count\": 0, \"new_change_id\": 34}\n\n",
+   "request_headers": {
+    "X-Device-ID": "raw-device"
+   }
+  },
+  {
+   "name": "admin_backup_prepare_restore",
+   "method": "POST",
+   "path": "/api/v1/admin/backup/runs/1/prepare-restore",
+   "status": 202,
+   "content_type": "application/json",
+   "body": "{\"run_id\":1,\"phase\":\"downloading\",\"started_at\":\"{TIME}\",\"finished_at\":null,\"bytes_total\":1234,\"bytes_downloaded\":0,\"error_message\":null,\"extracted_path\":null,\"source_remote_id\":null,\"source_remote_name\":null,\"backup_filename\":\"raw-backup.tar.gz\"}"
+  },
+  {
+   "name": "attachment_thumbnail",
+   "method": "GET",
+   "path": "/api/v1/attachments/{upload_file_id}/thumbnail",
+   "status": 200,
+   "content_type": "image/jpeg",
+   "body_arch": true
+  },
+  {
+   "name": "metrics",
+   "method": "GET",
+   "path": "/metrics",
+   "status": 200,
+   "content_type": "text/plain; charset=utf-8",
+   "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 174.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 165.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 8.0\n# TYPE beecount_shared_ledger_invites_accepted_total counter\nbeecount_shared_ledger_invites_accepted_total 1.0\n# TYPE beecount_shared_ledger_invites_created_total counter\nbeecount_shared_ledger_invites_created_total 2.0\n# TYPE beecount_shared_ledger_invites_revoked_total counter\nbeecount_shared_ledger_invites_revoked_total 1.0\n# TYPE beecount_sync_pull_requests_total counter\nbeecount_sync_pull_requests_total 1.0\n# TYPE beecount_sync_push_requests_total counter\nbeecount_sync_push_requests_total 2.0\n# TYPE beecount_shared_ledger_member_removed_total counter\nbeecount_shared_ledger_member_removed_total{self_leave=\"true\"} 1.0\n"
   }
  ]
 }

@@ -40,8 +40,9 @@ def seed_db(email: str) -> str:
     from datetime import datetime, timezone
     from src.database import SessionLocal
     from src.models import (
-        Device, ExchangeRateCache, Ledger, LedgerMember, ReadBudgetProjection, ReadTxProjection,
-        SyncChange, User, UserAccountProjection, UserCategoryProjection, UserTagProjection,
+        BackupRun, Device, ExchangeRateCache, Ledger, LedgerMember, ReadBudgetProjection,
+        ReadTxProjection, SyncChange, User, UserAccountProjection, UserCategoryProjection,
+        UserTagProjection,
     )
     now = datetime(2026, 5, 1, tzinfo=timezone.utc)
     with SessionLocal() as db:
@@ -61,6 +62,13 @@ def seed_db(email: str) -> str:
             base_currency='CNY', rate_date='2026-05-01', source='seed',
             payload_json={'USD': '7.2', 'EUR': '7.8'},
             fetched_at=datetime.now(timezone.utc),
+        ))
+        db.add(BackupRun(
+            id=1, user_id=uid, schedule_id=None,
+            started_at=datetime(2026, 5, 1, 1, 0, tzinfo=timezone.utc),
+            finished_at=datetime(2026, 5, 1, 1, 5, tzinfo=timezone.utc),
+            status='succeeded', backup_filename='raw-backup.tar.gz',
+            bytes_total=1234, error_message=None, log_text='raw log',
         ))
         db.add(Ledger(id='L2-i', external_id='L2', user_id=uid, name='目标账本', currency='CNY',
                       month_start_day=1, created_at=datetime(2026, 5, 2, tzinfo=timezone.utc)))
@@ -156,6 +164,7 @@ VOLATILE_FIELDS = (
     'server_timestamp', 'created_at', 'expires_at', 'last_used_at',
     'last_seen_at', 'revoked_at', 'next_due_at', 'time', 'lastSeenAt', 'joined_at', 'enabled_at',
     'fetched_at', 'next_run_at', 'last_run_at', 'last_test_at',
+    'ts', 'last_checked_at', 'last_updated_at', 'started_at', 'finished_at',
 )
 
 
@@ -186,6 +195,10 @@ def normalize_body(text: str, uid: str, case_name: str = '') -> str:
                   lambda m: m.group(1) + '"{RECOVERY_CODE}"' + m.group(2), text)
     text = re.sub(r'"request_id":"[0-9a-f]{32}"', '"request_id":"{RID}"', text)
     text = re.sub(r'("days_since_first_tx"\s*:\s*)\d+', lambda m: m.group(1) + '"{DAYS}"', text)
+    text = re.sub(r'("latency_ms"\s*:\s*)\d+', lambda m: m.group(1) + '"{LATENCY}"', text)
+    if case_name == 'net_worth_history':
+        cur_month = time.strftime('%Y-%m')
+        text = text.replace(f'"bucket":"{cur_month}"', '"bucket":"{CURRENT_MONTH}"')
     if case_name == 'version':
         text = re.sub(r'("version"\s*:\s*")[^"]*(")',
                       lambda m: m.group(1) + '{VERSION}' + m.group(2), text)
@@ -226,6 +239,11 @@ import shutil
 _raw_attach_tmp = tempfile.mkdtemp(prefix='parity-rest-raw-')
 os.environ['ATTACHMENT_STORAGE_DIR'] = os.path.join(_raw_attach_tmp, 'attachments')
 os.makedirs(os.environ['ATTACHMENT_STORAGE_DIR'], exist_ok=True)
+os.environ['RAG_INDEX_CACHE_DIR'] = os.path.join(_raw_attach_tmp, 'rag-index')
+os.environ['RAG_INDEX_SOURCE_URL'] = ''
+os.environ['RCLONE_CONFIG_PATH'] = os.path.join(_raw_attach_tmp, 'rclone.conf')
+os.environ['RESTORE_DIR'] = os.path.join(_raw_attach_tmp, 'restore')
+os.environ['BACKUP_STAGING_DIR'] = os.path.join(_raw_attach_tmp, 'backup-staging')
 
 cases = []
 with UpstreamServer() as srv:
@@ -257,14 +275,27 @@ with UpstreamServer() as srv:
     app_jwt = json.loads(r.read().decode('utf-8', 'replace'))['access_token']
     api.close()
     uid = seed_db(email)
+    _restore_status_dir = os.path.join(os.environ['RESTORE_DIR'], '1')
+    os.makedirs(_restore_status_dir, exist_ok=True)
+    with open(os.path.join(_restore_status_dir, 'status.json'), 'w', encoding='utf-8') as _sf:
+        json.dump({
+            'run_id': 1, 'phase': 'done',
+            'started_at': '2026-05-01T01:00:00+00:00',
+            'finished_at': '2026-05-01T01:05:00+00:00',
+            'bytes_total': 1234, 'bytes_downloaded': 1234,
+            'error_message': None, 'extracted_path': '/tmp/raw-restore',
+            'source_remote_id': None, 'source_remote_name': None,
+            'backup_filename': 'raw-backup.tar.gz',
+        }, _sf)
     jwt_header = {'Authorization': f'Bearer {jwt}'}
     app_jwt_header = {'Authorization': f'Bearer {app_jwt}'}
 
     def step(name, method, path, body=None, auth='web', capture=None, auth_var=None,
-             multipart=None, binary=False, headers=None):
+             multipart=None, binary=False, headers=None, arch_binary=False):
         return {'name': name, 'method': method, 'path': path, 'body': body,
                 'auth': auth, 'capture': capture or {}, 'auth_var': auth_var,
-                'multipart': multipart, 'binary': binary, 'headers': headers}
+                'multipart': multipart, 'binary': binary, 'headers': headers,
+                'arch_binary': arch_binary}
 
     steps = [
         # ---------------- 只读数据接口 ----------------
@@ -281,6 +312,7 @@ with UpstreamServer() as srv:
         step('budgets_usage', 'GET', '/api/v1/read/ledgers/L1/budgets/usage'),
         step('workspace_csv', 'GET', '/api/v1/read/workspace/transactions.csv?ledger_id=L1&tx_ids=t1&tx_ids=t3'),
         step('ledger_counts', 'GET', '/api/v1/read/workspace/ledger-counts?ledger_id=L1'),
+        step('net_worth_history', 'GET', '/api/v1/read/workspace/net-worth-history?ledger_id=L2&tz_offset_minutes=0'),
         step('exchange_rates', 'GET', '/api/v1/read/exchange-rates?base=cny'),
         step('exchange_rate_overrides', 'GET', '/api/v1/read/exchange-rate-overrides'),
         step('workspace_transactions', 'GET', '/api/v1/read/workspace/transactions?ledger_id=L1'),
@@ -425,12 +457,26 @@ with UpstreamServer() as srv:
         step('admin_devices', 'GET', '/api/v1/admin/devices'),
         step('admin_devices_online', 'GET', '/api/v1/admin/devices/online'),
         step('admin_health', 'GET', '/api/v1/admin/health'),
+        step('admin_logs', 'GET', '/api/v1/admin/logs'),
+        step('admin_rag_refresh', 'POST', '/api/v1/admin/rag/refresh'),
+        step('admin_rag_status', 'GET', '/api/v1/admin/rag/status'),
+        step('docs_index_status', 'GET', '/api/v1/ai/docs-index/status'),
+        step('ai_test_provider', 'POST', '/api/v1/ai/test-provider',
+             {'provider': {'apiKey': 'sk-test', 'baseUrl': 'https://example.com/v1',
+                           'textModel': 'test-model'}, 'capability': 'text'}),
+        step('ai_ask', 'POST', '/api/v1/ai/ask',
+             {'query': '如何导出账本？', 'locale': 'zh'}),
         step('admin_data_cleanup_scan', 'GET', '/api/v1/admin/data-cleanup/scan'),
         step('admin_sync_errors', 'GET', '/api/v1/admin/sync/errors'),
         step('admin_backup_remotes', 'GET', '/api/v1/admin/backup/remotes'),
         step('admin_backup_schedules', 'GET', '/api/v1/admin/backup/schedules'),
         step('admin_backup_runs', 'GET', '/api/v1/admin/backup/runs'),
+        step('admin_backup_run_detail', 'GET', '/api/v1/admin/backup/runs/1'),
+        step('admin_backup_run_missing', 'GET', '/api/v1/admin/backup/runs/999'),
         step('admin_backup_restores', 'GET', '/api/v1/admin/backup/restores'),
+        step('admin_backup_restore_detail', 'GET', '/api/v1/admin/backup/restores/1'),
+        step('admin_backup_restore_delete', 'DELETE', '/api/v1/admin/backup/restores/1', None),
+        step('admin_backup_restore_after_delete', 'GET', '/api/v1/admin/backup/restores/1'),
         step('admin_backups_artifacts', 'GET', '/api/v1/admin/backups/artifacts'),
         step('admin_backup_rclone_config_empty', 'GET', '/api/v1/admin/backup/rclone-config'),
         step('admin_backup_remote_create', 'POST', '/api/v1/admin/backup/remotes',
@@ -449,8 +495,20 @@ with UpstreamServer() as srv:
         step('admin_backup_schedules_after_create', 'GET', '/api/v1/admin/backup/schedules'),
         step('admin_backup_schedule_update', 'PATCH', '/api/v1/admin/backup/schedules/1',
              {'name': 'daily2', 'enabled': False}),
+        step('admin_backup_remote2_create', 'POST', '/api/v1/admin/backup/remotes',
+             {'name': 'raw-s3-2', 'backend_type': 's3',
+              'config': {'endpoint': 'https://s3.example.com', 'access_key_id': 'AK',
+                         'secret_access_key': 'SK', 'region': 'us-east-1', 'bucket': 'bucket'},
+              'encrypted': False}),
+        step('admin_backup_schedule2_create', 'POST', '/api/v1/admin/backup/schedules',
+             {'name': 'run-now', 'cron_expr': '0 3 * * *', 'retention_days': 7,
+              'include_attachments': False, 'enabled': True, 'remote_ids': [2]}),
+        step('admin_backup_schedule_run_now', 'POST', '/api/v1/admin/backup/schedules/2/run-now', None),
+        step('admin_backup_schedule_run_now_missing', 'POST', '/api/v1/admin/backup/schedules/999/run-now', None),
         step('admin_backup_schedule_delete', 'DELETE', '/api/v1/admin/backup/schedules/1', None),
+        step('admin_backup_remote_test_missing', 'POST', '/api/v1/admin/backup/remotes/999/test', None),
         step('admin_backup_remote_delete', 'DELETE', '/api/v1/admin/backup/remotes/1', None),
+        step('admin_backup_prepare_restore_missing', 'POST', '/api/v1/admin/backup/runs/999/prepare-restore', None),
         step('admin_debug_snapshot', 'GET', '/api/v1/admin/debug/snapshot/L1'),
         step('admin_user_create', 'POST', '/api/v1/admin/users',
              {'email': 'admin-created@example.com', 'password': 'password123',
@@ -551,6 +609,52 @@ with UpstreamServer() as srv:
                   'payload': {'syncId': 'accpush1', 'name': '推送账户', 'type': 'cash',
                               'currency': 'CNY', 'initialBalance': 10.0},
               }]}, 'app'),
+        step('sync_push_snapshot', 'POST', '/api/v1/sync/push',
+             {'device_id': 'raw-device',
+              'changes': [{
+                  'ledger_id': 'L2', 'entity_type': 'ledger_snapshot', 'entity_sync_id': 'L2',
+                  'action': 'upsert', 'updated_at': '2026-05-20T00:00:00Z',
+                  'payload': {'content': '{"ledgerName":"目标账本","currency":"CNY","count":0,"items":[],"accounts":[],"categories":[],"tags":[]}'},
+              }]}, 'app'),
+        step('backup_create', 'POST', '/api/v1/admin/backups/create',
+             {'ledger_id': 'L2', 'note': 'raw-create'}, capture={'created_snapshot_id': 'snapshot_id'}),
+        step('backup_restore_created', 'POST', '/api/v1/admin/backups/restore',
+             {'snapshot_id': '{created_snapshot_id}'}),
+        step('backup_upload_snapshot', 'POST', '/api/v1/admin/backups/upload-snapshot',
+             {'ledger_id': 'L2',
+              'payload': {'ledgerName': '目标账本', 'currency': 'CNY', 'count': 0,
+                          'items': [], 'accounts': [], 'categories': [], 'tags': []},
+              'note': 'raw-upload', 'metadata': {'channel': 'raw'}},
+             capture={'uploaded_snapshot_id': 'snapshot_id'}),
+        step('backup_upload_db', 'POST', '/api/v1/admin/backups/upload-db',
+             multipart={
+                 'fields': {'ledger_id': 'L2', 'note': 'raw-db', 'metadata': '{"channel":"raw"}'},
+                 'file': {'field': 'file', 'name': 'raw.sqlite3', 'mime': 'application/octet-stream',
+                          'content_base64': 'c3FsaXRlLXBheWxvYWQ='},
+             }),
+        step('backup_artifacts_after', 'GET', '/api/v1/admin/backups/artifacts?ledger_id=L2'),
+        step('backup_restore_uploaded', 'POST', '/api/v1/admin/backups/restore',
+             {'snapshot_id': '{uploaded_snapshot_id}'}),
+        step('import_upload_exec', 'POST', '/api/v1/import/upload',
+             multipart={
+                 'fields': {'target_ledger_id': 'L2'},
+                 'file': {
+                     'name': 'exec.csv', 'mime': 'text/csv',
+                     'content_base64': base64.b64encode((
+                         'Type,Category,Subcategory,Amount,Account,From Account,To Account,Note,Time,Tags,Attachments\n'
+                         'Expense,Food,Lunch,35.00,招行,,,星巴克,2024-05-01 12:30:00,,\n'
+                         'Expense,Food,Coffee,28.00,微信,,,瑞幸,2024-05-02 09:15:00,,\n'
+                     ).encode('utf-8')).decode('ascii'),
+                 },
+             },
+             capture={'exec_import_token': 'import_token'}),
+        step('import_preview_exec', 'POST', '/api/v1/import/{exec_import_token}/preview',
+             {'target_ledger_id': 'L2'}),
+        step('import_execute', 'POST', '/api/v1/import/{exec_import_token}/execute', None,
+             headers={'X-Device-ID': 'raw-device'}),
+        step('admin_backup_prepare_restore', 'POST', '/api/v1/admin/backup/runs/1/prepare-restore', None),
+        step('attachment_thumbnail', 'GET', '/api/v1/attachments/{upload_file_id}/thumbnail', arch_binary=True),
+        step('metrics', 'GET', '/metrics'),
     ]
 
     variables: dict[str, str] = {'UID': uid}
@@ -593,6 +697,20 @@ with UpstreamServer() as srv:
             chunks.append(f'\r\n--{boundary}--\r\n'.encode())
             raw_body = b''.join(chunks)
             headers['Content-Type'] = f'multipart/form-data; boundary={boundary}'
+        if name == 'admin_logs':
+            import logging as _logging
+            from src.logging_ring import get_ring_buffer as _get_ring_buffer
+            _buf = _get_ring_buffer()
+            if _buf is not None:
+                _buf._buffer.clear()
+                _buf._seq = 0
+            _logging.getLogger('raw.test').info('hello raw log')
+            _logging.getLogger('src.routers.sync').warning('sync warn raw')
+        if name == 'ai_test_provider':
+            import src.routers.ai.test_provider as _tpm
+            async def _fake_test_text(*_args, **_kwargs):
+                return 'hi-reply'
+            _tpm._test_text = _fake_test_text
         if name == 'ai_parse_text':
             from src.database import SessionLocal
             from src.models import UserProfile
@@ -623,7 +741,9 @@ with UpstreamServer() as srv:
                 'status': r.status,
                 'content_type': (r.getheader('content-type') or ''),
             }
-            if st.get('binary'):
+            if st.get('arch_binary'):
+                case['body_arch'] = True
+            elif st.get('binary'):
                 case['body_base64'] = base64.b64encode(raw_bytes).decode('ascii')
             else:
                 case['body'] = normalize_body(raw, uid, name)
