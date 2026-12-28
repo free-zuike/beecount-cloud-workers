@@ -24712,6 +24712,253 @@
     "model": "Body_upload_category_icon_category_icons_upload_post"
   },
   {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {},
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {}
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Field required",
+        "input": {}
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "action": null
+    },
+    "expected": [
+      {
+        "type": "literal_error",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Input should be 'status', 'claim', 'hide', 'view', 'mute', 'enable' or 'undo'",
+        "input": null,
+        "ctx": {
+          "expected": "'status', 'claim', 'hide', 'view', 'mute', 'enable' or 'undo'"
+        }
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Field required",
+        "input": {
+          "action": null
+        }
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "year": null
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {
+          "year": null
+        }
+      },
+      {
+        "type": "int_type",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Input should be a valid integer",
+        "input": null
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "year": true
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {
+          "year": true
+        }
+      },
+      {
+        "type": "greater_than_equal",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Input should be greater than or equal to 1901",
+        "input": true,
+        "ctx": {
+          "ge": 1901
+        }
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "year": 1.5
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {
+          "year": 1.5
+        }
+      },
+      {
+        "type": "int_from_float",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, got a number with a fractional part",
+        "input": 1.5
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "year": 9999999999
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {
+          "year": 9999999999
+        }
+      },
+      {
+        "type": "less_than_equal",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Input should be less than or equal to 9997",
+        "input": 9999999999,
+        "ctx": {
+          "le": 9997
+        }
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "year": "!!!"
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {
+          "year": "!!!"
+        }
+      },
+      {
+        "type": "int_parsing",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "!!!"
+      }
+    ],
+    "model": "Action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/profile/annual-reminder",
+    "body": {
+      "__unknown_field__": 1
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "action"
+        ],
+        "msg": "Field required",
+        "input": {
+          "__unknown_field__": 1
+        }
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "year"
+        ],
+        "msg": "Field required",
+        "input": {
+          "__unknown_field__": 1
+        }
+      }
+    ],
+    "model": "Action"
+  },
+  {
     "method": "PATCH",
     "path": "/api/v1/profile/me",
     "body": {

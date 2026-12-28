@@ -8,7 +8,7 @@ import { DEFAULT_AI_CONFIG } from '../lib/defaults';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { resolveApiPrefix } from '../lib/api-prefix';
 import { httpError, validationError } from '../lib/http-error';
-import { pydanticJsonValidator } from '../lib/api-validator';
+import { coercePydanticInt, pydanticJsonValidator } from '../lib/api-validator';
 import { formFileValue, readFormDataSafe } from '../lib/pydantic-form';
 import { requireAnyScopes } from '../middleware/scope';
 
@@ -332,6 +332,68 @@ profileRouter.post('/avatar', async (c) => {
     serverLogger.error('src.routers.profile', '[Avatar] Upload error:', error);
     return httpError(c, 500, 'Avatar upload failed');
   }
+});
+
+const AnnualReminderActionSchema = z.object({
+  action: z.enum(['status', 'claim', 'hide', 'view', 'mute', 'enable', 'undo']),
+  year: z.preprocess((v) => coercePydanticInt(v), z.number().int().min(1901).max(9997)),
+});
+
+// POST /annual-reminder - 原子共享年度邀请状态（对齐上游 annual_reminder.py）
+profileRouter.post('/annual-reminder', pydanticJsonValidator(AnnualReminderActionSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_write'], []);
+  if (denied) return denied;
+  const userId = c.get('userId');
+  const db = c.env.DB;
+  const { action, year } = c.req.valid('json') as { action: string; year: number };
+  c.header('Cache-Control', 'private, no-store');
+
+  let granted = false;
+  if (action !== 'status') {
+    await db.prepare('INSERT OR IGNORE INTO annual_reminders (user_id) VALUES (?)').bind(userId).run();
+    if (action === 'claim') {
+      const result = await db.prepare(
+        `UPDATE annual_reminders
+         SET shown_year = ?, shown_at = ?
+         WHERE user_id = ? AND muted = 0
+           AND shown_year < ? AND hidden_year < ? AND viewed_year < ?`
+      ).bind(year, Date.now(), userId, year, year, year).run();
+      granted = Number((result as { meta?: { changes?: number } })?.meta?.changes ?? 0) === 1;
+    } else if (action === 'hide') {
+      await db.prepare(
+        'UPDATE annual_reminders SET hidden_year = ? WHERE user_id = ? AND hidden_year < ?'
+      ).bind(year, userId, year).run();
+    } else if (action === 'view') {
+      await db.prepare(
+        'UPDATE annual_reminders SET viewed_year = ? WHERE user_id = ? AND viewed_year < ?'
+      ).bind(year, userId, year).run();
+    } else if (action === 'enable') {
+      await db.prepare(
+        'UPDATE annual_reminders SET hidden_year = shown_year WHERE user_id = ? AND hidden_year < shown_year'
+      ).bind(userId).run();
+      await db.prepare('UPDATE annual_reminders SET muted = 0 WHERE user_id = ?').bind(userId).run();
+    } else {
+      await db.prepare(
+        'UPDATE annual_reminders SET muted = ? WHERE user_id = ?'
+      ).bind(action === 'mute' ? 1 : 0, userId).run();
+    }
+  }
+
+  const row = await db.prepare(
+    `SELECT muted, shown_year, shown_at, viewed_year, hidden_year
+     FROM annual_reminders WHERE user_id = ?`
+  ).bind(userId).first<{
+    muted: number | boolean; shown_year: number; shown_at: number;
+    viewed_year: number; hidden_year: number;
+  }>();
+  return c.json({
+    granted,
+    muted: row ? Boolean(row.muted) : false,
+    shownYear: row?.shown_year ?? 0,
+    shownAt: row?.shown_at ?? 0,
+    viewedYear: row?.viewed_year ?? 0,
+    hiddenYear: row?.hidden_year ?? 0,
+  });
 });
 
 export default profileRouter;

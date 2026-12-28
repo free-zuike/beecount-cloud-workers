@@ -3,7 +3,7 @@
  * 每次变更下方 DDL（新建表/加列/索引/迁移）时必须递增，
  * 否则已初始化的库不会重放 DDL。
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 // 迁移失败后的重试退避：避免每次冷启动重跑全量 DDL + 数据复制，
 // 把 D1 免费版每日 10 万行写入配额瞬间烧光（曾经 1 小时烧穿）。
 const MIGRATION_RETRY_BACKOFF_MS = 30 * 60 * 1000;
@@ -602,6 +602,18 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
         await db.prepare(`ALTER TABLE backup_restores ADD COLUMN ${col} TEXT`).run();
       } catch { /* 列已存在 */ }
     }
+
+    // v11（上游 alembic 0030）：年度邀请每个账户一行，跨 App/Web 原子共享
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS annual_reminders (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        muted BOOLEAN NOT NULL DEFAULT 0,
+        shown_year INTEGER NOT NULL DEFAULT 0,
+        shown_at INTEGER NOT NULL DEFAULT 0,
+        viewed_year INTEGER NOT NULL DEFAULT 0,
+        hidden_year INTEGER NOT NULL DEFAULT 0
+      )
+    `).run();
 
     await db.prepare(`
       CREATE TABLE IF NOT EXISTS attachment_files (

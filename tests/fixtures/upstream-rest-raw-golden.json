@@ -1614,6 +1614,128 @@
    "status": 200,
    "content_type": "text/plain; charset=utf-8",
    "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 177.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 168.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 8.0\n# TYPE beecount_shared_ledger_invites_accepted_total counter\nbeecount_shared_ledger_invites_accepted_total 1.0\n# TYPE beecount_shared_ledger_invites_created_total counter\nbeecount_shared_ledger_invites_created_total 2.0\n# TYPE beecount_shared_ledger_invites_revoked_total counter\nbeecount_shared_ledger_invites_revoked_total 1.0\n# TYPE beecount_sync_pull_requests_total counter\nbeecount_sync_pull_requests_total 1.0\n# TYPE beecount_sync_push_requests_total counter\nbeecount_sync_push_requests_total 2.0\n# TYPE beecount_shared_ledger_member_removed_total counter\nbeecount_shared_ledger_member_removed_total{self_leave=\"true\"} 1.0\n"
+  },
+  {
+   "name": "annual_story",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L24/annual-story?year=2024&zone=Asia/Shanghai",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"schema\":1,\"source\":\"web\",\"year\":2024,\"currency\":\"CNY\",\"digits\":2,\"zone\":\"Asia/Shanghai\",\"start\":\"2024-01-10\",\"firstDay\":10,\"through\":\"2025-01-09\",\"fullYear\":true,\"missing\":0,\"days\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],\"hours\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"entries\":2,\"active\":2,\"incomeCount\":1,\"expenseCount\":1,\"monthlyDays\":[1,0,0,0,0,0,0,0,0,0,0,1],\"monthCount\":12,\"months\":[[\"0\",\"105\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"0\",\"0\"],[\"105\",\"0\"]],\"categories\":[{\"name\":\"餐饮\",\"minor\":\"105\",\"count\":1}],\"totals\":[\"105\",\"105\"],\"previous\":[\"105\",\"0\"]}"
+  },
+  {
+   "name": "annual_story_preview",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L24/annual-story?year=2024&zone=Asia/Shanghai&preview=true",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"active\":2,\"entries\":2}"
+  },
+  {
+   "name": "annual_story_invalid_zone",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L24/annual-story?year=2024&zone=Invalid/Zone",
+   "status": 422,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"VALIDATION_ERROR\",\"message\":\"Invalid time zone\",\"request_id\":\"{RID}\"},\"detail\":\"Invalid time zone\"}"
+  },
+  {
+   "name": "annual_story_missing_year",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L24/annual-story?zone=Asia/Shanghai",
+   "status": 422,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"VALIDATION_ERROR\",\"message\":\"Request validation failed\",\"request_id\":\"{RID}\"},\"detail\":\"Request validation failed\",\"validation\":[{\"type\":\"missing\",\"loc\":[\"query\",\"year\"],\"msg\":\"Field required\",\"input\":null}]}"
+  },
+  {
+   "name": "annual_reminder_status",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":false,\"shownYear\":0,\"shownAt\":\"{MS}\",\"viewedYear\":0,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"status\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_claim",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":true,\"muted\":false,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":0,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"claim\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_claim_again",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":false,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":0,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"claim\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_view",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":false,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":2024,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"view\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_mute",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":true,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":2024,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"mute\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_claim_muted",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":true,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":2024,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"claim\", \"year\": 2025}"
+  },
+  {
+   "name": "annual_reminder_undo",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":false,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":2024,\"hiddenYear\":0}",
+   "request_body": "{\"action\": \"undo\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_enable",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":false,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":2024,\"hiddenYear\":2024}",
+   "request_body": "{\"action\": \"enable\", \"year\": 2024}"
+  },
+  {
+   "name": "annual_reminder_hide",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"granted\":false,\"muted\":false,\"shownYear\":2024,\"shownAt\":\"{MS}\",\"viewedYear\":2024,\"hiddenYear\":2027}",
+   "request_body": "{\"action\": \"hide\", \"year\": 2027}"
+  },
+  {
+   "name": "annual_reminder_invalid_year",
+   "method": "POST",
+   "path": "/api/v1/profile/annual-reminder",
+   "status": 422,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"VALIDATION_ERROR\",\"message\":\"Request validation failed\",\"request_id\":\"{RID}\"},\"detail\":\"Request validation failed\",\"validation\":[{\"type\":\"greater_than_equal\",\"loc\":[\"body\",\"year\"],\"msg\":\"Input should be greater than or equal to 1901\",\"input\":1900,\"ctx\":{\"ge\":1901}}]}",
+   "request_body": "{\"action\": \"claim\", \"year\": 1900}"
   }
  ]
 }

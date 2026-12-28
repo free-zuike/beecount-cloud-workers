@@ -918,11 +918,17 @@ export function mapZodIssuesToPydantic(
       .filter((i) => i.code === 'not_finite')
       .map((i) => JSON.stringify(i.path)),
   );
+  // Pydantic 在标量类型校验失败（如 float 传给 int 字段）后不再继续跑数值边界约束。
+  const intTypeFailedPaths = new Set(
+    issues
+      .filter((i) => i.code === 'invalid_type' && (i as any).expected === 'integer')
+      .map((i) => JSON.stringify(i.path)),
+  );
   const filteredIssues = issues.filter((i) => {
     if (i.code === 'invalid_string' && (i as any).validation === 'regex'
       && stringLengthPaths.has(JSON.stringify(i.path))) return false;
     if ((i.code === 'too_small' || i.code === 'too_big')
-      && notFinitePaths.has(JSON.stringify(i.path))) return false;
+      && (notFinitePaths.has(JSON.stringify(i.path)) || intTypeFailedPaths.has(JSON.stringify(i.path)))) return false;
     return true;
   });
   const ordered = filteredIssues.map((issue, idx) => ({ issue, idx, key: orderKey(issue.path) }))

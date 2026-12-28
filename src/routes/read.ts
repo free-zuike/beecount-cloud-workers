@@ -39,6 +39,10 @@ import { isValidPydanticDatetimeString, toPydanticUtcIso } from '../lib/datetime
 import { pydanticDatetimeError } from '../lib/pydantic-validation';
 import { queryBool, queryDateTime, queryFloat, queryInt } from '../lib/pydantic-query';
 import {
+  AnnualStoryEmptyYear, AnnualStoryProblem, annualStoryBounds, buildAnnualPreview,
+  isValidTimeZone, resolveAnnualCategoryLabel, rollupAnnualStory,
+} from '../lib/annual-story';
+import {
   currentPeriodRange,
   parseUsageTimezone,
   recurringReserve,
@@ -2348,6 +2352,103 @@ readRouter.get('/workspace/attachments', async (c) => {
 
   return c.json({ items, total, transaction_total: transactionTotal, limit, offset });
 });
+
+  // -------------------------------------------------------------------------
+  // GET /read/ledgers/:ledgerExternalId/annual-story - 年度报告（对齐上游 annual_story.py）
+  // -------------------------------------------------------------------------
+  readRouter.get('/ledgers/:ledgerExternalId/annual-story', async (c) => {
+    const userId = c.get('userId');
+    const db = injectedDb ?? c.env.DB;
+    const ledgerExternalId = c.req.param('ledgerExternalId');
+
+    const rawYear = c.req.query('year');
+    if (rawYear === undefined) {
+      return validationError(c, [{
+        type: 'missing', loc: ['query', 'year'], msg: 'Field required', input: null,
+      }]);
+    }
+    const yearParsed = queryInt(c, 'year', 0, 1901, 9997);
+    if (yearParsed instanceof Response) return yearParsed;
+    const year = yearParsed;
+
+    const zone = c.req.query('zone');
+    if (zone === undefined) {
+      return validationError(c, [{
+        type: 'missing', loc: ['query', 'zone'], msg: 'Field required', input: null,
+      }]);
+    }
+    if (zone.length < 1) {
+      return validationError(c, [{
+        type: 'string_too_short', loc: ['query', 'zone'],
+        msg: 'String should have at least 1 character', input: zone, ctx: { min_length: 1 },
+      }]);
+    }
+    if (zone.length > 80) {
+      return validationError(c, [{
+        type: 'string_too_long', loc: ['query', 'zone'],
+        msg: 'String should have at most 80 characters', input: zone, ctx: { max_length: 80 },
+      }]);
+    }
+    const previewParsed = queryBool(c, 'preview', false);
+    if (previewParsed instanceof Response) return previewParsed;
+    const preview = previewParsed;
+
+    c.header('Cache-Control', 'private, no-store');
+
+    const ledger = await findReadLedger(db, userId, ledgerExternalId, false);
+    if (!ledger) return httpError(c, 404, 'Ledger not found');
+
+    if (!isValidTimeZone(zone)) return httpError(c, 422, 'Invalid time zone');
+
+    const monthStartDay = Number(ledger.month_start_day ?? 1);
+    const nowMs = Date.now();
+    let bounds;
+    try {
+      bounds = annualStoryBounds(year, monthStartDay, zone, nowMs);
+    } catch (err) {
+      if (err instanceof AnnualStoryEmptyYear) return c.json(null);
+      if (err instanceof AnnualStoryProblem) return httpError(c, 422, 'Invalid annual report data');
+      throw err;
+    }
+    if (preview && !bounds.fullYear) return c.json(null);
+
+    const rowsRes = await db.prepare(
+      `SELECT tx_type, amount, native_amount, currency_code, happened_at,
+              category_sync_id, category_name, category_kind, exclude_from_stats
+       FROM read_tx_projection
+       WHERE ledger_id = ?
+         AND tx_type IN ('income', 'expense')
+         AND (exclude_from_stats IS NULL OR exclude_from_stats = 0 OR exclude_from_stats = false)`
+    ).bind(ledger.id).all<any>();
+    const rawRows = rowsRes.results ?? [];
+
+    try {
+      if (preview) {
+        return c.json(buildAnnualPreview(rawRows, year, monthStartDay, zone, nowMs));
+      }
+      const treeMap = await loadOwnerHierarchies(db, [ledger.user_id]);
+      const tree = treeMap.get(String(ledger.user_id)) ?? null;
+      const rows = rawRows.map((row) => ({
+        ...row,
+        category_name: resolveAnnualCategoryLabel(tree, row),
+      }));
+      const { payload } = rollupAnnualStory(
+        rows,
+        { currency: ledger.currency, month_start_day: monthStartDay },
+        {},
+        year,
+        zone,
+        nowMs,
+        'web',
+        bounds,
+      );
+      return c.json(payload);
+    } catch (err) {
+      if (err instanceof AnnualStoryEmptyYear) return c.json(null);
+      if (err instanceof AnnualStoryProblem) return httpError(c, 422, 'Invalid annual report data');
+      throw err;
+    }
+  });
 
   return readRouter;
 }

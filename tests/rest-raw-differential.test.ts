@@ -62,6 +62,7 @@ function normalizeBody(text: string, uid: string, caseName = ''): string {
   out = out.replace(/"request_id":"[0-9a-f]{32}"/g, '"request_id":"{RID}"');
   out = out.replace(/("days_since_first_tx"\s*:\s*)\d+/g, '$1"{DAYS}"');
   out = out.replace(/("latency_ms"\s*:\s*)\d+/g, '$1"{LATENCY}"');
+  out = out.replace(/("shownAt"\s*:\s*)\d+/g, '$1"{MS}"');
   if (caseName === 'net_worth_history') {
     out = out.replace(/"series":\[(.*?)\]/g, (_m, inner: string) => {
       const entries = inner.match(/\{[^{}]*\}/g) ?? [];
@@ -372,6 +373,33 @@ describe.skipIf(!hasGolden)('REST 原始响应字节差分 vs 上游', () => {
       const path = substitute(c.path, stepVars);
       const requestBody = c.request_body !== undefined ? substitute(c.request_body, stepVars) : null;
       const bearer = c.auth_var ? stepVars[c.auth_var] : (c.auth === 'app' ? appToken : token);
+      if (c.name === 'annual_story') {
+        insertRow(h.sqlite, 'ledgers', {
+          id: 'L24-i', user_id: uid, external_id: 'L24', name: '年度账本', currency: 'CNY',
+          month_start_day: 10, created_at: '2024-01-01T00:00:00Z',
+        });
+        insertRow(h.sqlite, 'ledger_members', {
+          ledger_id: 'L24-i', user_id: uid, role: 'owner', joined_at: '2024-01-01T00:00:00Z',
+        });
+        const annualRows: Array<[string, string, number, string, string, string, string, number]> = [
+          ['ann1', 'income', 1.05, '2023-01-09T16:00:00Z', 'c2', '工资', 'income', 0],
+          ['ann2', 'expense', 1.05, '2024-01-09T16:00:00Z', 'c1', '餐饮', 'expense', 0],
+          ['ann3', 'expense', 1.05, '2024-02-29T08:00:00Z', 'c1', '餐饮', 'expense', 1],
+          ['ann4', 'transfer', 1.05, '2024-06-10T00:00:00Z', 'c1', '餐饮', 'expense', 0],
+          ['ann5', 'income', 1.05, '2025-01-09T15:59:59Z', 'c2', '工资', 'income', 0],
+          ['ann6', 'expense', 1.05, '2025-01-09T16:00:00Z', 'c1', '餐饮', 'expense', 0],
+        ];
+        annualRows.forEach(([sync, kind, amount, happened, cat, cname, ckind, ex], idx) => {
+          insertRow(h.sqlite, 'read_tx_projection', {
+            sync_id: sync, user_id: uid, ledger_id: 'L24-i', tx_type: kind, amount,
+            happened_at: happened, note: 'PRIVATE_NOTE', category_sync_id: cat,
+            category_name: cname, category_kind: ckind, account_sync_id: 'a1',
+            account_name: '现金', currency_code: 'CNY', native_amount: null,
+            tx_index: idx, created_by_user_id: uid, source_change_id: 0,
+            exclude_from_stats: ex, exclude_from_budget: 0,
+          });
+        });
+      }
       let restoreAfterRequest: (() => void) | null = null;
       if (c.name === 'admin_rag_refresh_success') {
         const zh = await buildRagIndexBytes();

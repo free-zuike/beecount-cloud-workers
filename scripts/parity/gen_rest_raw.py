@@ -212,6 +212,7 @@ def normalize_body(text: str, uid: str, case_name: str = '') -> str:
     text = re.sub(r'"request_id":"[0-9a-f]{32}"', '"request_id":"{RID}"', text)
     text = re.sub(r'("days_since_first_tx"\s*:\s*)\d+', lambda m: m.group(1) + '"{DAYS}"', text)
     text = re.sub(r'("latency_ms"\s*:\s*)\d+', lambda m: m.group(1) + '"{LATENCY}"', text)
+    text = re.sub(r'("shownAt"\s*:\s*)\d+', lambda m: m.group(1) + '"{MS}"', text)
     if case_name == 'net_worth_history':
         def _trim_series(m):
             entries = re.findall(r'\{[^{}]*\}', m.group(1))
@@ -678,6 +679,34 @@ with UpstreamServer() as srv:
         step('admin_backup_prepare_restore', 'POST', '/api/v1/admin/backup/runs/1/prepare-restore', None),
         step('attachment_thumbnail', 'GET', '/api/v1/attachments/{upload_file_id}/thumbnail', arch_binary=True),
         step('metrics', 'GET', '/metrics'),
+        step('annual_story', 'GET',
+             '/api/v1/read/ledgers/L24/annual-story?year=2024&zone=Asia/Shanghai'),
+        step('annual_story_preview', 'GET',
+             '/api/v1/read/ledgers/L24/annual-story?year=2024&zone=Asia/Shanghai&preview=true'),
+        step('annual_story_invalid_zone', 'GET',
+             '/api/v1/read/ledgers/L24/annual-story?year=2024&zone=Invalid/Zone'),
+        step('annual_story_missing_year', 'GET',
+             '/api/v1/read/ledgers/L24/annual-story?zone=Asia/Shanghai'),
+        step('annual_reminder_status', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'status', 'year': 2024}),
+        step('annual_reminder_claim', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'claim', 'year': 2024}),
+        step('annual_reminder_claim_again', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'claim', 'year': 2024}),
+        step('annual_reminder_view', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'view', 'year': 2024}),
+        step('annual_reminder_mute', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'mute', 'year': 2024}),
+        step('annual_reminder_claim_muted', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'claim', 'year': 2025}),
+        step('annual_reminder_undo', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'undo', 'year': 2024}),
+        step('annual_reminder_enable', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'enable', 'year': 2024}),
+        step('annual_reminder_hide', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'hide', 'year': 2027}),
+        step('annual_reminder_invalid_year', 'POST', '/api/v1/profile/annual-reminder',
+             {'action': 'claim', 'year': 1900}),
     ]
 
     variables: dict[str, str] = {'UID': uid}
@@ -720,6 +749,37 @@ with UpstreamServer() as srv:
             chunks.append(f'\r\n--{boundary}--\r\n'.encode())
             raw_body = b''.join(chunks)
             headers['Content-Type'] = f'multipart/form-data; boundary={boundary}'
+        if name == 'annual_story':
+            from datetime import datetime as _dt, timezone as _tz
+            from src.database import SessionLocal
+            from src.models import Ledger as _Ledger, LedgerMember as _LM, ReadTxProjection as _RTx
+            with SessionLocal() as _db:
+                if _db.get(_Ledger, 'L24-i') is None:
+                    _created = _dt(2024, 1, 1, tzinfo=_tz.utc)
+                    _db.add(_Ledger(
+                        id='L24-i', external_id='L24', user_id=uid, name='年度账本',
+                        currency='CNY', month_start_day=10, created_at=_created,
+                    ))
+                    _db.add(_LM(ledger_id='L24-i', user_id=uid, role='owner', joined_at=_created))
+                    _rows = [
+                        ('ann1', 'income', 1.05, '2023-01-09T16:00:00Z', 'c2', '工资', 'income', 0, 0),
+                        ('ann2', 'expense', 1.05, '2024-01-09T16:00:00Z', 'c1', '餐饮', 'expense', 0, 0),
+                        ('ann3', 'expense', 1.05, '2024-02-29T08:00:00Z', 'c1', '餐饮', 'expense', 1, 0),
+                        ('ann4', 'transfer', 1.05, '2024-06-10T00:00:00Z', 'c1', '餐饮', 'expense', 0, 0),
+                        ('ann5', 'income', 1.05, '2025-01-09T15:59:59Z', 'c2', '工资', 'income', 0, 0),
+                        ('ann6', 'expense', 1.05, '2025-01-09T16:00:00Z', 'c1', '餐饮', 'expense', 0, 0),
+                    ]
+                    for _idx, (_sid, _kind, _amt, _when, _cat, _cname, _ckind, _exs, _exb) in enumerate(_rows):
+                        _db.add(_RTx(
+                            sync_id=_sid, ledger_id='L24-i', user_id=uid, tx_type=_kind,
+                            amount=_amt, happened_at=_dt.fromisoformat(_when.replace('Z', '+00:00')),
+                            note='PRIVATE_NOTE', category_sync_id=_cat, category_name=_cname,
+                            category_kind=_ckind, account_sync_id='a1', account_name='现金',
+                            currency_code='CNY', native_amount=None, tx_index=_idx,
+                            created_by_user_id=uid, source_change_id=0,
+                            exclude_from_stats=bool(_exs), exclude_from_budget=bool(_exb),
+                        ))
+                    _db.commit()
         if name == 'admin_rag_refresh_success':
             class _FakeStatus:
                 def __init__(self):

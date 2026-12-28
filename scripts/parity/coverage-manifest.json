@@ -14,7 +14,7 @@
         "asserts": 39
       },
       "test_account_exclude_from_total_sync.py": {
-        "sha256": "c4052b84d1a1834b063d8486d373c65964f58e48aa031648b3b5362f4f4850fc",
+        "sha256": "0ae667562a9573392b925edf776365ec299a60765ff7eb02c63bdb35305064e4",
         "functions": [
           "test_alembic_0029_upgrade_downgrade",
           "test_mobile_push_account_partial_update_keeps_exclude_from_total",
@@ -34,7 +34,7 @@
           "test_update_account_rejects_asset_liability_cross_switch",
           "test_rebuild_from_snapshot_preserves_exclude_from_total_for_pre_0029_backup"
         ],
-        "asserts": 198
+        "asserts": 200
       },
       "test_account_hidden_sync.py": {
         "sha256": "be77c8cf2d792643ecee5b57f7425cce44f9998d5c823184b9171f850ef24f89",
@@ -159,6 +159,17 @@
           "test_bucket_key_month_scope_unchanged"
         ],
         "asserts": 12
+      },
+      "test_annual_story.py": {
+        "sha256": "1c860f5464b3454a292b45218f0523323d65fa0fe4f274a9d69db5dcfddfb20d",
+        "functions": [
+          "test_scope_bounds_and_privacy",
+          "test_no_page_cap_and_no_partial_currency_totals",
+          "test_pinned_aggregate",
+          "test_reminders_cross_client_and_private_preview",
+          "test_simultaneous_app_web_claims"
+        ],
+        "asserts": 40
       },
       "test_app_scope_guardrail.py": {
         "sha256": "50752156da3c9713c4f547ad038414d2cd311492a1fdd29b6f65df606ff4d665",
@@ -1401,6 +1412,11 @@
         "path": "/test-provider"
       },
       {
+        "file": "src/routers/annual_reminder.py",
+        "method": "POST",
+        "path": "/annual-reminder"
+      },
+      {
         "file": "src/routers/attachments.py",
         "method": "GET",
         "path": "/{file_id}"
@@ -1584,6 +1600,11 @@
         "file": "src/routers/profile.py",
         "method": "POST",
         "path": "/avatar"
+      },
+      {
+        "file": "src/routers/read/annual_story.py",
+        "method": "GET",
+        "path": "/ledgers/{ledger_external_id}/annual-story"
       },
       {
         "file": "src/routers/read/attachment_gallery.py",
@@ -2317,6 +2338,11 @@
     "test_account_exclude_from_total_sync.py": {
       "targets": [
         "tests/account-exclude-from-total.test.ts"
+      ]
+    },
+    "test_annual_story.py": {
+      "targets": [
+        "tests/annual-story.test.ts"
       ]
     }
   },
@@ -3063,6 +3089,16 @@
       "local_method": "GET",
       "local_path": "/",
       "note": "Workers WS upgrade 路由为 wsRouter GET / 挂在 /ws"
+    },
+    "src/routers/annual_reminder.py::POST /annual-reminder": {
+      "target": "src/routes/profile.ts",
+      "local_method": "POST",
+      "local_path": "/annual-reminder"
+    },
+    "src/routers/read/annual_story.py::GET /ledgers/{ledger_external_id}/annual-story": {
+      "target": "src/routes/read.ts",
+      "local_method": "GET",
+      "local_path": "/ledgers/:ledgerExternalId/annual-story"
     }
   }
 }

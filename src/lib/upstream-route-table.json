@@ -476,6 +476,13 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/v1/read/ledgers/{ledger_external_id}/annual-story",
+    "head": false
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/v1/read/workspace/attachments",
     "head": false
   },
@@ -820,6 +827,13 @@
       "GET"
     ],
     "path": "/api/v1/attachments/{file_id}/thumbnail",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/profile/annual-reminder",
     "head": false
   },
   {

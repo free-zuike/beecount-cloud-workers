@@ -4218,6 +4218,729 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Field required",
+        "input": null
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "Field required",
+        "input": null
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        ""
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "int_parsing",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": ""
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "abc"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "int_parsing",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "abc"
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "!!!"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "int_parsing",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "!!!"
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "0"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "greater_than_equal",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be greater than or equal to 1901",
+        "input": "0",
+        "ctx": {
+          "ge": 1901
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "-1"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "greater_than_equal",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be greater than or equal to 1901",
+        "input": "-1",
+        "ctx": {
+          "ge": 1901
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "greater_than_equal",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be greater than or equal to 1901",
+        "input": "1",
+        "ctx": {
+          "ge": 1901
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1.5"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "int_parsing",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "1.5"
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1e2"
+      ],
+      [
+        "zone",
+        "x"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "int_parsing",
+        "loc": [
+          "query",
+          "year"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "1e2"
+      }
+    ],
+    "kind": "query",
+    "param": "year"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        ""
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "string_too_short",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "String should have at least 1 character",
+        "input": "",
+        "ctx": {
+          "min_length": 1
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "string_too_long",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "String should have at most 80 characters",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ctx": {
+          "max_length": 80
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "string_too_long",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "String should have at most 80 characters",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ctx": {
+          "max_length": 80
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "string_too_long",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "String should have at most 80 characters",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ctx": {
+          "max_length": 80
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "string_too_long",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "String should have at most 80 characters",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ctx": {
+          "max_length": 80
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "string_too_long",
+        "loc": [
+          "query",
+          "zone"
+        ],
+        "msg": "String should have at most 80 characters",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ctx": {
+          "max_length": 80
+        }
+      }
+    ],
+    "kind": "query",
+    "param": "zone"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        ""
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": ""
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "abc"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "abc"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "!!!"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "!!!"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "-1"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "-1"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "1.5"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "1.5"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "1e2"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "1e2"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "99999999999999999999"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "99999999999999999999"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/read/ledgers/L1/annual-story",
+    "query": [
+      [
+        "year",
+        "1901"
+      ],
+      [
+        "zone",
+        "x"
+      ],
+      [
+        "preview",
+        "maybe"
+      ]
+    ],
+    "headers": {},
+    "expected": [
+      {
+        "type": "bool_parsing",
+        "loc": [
+          "query",
+          "preview"
+        ],
+        "msg": "Input should be a valid boolean, unable to interpret input",
+        "input": "maybe"
+      }
+    ],
+    "kind": "query",
+    "param": "preview"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/read/workspace/attachments",
     "query": [],
     "headers": {},
