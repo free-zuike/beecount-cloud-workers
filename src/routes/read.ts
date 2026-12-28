@@ -938,25 +938,25 @@ readRouter.get('/workspace/transactions', async (c) => {
       tx_index: (row.tx_index as number) ?? 0,
       tx_type: row.tx_type as string,
       amount: row.amount as number,
-      currency_code: (row.currency_code as string) ?? null,
-      native_amount: (row.native_amount as number) ?? null,
       happened_at: toPydanticUtcIso(row.happened_at as string) as string,
       note: row.note as string | null,
+      category_name: (row.category_name as string | null) || resolvedCategory?.name || null,
+      category_kind: (row.category_kind as string | null) || resolvedCategory?.kind || null,
+      account_name: row.account_name as string | null,
+      from_account_name: row.from_account_name as string | null,
+      to_account_name: row.to_account_name as string | null,
+      category_id: (row.category_sync_id as string) ?? null,
+      account_id: (row.account_sync_id as string) ?? null,
+      from_account_id: (row.from_account_sync_id as string) ?? null,
+      to_account_id: (row.to_account_sync_id as string) ?? null,
       tags: ((row.tags_csv as string) || null),
       tags_list: parseTagsCsv(row.tags_csv as string | null),
       tag_ids: tagIds,
       attachments,
-      account_id: (row.account_sync_id as string) ?? null,
-      account_name: row.account_name as string | null,
-      from_account_id: (row.from_account_sync_id as string) ?? null,
-      from_account_name: row.from_account_name as string | null,
-      to_account_id: (row.to_account_sync_id as string) ?? null,
-      to_account_name: row.to_account_name as string | null,
-      category_id: (row.category_sync_id as string) ?? null,
-      category_name: (row.category_name as string | null) || resolvedCategory?.name || null,
-      category_kind: (row.category_kind as string | null) || resolvedCategory?.kind || null,
       exclude_from_stats: !!(row.exclude_from_stats),
       exclude_from_budget: !!(row.exclude_from_budget),
+      currency_code: (row.currency_code as string) ?? null,
+      native_amount: (row.native_amount as number) ?? null,
       last_change_id: changeIdMap.get(ledgerId) ?? 0,
       ledger_id: info?.external_id ?? (row.ledger_external_id as string) ?? ledgerId,
       ledger_name: info?.name ?? null,
@@ -1401,8 +1401,6 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
       tx_index: (row.tx_index as number) ?? 0,
       tx_type: row.tx_type as string,
       amount: (row.amount as number) ?? 0,
-      currency_code: (row.currency_code as string) ?? null,
-      native_amount: (row.native_amount as number) ?? null,
       happened_at: toPydanticUtcIso(row.happened_at as string) as string,
       note: row.note as string | null,
       category_name: row.category_name as string | null,
@@ -1420,6 +1418,8 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
       attachments,
       exclude_from_stats: Boolean(row.exclude_from_stats),
       exclude_from_budget: Boolean(row.exclude_from_budget),
+      currency_code: (row.currency_code as string) ?? null,
+      native_amount: (row.native_amount as number) ?? null,
       last_change_id: ledgerLastChangeId,
       ledger_id: ledger.external_id,
       ledger_name: resolvedTxLedgerName,
@@ -1770,8 +1770,7 @@ readRouter.get('/ledgers/:ledgerExternalId/budgets', async (c) => {
   const rows = await db
     .prepare(
       `SELECT * FROM read_budget_projection
-       WHERE ledger_id = ?
-       ORDER BY budget_type, category_sync_id`
+       WHERE ledger_id = ?`
     )
     .bind(ledger.id)
     .all<Record<string, unknown>>();

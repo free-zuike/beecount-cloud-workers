@@ -59,6 +59,7 @@ const EXPECTED_GOLDENS = [
   'upstream-http-protocol-golden.json',
   'upstream-mcp-transport-golden.json',
   'upstream-mcp-args-golden.json',
+  'upstream-rest-raw-golden.json',
 ];
 
 /**
@@ -268,6 +269,7 @@ function main() {
         const protocolScripts = [
           ['gen_http_protocol.py', FIXTURES_DIR, false],
           ['gen_mcp_transport.py', FIXTURES_DIR, false],
+          ['gen_rest_raw.py', FIXTURES_DIR, false],
           ['gen_mcp_arg_validation.py', path.join(FIXTURES_DIR, 'upstream-mcp-args-golden.json'), true],
         ];
         report.generator.protocol = [];

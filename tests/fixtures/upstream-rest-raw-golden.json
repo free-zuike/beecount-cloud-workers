@@ -1,0 +1,215 @@
+{
+ "cases": [
+  {
+   "name": "summary",
+   "method": "GET",
+   "path": "/api/v1/read/summary?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"transaction_count\":7,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7798.47,\"latest_happened_at\":\"2026-05-14T02:30:00Z\"}"
+  },
+  {
+   "name": "ledgers",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"ledger_id\":\"L2\",\"ledger_name\":\"目标账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":0,\"income_total\":0.0,\"expense_total\":0.0,\"balance\":0.0,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1},{\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":7,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7798.47,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1}]"
+  },
+  {
+   "name": "ledger_detail",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"currency\":\"CNY\",\"month_start_day\":1,\"transaction_count\":7,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7798.47,\"exported_at\":\"{TIME}\",\"updated_at\":\"{TIME}\",\"role\":\"owner\",\"is_shared\":false,\"member_count\":1,\"source_change_id\":1}"
+  },
+  {
+   "name": "ledger_stats",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/stats",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"transaction_count\":7,\"transaction_total\":7,\"attachment_count\":0,\"attachment_total\":0,\"category_attachment_total\":0,\"budget_count\":2,\"budget_total\":2,\"account_count\":2,\"account_total\":2,\"category_count\":2,\"category_total\":2,\"tag_count\":2,\"tag_total\":2}"
+  },
+  {
+   "name": "transactions",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/transactions",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"t7\",\"tx_index\":6,\"tx_type\":\"expense\",\"amount\":30.0,\"happened_at\":\"2026-05-14T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":\"出差,客户\",\"tags_list\":[\"出差\",\"客户\"],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t6\",\"tx_index\":5,\"tx_type\":\"expense\",\"amount\":7.5,\"happened_at\":\"2026-05-13T02:30:00Z\",\"note\":null,\"category_name\":null,\"category_kind\":null,\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":null,\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"USD\",\"native_amount\":1.03,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t5\",\"tx_index\":4,\"tx_type\":\"expense\",\"amount\":20.0,\"happened_at\":\"2026-05-12T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":true,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t4\",\"tx_index\":3,\"tx_type\":\"expense\",\"amount\":100.0,\"happened_at\":\"2026-05-11T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":true,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t3\",\"tx_index\":2,\"tx_type\":\"income\",\"amount\":8000.0,\"happened_at\":\"2026-05-10T02:30:00Z\",\"note\":null,\"category_name\":\"工资\",\"category_kind\":\"income\",\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c2\",\"account_id\":\"a2\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t2\",\"tx_index\":1,\"tx_type\":\"expense\",\"amount\":12.5,\"happened_at\":\"2026-05-02T03:30:00Z\",\"note\":\"同秒第二笔\",\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t1\",\"tx_index\":0,\"tx_type\":\"expense\",\"amount\":38.0,\"happened_at\":\"2026-05-02T03:30:00Z\",\"note\":\"星巴克\",\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":[{\"fileName\":\"receipt.jpg\",\"originalName\":\"receipt.jpg\"}],\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null}]"
+  },
+  {
+   "name": "transactions_filtered",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/transactions?tx_type=expense&limit=3&offset=1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"t6\",\"tx_index\":5,\"tx_type\":\"expense\",\"amount\":7.5,\"happened_at\":\"2026-05-13T02:30:00Z\",\"note\":null,\"category_name\":null,\"category_kind\":null,\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":null,\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"USD\",\"native_amount\":1.03,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t5\",\"tx_index\":4,\"tx_type\":\"expense\",\"amount\":20.0,\"happened_at\":\"2026-05-12T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":true,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t4\",\"tx_index\":3,\"tx_type\":\"expense\",\"amount\":100.0,\"happened_at\":\"2026-05-11T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":true,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":0,\"last_edited_by_user_id\":null,\"last_edited_by_email\":null,\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null}]"
+  },
+  {
+   "name": "accounts",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/accounts",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"a2\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":null,\"created_by_email\":null,\"note\":null,\"credit_limit\":2000.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null,\"bank_name\":null,\"card_last_four\":null,\"hidden\":false,\"exclude_from_total\":false},{\"id\":\"a1\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":null,\"created_by_email\":null,\"note\":null,\"credit_limit\":500.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null,\"bank_name\":null,\"card_last_four\":null,\"hidden\":false,\"exclude_from_total\":false}]"
+  },
+  {
+   "name": "categories",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/categories",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"c1\",\"name\":\"餐饮\",\"kind\":\"expense\",\"level\":0,\"sort_order\":1,\"icon\":\"🍜\",\"icon_type\":null,\"custom_icon_path\":null,\"icon_cloud_file_id\":null,\"icon_cloud_sha256\":null,\"parent_name\":null,\"parent_sync_id\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":null,\"created_by_email\":null},{\"id\":\"c2\",\"name\":\"工资\",\"kind\":\"income\",\"level\":0,\"sort_order\":2,\"icon\":null,\"icon_type\":null,\"custom_icon_path\":null,\"icon_cloud_file_id\":null,\"icon_cloud_sha256\":null,\"parent_name\":null,\"parent_sync_id\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":null,\"created_by_email\":null}]"
+  },
+  {
+   "name": "tags",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/tags",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"g1\",\"name\":\"出差\",\"color\":\"#00bcf2\",\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":null,\"created_by_email\":null},{\"id\":\"g2\",\"name\":\"客户\",\"color\":\"#ff9800\",\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":null,\"created_by_email\":null}]"
+  },
+  {
+   "name": "budgets",
+   "method": "GET",
+   "path": "/api/v1/read/ledgers/L1/budgets",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"b1\",\"type\":\"total\",\"category_id\":null,\"category_name\":null,\"amount\":500.0,\"period\":\"monthly\",\"start_day\":1,\"enabled\":true,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\"},{\"id\":\"b2\",\"type\":\"category\",\"category_id\":\"c1\",\"category_name\":\"餐饮\",\"amount\":100.0,\"period\":\"monthly\",\"start_day\":1,\"enabled\":true,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\"}]"
+  },
+  {
+   "name": "exchange_rate_overrides",
+   "method": "GET",
+   "path": "/api/v1/read/exchange-rate-overrides",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "workspace_transactions",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/transactions?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"id\":\"t7\",\"tx_index\":6,\"tx_type\":\"expense\",\"amount\":30.0,\"happened_at\":\"2026-05-14T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":\"出差,客户\",\"tags_list\":[\"出差\",\"客户\"],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t6\",\"tx_index\":5,\"tx_type\":\"expense\",\"amount\":7.5,\"happened_at\":\"2026-05-13T02:30:00Z\",\"note\":null,\"category_name\":null,\"category_kind\":null,\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":null,\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"USD\",\"native_amount\":1.03,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t5\",\"tx_index\":4,\"tx_type\":\"expense\",\"amount\":20.0,\"happened_at\":\"2026-05-12T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":true,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t4\",\"tx_index\":3,\"tx_type\":\"expense\",\"amount\":100.0,\"happened_at\":\"2026-05-11T02:30:00Z\",\"note\":null,\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":true,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t3\",\"tx_index\":2,\"tx_type\":\"income\",\"amount\":8000.0,\"happened_at\":\"2026-05-10T02:30:00Z\",\"note\":null,\"category_name\":\"工资\",\"category_kind\":\"income\",\"account_name\":\"招行\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c2\",\"account_id\":\"a2\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t2\",\"tx_index\":1,\"tx_type\":\"expense\",\"amount\":12.5,\"happened_at\":\"2026-05-02T03:30:00Z\",\"note\":\"同秒第二笔\",\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":null,\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null},{\"id\":\"t1\",\"tx_index\":0,\"tx_type\":\"expense\",\"amount\":38.0,\"happened_at\":\"2026-05-02T03:30:00Z\",\"note\":\"星巴克\",\"category_name\":\"餐饮\",\"category_kind\":\"expense\",\"account_name\":\"现金\",\"from_account_name\":null,\"to_account_name\":null,\"category_id\":\"c1\",\"account_id\":\"a1\",\"from_account_id\":null,\"to_account_id\":null,\"tags\":null,\"tags_list\":[],\"tag_ids\":[],\"attachments\":[{\"fileName\":\"receipt.jpg\",\"originalName\":\"receipt.jpg\"}],\"exclude_from_stats\":false,\"exclude_from_budget\":false,\"currency_code\":\"CNY\",\"native_amount\":null,\"last_change_id\":1,\"ledger_id\":\"L1\",\"ledger_name\":\"主账本\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"created_by_display_name\":null,\"created_by_avatar_url\":null,\"created_by_avatar_version\":null,\"last_edited_by_user_id\":\"{UID}\",\"last_edited_by_email\":\"rest-raw@example.com\",\"last_edited_by_display_name\":null,\"last_edited_by_avatar_url\":null,\"last_edited_by_avatar_version\":null}],\"total\":7,\"limit\":20,\"offset\":0}"
+  },
+  {
+   "name": "workspace_accounts",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/accounts?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"a2\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"last_change_id\":0,\"ledger_id\":\"\",\"ledger_name\":\"\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"note\":null,\"credit_limit\":2000.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null,\"bank_name\":null,\"card_last_four\":null,\"hidden\":false,\"exclude_from_total\":false,\"tx_count\":1,\"income_total\":8000.0,\"expense_total\":0.0,\"balance\":8000.0},{\"id\":\"a1\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"last_change_id\":0,\"ledger_id\":\"\",\"ledger_name\":\"\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"note\":null,\"credit_limit\":500.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null,\"bank_name\":null,\"card_last_four\":null,\"hidden\":false,\"exclude_from_total\":false,\"tx_count\":6,\"income_total\":0.0,\"expense_total\":208.0,\"balance\":-108.0}]"
+  },
+  {
+   "name": "workspace_categories",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/categories?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"c1\",\"name\":\"餐饮\",\"kind\":\"expense\",\"level\":1,\"sort_order\":1,\"icon\":\"🍜\",\"icon_type\":null,\"custom_icon_path\":null,\"icon_cloud_file_id\":null,\"icon_cloud_sha256\":null,\"parent_name\":null,\"parent_sync_id\":null,\"last_change_id\":0,\"ledger_id\":\"\",\"ledger_name\":\"\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"tx_count\":5},{\"id\":\"c2\",\"name\":\"工资\",\"kind\":\"income\",\"level\":1,\"sort_order\":2,\"icon\":null,\"icon_type\":null,\"custom_icon_path\":null,\"icon_cloud_file_id\":null,\"icon_cloud_sha256\":null,\"parent_name\":null,\"parent_sync_id\":null,\"last_change_id\":0,\"ledger_id\":\"\",\"ledger_name\":\"\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"tx_count\":1}]"
+  },
+  {
+   "name": "workspace_tags",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/tags?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"id\":\"g1\",\"name\":\"出差\",\"color\":\"#00bcf2\",\"last_change_id\":0,\"ledger_id\":\"\",\"ledger_name\":\"\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"tx_count\":1,\"expense_total\":30.0,\"income_total\":0.0},{\"id\":\"g2\",\"name\":\"客户\",\"color\":\"#ff9800\",\"last_change_id\":0,\"ledger_id\":\"\",\"ledger_name\":\"\",\"created_by_user_id\":\"{UID}\",\"created_by_email\":\"rest-raw@example.com\",\"tx_count\":1,\"expense_total\":30.0,\"income_total\":0.0}]"
+  },
+  {
+   "name": "workspace_analytics_month",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/analytics?ledger_id=L1&scope=month&period=2026-05&tz_offset_minutes=0&natural_month=true",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"summary\":{\"transaction_count\":6,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7898.47,\"distinct_days\":5,\"first_tx_at\":\"2026-05-02T03:30:00Z\",\"last_tx_at\":\"2026-05-14T02:30:00Z\"},\"series\":[{\"bucket\":\"2026-05-02\",\"expense\":50.5,\"income\":0.0,\"balance\":-50.5},{\"bucket\":\"2026-05-10\",\"expense\":0.0,\"income\":8000.0,\"balance\":8000.0},{\"bucket\":\"2026-05-12\",\"expense\":20.0,\"income\":0.0,\"balance\":-20.0},{\"bucket\":\"2026-05-13\",\"expense\":1.03,\"income\":0.0,\"balance\":-1.03},{\"bucket\":\"2026-05-14\",\"expense\":30.0,\"income\":0.0,\"balance\":-30.0}],\"category_ranks\":[{\"category_id\":\"c1\",\"category_name\":\"餐饮\",\"total\":100.5,\"tx_count\":4,\"direct_total\":100.5,\"direct_tx_count\":4,\"sub_categories\":[]},{\"category_id\":null,\"category_name\":\"Uncategorized\",\"total\":1.03,\"tx_count\":1,\"direct_total\":1.03,\"direct_tx_count\":1,\"sub_categories\":[]}],\"anomaly_months\":[],\"range\":{\"scope\":\"month\",\"metric\":\"expense\",\"period\":\"2026-05\",\"start_at\":\"2026-05-01T00:00:00Z\",\"end_at\":\"2026-05-31T23:59:59Z\"}}"
+  },
+  {
+   "name": "workspace_analytics_all",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/analytics?ledger_id=L1&scope=all&tz_offset_minutes=0&natural_month=true",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"summary\":{\"transaction_count\":6,\"income_total\":8000.0,\"expense_total\":101.53,\"balance\":7898.47,\"distinct_days\":5,\"first_tx_at\":\"2026-05-02T03:30:00Z\",\"last_tx_at\":\"2026-05-14T02:30:00Z\"},\"series\":[{\"bucket\":\"2026-05\",\"expense\":101.53,\"income\":8000.0,\"balance\":7898.47}],\"category_ranks\":[{\"category_id\":\"c1\",\"category_name\":\"餐饮\",\"total\":100.5,\"tx_count\":4,\"direct_total\":100.5,\"direct_tx_count\":4,\"sub_categories\":[]},{\"category_id\":null,\"category_name\":\"Uncategorized\",\"total\":1.03,\"tx_count\":1,\"direct_total\":1.03,\"direct_tx_count\":1,\"sub_categories\":[]}],\"anomaly_months\":[],\"range\":{\"scope\":\"all\",\"metric\":\"expense\",\"period\":null,\"start_at\":null,\"end_at\":null}}"
+  },
+  {
+   "name": "workspace_attachments",
+   "method": "GET",
+   "path": "/api/v1/read/workspace/attachments?ledger_id=L1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"key\":\"local:t1:0\",\"attachment\":{\"fileName\":\"receipt.jpg\",\"originalName\":\"receipt.jpg\"},\"happened_at\":\"2026-05-02T03:30:00Z\",\"mime_type\":null,\"status\":\"pending\",\"transactions\":[{\"id\":\"t1\",\"ledger_id\":\"L1\",\"note\":\"星巴克\",\"category_name\":\"餐饮\",\"category_id\":\"c1\",\"amount\":38.0,\"tx_type\":\"expense\",\"currency_code\":\"CNY\",\"native_amount\":null,\"happened_at\":\"2026-05-02T03:30:00Z\"}]}],\"total\":1,\"transaction_total\":1,\"limit\":40,\"offset\":0}"
+  },
+  {
+   "name": "shared_resources",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/shared-resources",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"owner_user_id\":\"{UID}\",\"categories\":[{\"sync_id\":\"c1\",\"name\":\"餐饮\",\"kind\":\"expense\",\"icon\":\"🍜\",\"icon_type\":null,\"icon_cloud_file_id\":null,\"icon_cloud_sha256\":null,\"sort_order\":1,\"level\":null,\"parent_name\":null,\"parent_sync_id\":null},{\"sync_id\":\"c2\",\"name\":\"工资\",\"kind\":\"income\",\"icon\":null,\"icon_type\":null,\"icon_cloud_file_id\":null,\"icon_cloud_sha256\":null,\"sort_order\":2,\"level\":null,\"parent_name\":null,\"parent_sync_id\":null}],\"accounts\":[{\"sync_id\":\"a1\",\"name\":\"现金\",\"account_type\":\"cash\",\"currency\":\"CNY\",\"initial_balance\":100.0,\"note\":null,\"credit_limit\":500.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null,\"bank_name\":null,\"card_last_four\":null,\"hidden\":false,\"exclude_from_total\":false},{\"sync_id\":\"a2\",\"name\":\"招行\",\"account_type\":\"bank\",\"currency\":\"CNY\",\"initial_balance\":0.0,\"note\":null,\"credit_limit\":2000.0,\"billing_day\":null,\"payment_due_day\":null,\"billing_day_rule\":null,\"bank_name\":null,\"card_last_four\":null,\"hidden\":false,\"exclude_from_total\":false}],\"tags\":[{\"sync_id\":\"g1\",\"name\":\"出差\",\"color\":\"#00bcf2\"},{\"sync_id\":\"g2\",\"name\":\"客户\",\"color\":\"#ff9800\"}]}"
+  },
+  {
+   "name": "members",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/members",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"role\":\"owner\",\"joined_at\":\"2026-05-01T00:00:00+00:00\",\"invited_by_user_id\":null,\"is_self\":true,\"avatar_url\":null,\"avatar_version\":0}]"
+  },
+  {
+   "name": "member_stats_all",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/member-stats?scope=all&tz_offset_minutes=0",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"ledger_id\":\"L1\",\"ledger_currency\":\"CNY\",\"scope\":\"all\",\"period\":null,\"start_at\":null,\"end_at\":null,\"items\":[{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0,\"role\":\"owner\",\"income_total\":8000.0,\"expense_total\":101.53,\"tx_count\":6}]}"
+  },
+  {
+   "name": "invites",
+   "method": "GET",
+   "path": "/api/v1/ledgers/L1/invites",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[]"
+  },
+  {
+   "name": "sync_pull",
+   "method": "GET",
+   "path": "/api/v1/sync/pull?since=0",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"changes\":[{\"change_id\":1,\"ledger_id\":\"L1\",\"entity_type\":\"transaction\",\"entity_sync_id\":\"t1\",\"action\":\"upsert\",\"payload\":{\"syncId\":\"t1\",\"type\":\"expense\",\"amount\":38.0,\"happenedAt\":\"2026-05-02T03:30:00Z\",\"note\":\"星巴克\",\"excludeFromStats\":false,\"excludeFromBudget\":false,\"categoryId\":\"c1\",\"categoryName\":\"餐饮\",\"categoryKind\":\"expense\",\"accountId\":\"a1\",\"accountName\":\"现金\",\"currencyCode\":\"CNY\",\"nativeAmount\":null,\"createdByUserId\":\"{UID}\",\"updatedByUserId\":\"{UID}\"},\"updated_at\":\"{TIME}\",\"updated_by_device_id\":null,\"scope\":\"ledger\"}],\"server_cursor\":1,\"has_more\":false}"
+  },
+  {
+   "name": "sync_ledgers",
+   "method": "GET",
+   "path": "/api/v1/sync/ledgers",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"ledger_id\":\"L1\",\"path\":\"L1\",\"updated_at\":\"{TIME}\",\"size\":2612,\"metadata\":{\"source\":\"lazy_rebuild\"},\"role\":\"owner\"}]"
+  },
+  {
+   "name": "move_prepare_web_forbidden",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/transactions/batch/move/prepare",
+   "status": 403,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"AUTH_INSUFFICIENT_SCOPE\",\"message\":\"Insufficient scope\",\"request_id\":\"{RID}\"},\"detail\":\"Insufficient scope\"}",
+   "request_body": "{\"target_ledger_id\": \"L2\", \"transaction_ids\": [\"t2\"]}"
+  },
+  {
+   "name": "move_prepare",
+   "method": "POST",
+   "path": "/api/v1/write/ledgers/L1/transactions/batch/move/prepare",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "[{\"sync_id\":\"t2\",\"revision\":1,\"transaction\":{\"syncId\":\"t2\",\"type\":\"expense\",\"amount\":12.5,\"happenedAt\":\"2026-05-02T03:30:00+00:00\",\"note\":\"同秒第二笔\",\"categoryId\":\"c1\",\"categoryName\":\"餐饮\",\"categoryKind\":\"expense\",\"accountId\":\"a1\",\"accountName\":\"现金\",\"txIndex\":1,\"createdByUserId\":\"{UID}\",\"excludeFromStats\":false,\"excludeFromBudget\":false,\"currencyCode\":\"CNY\"}}]",
+   "request_body": "{\"target_ledger_id\": \"L2\", \"transaction_ids\": [\"t2\"]}",
+   "auth": "app"
+  }
+ ]
+}

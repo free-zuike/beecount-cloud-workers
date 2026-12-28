@@ -162,8 +162,6 @@ function txDict(row: TxRow): Record<string, unknown> {
     type: row.tx_type,
     amount: row.amount,
     happenedAt: toIsoUtc(row.happened_at) ?? row.happened_at,
-    excludeFromStats: Boolean(row.exclude_from_stats),
-    excludeFromBudget: Boolean(row.exclude_from_budget),
   };
   if (row.note !== null && row.note !== undefined) item.note = row.note;
   if (row.category_sync_id) item.categoryId = row.category_sync_id;
@@ -190,6 +188,8 @@ function txDict(row: TxRow): Record<string, unknown> {
   }
   if (row.tx_index) item.txIndex = row.tx_index;
   if (row.created_by_user_id) item.createdByUserId = row.created_by_user_id;
+  item.excludeFromStats = Boolean(row.exclude_from_stats);
+  item.excludeFromBudget = Boolean(row.exclude_from_budget);
   if (row.currency_code !== null && row.currency_code !== undefined) item.currencyCode = row.currency_code;
   if (row.native_amount !== null && row.native_amount !== undefined) item.nativeAmount = row.native_amount;
   return item;

@@ -36,6 +36,13 @@ export const scopeGuard = async (c: Context, next: Next) => {
   if (path.startsWith('/read/') || path === '/read' || path.startsWith('/api/v1/read/') || path === '/api/v1/read') {
     required = ['web_read'];
     allowed = loose ? ['app_write'] : [];
+  } else if (
+    /^\/api\/v1\/write\/ledgers\/[^/]+\/transactions\/batch\/move(?:\/prepare)?$/.test(path)
+    || /^\/write\/ledgers\/[^/]+\/transactions\/batch\/move(?:\/prepare)?$/.test(path)
+  ) {
+    // 上游 transactions_move.py 用 require_scopes(SCOPE_APP_WRITE)：不接受 web_write，也不受 loose 开关影响
+    required = ['app_write'];
+    allowed = [];
   } else if (path.startsWith('/write/') || path === '/write' || path.startsWith('/api/v1/write/') || path === '/api/v1/write') {
     required = ['web_write'];
     allowed = loose ? ['app_write'] : [];
