@@ -8,9 +8,9 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 
 ## 与原版的关系
 
-本项目是 [BeeCount-Cloud](https://github.com/TNT-Likely/BeeCount-Cloud) 的 Cloudflare Workers 移植版，**功能与原版完全一致**（经逐端点逐字段对比验证）。差异仅限于 Cloudflare 平台限制：
+本项目是 [BeeCount-Cloud](https://github.com/TNT-Likely/BeeCount-Cloud) 的 Cloudflare Workers 移植版，**主要业务功能与 API 行为与原版对齐**，并通过自动差分门禁验证。仍有少量 Cloudflare 平台限制导致的实现差异，以及个别尚未完全对齐的项：
 
-| 差异项 | 原版 | Workers | 原因 |
+| 差异项 | 原版 | Workers | 原因 / 状态 |
 |--------|------|---------|------|
 | 数据库 | PostgreSQL/SQLite | D1 (SQLite) | 备份用 D1 Export API 生成 .sqlite3 文件，与原版 VACUUM INTO 等效 |
 | 布尔存储 | 原生 boolean | INTEGER 0/1 | SQLite 限制 |
@@ -21,9 +21,24 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 | 并行备份 | rclone fan-out | Promise.allSettled | Workers 原生并行 |
 | 项目事务 | DB transaction (commit/rollback) | db.batch 原子事务 | D1 原生支持 batch 多语句事务，已对齐原版语义 |
 | OAuth2 备份 | rclone 处理 OAuth2 | 直接调用 REST API | Workers 内实现 |
-| 指标监控 | Prometheus | 无 | 无 statsd 基础设施 |
+| 指标监控 | Prometheus `/metrics` | Prometheus `/metrics` | 已对齐 |
 | 注册控制 | 环境变量 REGISTRATION_ENABLED | 环境变量 REGISTRATION_ENABLED | 已对齐 |
 | 前端部署 | 前后端分离部署 | Workers Assets 同域部署 | 一起部署到同一 Workers 域名，无需跨域配置 |
+| 图像缩略图 | Pillow 将任意常见图片缩为 ≤640 JPEG | 纯 JS 仅 PNG 缩放为 JPEG；JPEG/WebP/GIF 当前直接返回原图字节 | Workers 无 Pillow/本地磁盘；**未完全对齐**，多格式解码缩放为后续计划项 |
+| MCP 本地文件桥接 | `scripts/mcp_local_files.py` 在客户端读取本地 `file_path` 后上传 | MCP 服务端 `upload_attachment` 接收 `content_base64`/`file_name` | Worker 无法读取用户本机文件；上传与校验行为由测试覆盖 |
+| SPA 兜底路由 | FastAPI 末尾注册 `GET /{full_path:path}` | `upstreamRouter` + `spaMiddleware` + `ASSETS` 按相同语义处理 | 实现位置不同，行为已对齐 |
+| Schema 扩展 | 上游核心表 | 核心表列/约束对齐；保留本地扩展表、性能索引与 DB 默认值 | Workers 部署向导/设置/缓存/恢复等需要；详见 `docs/schema-parity-audit.md` |
+
+### 对齐范围与已知差异
+
+- **已对齐并由 CI 门禁覆盖**：REST 原始响应差分（188 个用例，覆盖上游 149 条路由）、HTTP 协议/CORS/SPA/参数校验矩阵、OpenAPI 快照、MCP 工具目录/参数校验/传输层，以及上游 86 个测试文件的映射覆盖。
+- **尚未完全对齐（后续计划）**：图像缩略图多格式缩放（见上表）。
+- **平台架构例外（不要求逐字复刻，行为由对应测试覆盖）**：
+  - 备份/恢复执行器：Worker 由 JS backup-executor 直连 S3/WebDAV/SFTP/FTP 等远端，并用 D1 快照同步恢复；无 rclone 子进程、本地文件系统与 restore 状态机。
+  - SQLite 生命周期与快照：D1 为请求级无状态连接，快照通过 D1 Export API + sql.js 生成；不支持本地 WAL/busy_timeout/VACUUM INTO。
+  - MCP 本地文件桥接：Worker 不运行读取本机路径的客户端脚本，改由客户端 base64 上传。
+  - SPA 路由：由中间件和静态资源 binding 兜底，不单独注册上游 catch-all 路由。
+- 详细例外记录见 `scripts/parity/coverage-manifest.json` 与 `docs/schema-parity-audit.md`。
 
 ## 备份
 
@@ -88,12 +103,13 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 - 🚀 **全球边缘部署** — 部署到全球 200+ 边缘节点
 - 💾 **D1 SQLite 数据库** — 免费 5GB 存储空间
 - 🔐 **JWT 认证** — 安全的基于令牌的认证，支持双因素认证 (TOTP)
-- 👤 **自动创建管理员账户** — 首次访问时自动创建默认管理员
+- 👤 **首次部署初始化向导** — 创建管理员账户并设置服务器时区
 - 📂 **自动创建默认分类** — 创建账本时自动初始化默认分类
 - 📎 **多类型远端备份** — S3/B2/R2/WebDAV/FTP/SFTP/Google Drive/OneDrive/Dropbox
 - 🔄 **自动保留策略** — 定时备份后自动清理超期文件
-- 🤖 **AI 集成** — 支持 OpenAI 兼容 API（智谱、DeepSeek 等）
-- 📊 **60+ API 端点** — 覆盖所有 BeeCount Cloud 功能
+- 🤖 **AI 集成** — 支持 OpenAI 兼容 API（智谱、DeepSeek 等）与 MCP / PAT
+- 📅 **年度报告与年度提醒** — 年度账本故事与跨端年度提醒状态
+- 📊 **149 条上游路由** — 覆盖所有 BeeCount Cloud API 功能
 - 🔄 **完整同步协议** — 支持增量同步、共享账本、多设备
 - 💰 **预算管理** — 总预算/分类预算，支持 month_start_day
 - 📊 **跨账本统计** — 工作区聚合分析、净值趋势

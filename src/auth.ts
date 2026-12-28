@@ -263,11 +263,35 @@ export async function decodeRefreshToken(
 
     const tokenHash = uint8ArrayToHex(await sha256(new TextEncoder().encode(token)));
     const now = new Date().toISOString();
-    const result = await db.prepare(`
+    let result = await db.prepare(`
       SELECT user_id, device_id, expires_at
       FROM refresh_tokens
       WHERE token_hash = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
     `).bind(tokenHash, userId, now).first<{ user_id: string; device_id: string | null; expires_at: string }>();
+
+    if (!result) {
+      // 旋转宽限期：前端单飞刷新只在单标签页内生效，多标签页同时刷新/响应丢失重试时
+      // 旧 refresh token 刚被旋转吊销就再次到达，直接 401 会触发前端 clearStoredSession
+      // 导致整个浏览器被登出。仅当同设备存在宽限期内新签发的有效 token 时，允许 60 秒内
+      // 用旧 token 再换发一次；logout/改密等主动吊销没有新签发的有效 token，仍然立即失效。
+      const gracePeriodMs = 60 * 1000;
+      const graceCutoff = new Date(Date.now() - gracePeriodMs).toISOString();
+      result = await db.prepare(`
+        SELECT rt.user_id, rt.device_id, rt.expires_at
+        FROM refresh_tokens rt
+        WHERE rt.token_hash = ? AND rt.user_id = ?
+          AND rt.revoked_at IS NOT NULL AND rt.revoked_at > ? AND rt.expires_at > ?
+          AND EXISTS (
+            SELECT 1 FROM refresh_tokens nt
+            WHERE nt.user_id = rt.user_id
+              AND nt.device_id IS rt.device_id
+              AND nt.token_hash != rt.token_hash
+              AND nt.revoked_at IS NULL
+              AND nt.expires_at > ?
+              AND nt.created_at > ?
+          )
+      `).bind(tokenHash, userId, graceCutoff, now, now, graceCutoff).first<{ user_id: string; device_id: string | null; expires_at: string }>();
+    }
 
     if (!result) {
       return { valid: false, reason: 'Refresh token expired' };
