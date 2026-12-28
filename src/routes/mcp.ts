@@ -19,6 +19,7 @@ import * as readTools from '../mcp/tools/read-tools';
 import * as writeTools from '../mcp/tools/write-tools';
 import type { McpContext } from '../mcp/types';
 import { isPyFloat, isPyInt, isPyModel, pyFloat, pyRepr } from '../lib/py-repr';
+import { withAiDraftFloats } from '../lib/ai-draft-floats';
 import { MCP_TOOLS, type ToolCatalogEntry } from '../mcp/arg-model';
 import {
   createMcpTransport, MCP_INSTRUCTIONS, SUPPORTED_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION, SERVER_INFO,
@@ -594,12 +595,14 @@ export async function execTool(db: D1Database, env: { JWT_SECRET: string; CLOUD_
           'POST', '/api/v1/ai/parse-tx-text', env, baseUrl, userId,
           { text: args.text as string, ledger_id: led.external_id, locale: 'zh' },
         );
+        const parsedTagged = withAiDraftFloats(parsed as Record<string, unknown>);
         const drafts = (parsed as Record<string, unknown>)?.tx_drafts as Array<Record<string, unknown>> | undefined;
-        if (!drafts?.length) { r = { status: 'parse_failed', message: 'AI did not extract any draft', parsed }; break; }
+        if (!drafts?.length) { r = { status: 'parse_failed', message: 'AI did not extract any draft', parsed: parsedTagged }; break; }
         const draft = drafts[0];
+        const draftTagged = (withAiDraftFloats({ tx_drafts: [draft] }) as { tx_drafts?: Array<Record<string, unknown>> }).tx_drafts?.[0] ?? draft;
         const draftAmount = draft.amount;
         if (typeof draftAmount !== 'number' || draftAmount === 0) {
-          r = { status: 'parse_failed', message: 'No valid amount in draft', parsed: draft }; break;
+          r = { status: 'parse_failed', message: 'No valid amount in draft', parsed: draftTagged }; break;
         }
         const created = await createTxViaWriteRouter(db, env, baseUrl, userId, {
           amount: Math.abs(draftAmount),
@@ -613,7 +616,7 @@ export async function execTool(db: D1Database, env: { JWT_SECRET: string; CLOUD_
           ledger_id: led.external_id,
         });
         if (!created.ok) { r = created.status; break; }
-        r = { status: 'created', parsed: draft, transaction: created.tx };
+        r = { status: 'created', parsed: draftTagged, transaction: created.tx };
         break;
       }
       default: {

@@ -17,6 +17,7 @@ import { selfCallAdapter } from './transaction-service';
 import { buildCategoryFilterSql, expandCategorySyncIds, loadOwnerHierarchies } from '../lib/category-hierarchy';
 import type { McpContext } from './types';
 import { pyFloat } from '../lib/py-repr';
+import { withAiDraftFloats } from '../lib/ai-draft-floats';
 
 /** 输出字段标记为 Python float（MCP content 文本保留 `.0`）。 */
 const pf = (v: unknown): unknown => (typeof v === 'number' ? pyFloat(v) : v);
@@ -295,7 +296,7 @@ export async function parseReceipt(c: McpContext, args: { file_id: string; local
   form.set('image', new Blob([bytes], { type: mime }), String(metadata.file_name ?? 'receipt'));
   const result = await selfCallAdapter(c)('POST', '/api/v1/ai/parse-tx-image', c.userId, form, {});
   return {
-    ...(result as Record<string, unknown> ?? {}),
+    ...withAiDraftFloats(result as Record<string, unknown> ?? {}),
     file_id: args.file_id,
     ledger_id: metadata.ledger_id,
     writes_performed: false,
@@ -313,7 +314,7 @@ export async function previewTextTransactions(c: McpContext, args: { ledger_id: 
     { ledger_id: args.ledger_id, text: args.text, locale },
     {},
   );
-  return { ...(result as Record<string, unknown> ?? {}), writes_performed: false };
+  return { ...withAiDraftFloats(result as Record<string, unknown> ?? {}), writes_performed: false };
 }
 
 /**

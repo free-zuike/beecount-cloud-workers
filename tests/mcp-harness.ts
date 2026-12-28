@@ -17,6 +17,7 @@ import twoFactorRouter from '../src/routes/two_factor';
 import patsRouter from '../src/routes/pats';
 import type { McpContext } from '../src/mcp/types';
 import { toPlainJson } from '../src/lib/py-repr';
+import { restFloatJsonMiddleware } from '../src/lib/rest-json-floats';
 
 /** 真实表结构（含 #133 三张新表，与 src/db/schema.ts 对齐） */
 export const DDL = `
@@ -344,6 +345,7 @@ export function seed(h: Harness): void {
  *  app.request 的 env 注入可能失效，使 c.env 回退到被其它测试污染的全局 DB）。 */
 export function buildReadApp(db?: D1Database): TestApp {
   const a = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string; db?: D1Database } }>();
+  a.use('*', restFloatJsonMiddleware() as never);
   a.use('/api/v1/read/*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') || 'u1');
     // 父级 middleware 通过 c.set 注入的值在子路由（a.route 挂载的 summaryRouter/readRouter）
@@ -359,6 +361,7 @@ export function buildReadApp(db?: D1Database): TestApp {
 /** 挂载真实 sync 路由（pull 等），注入 userId，用于 sync 差分；不传 device_id 以跳过设备校验。 */
 export function buildSyncApp(): TestApp {
   const a = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string } }>();
+  a.use('*', restFloatJsonMiddleware() as never);
   a.use('/api/v1/sync/*', async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') || 'u1');
     (c as any).set('scopes', ['web_read', 'web_write', 'ops_write', 'app_write']);
@@ -416,6 +419,7 @@ type AnyRouter = Parameters<typeof Hono.prototype.route>[1];
  *  用于把任意上游路由挂成可测试 app，配合 authTokenFor 拿到的本地 userId 使用。 */
 export function buildRouterApp(router: AnyRouter, prefix: string, db?: D1Database): TestApp {
   const a = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; REGISTRATION_ENABLED?: string; R2?: R2Bucket; BEECOUNT_DO?: DurableObjectNamespace }; Variables: { userId: string } }>();
+  a.use('*', restFloatJsonMiddleware() as never);
   a.use(`${prefix}/*`, async (c, next) => {
     c.set('userId', c.req.header('X-Test-User') || 'u1');
     (c as any).set('scopes', ['web_read', 'web_write', 'ops_write', 'app_write']);

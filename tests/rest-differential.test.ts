@@ -15,15 +15,21 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildReadApp, makeHarness, seed, insertRow, type Harness } from './mcp-harness';
 import { diffJson, formatDiffs, normalize, type Json } from './parity-compare';
+import { decodeJsonFastApi } from '../src/lib/pydantic-validation';
+import { numericKindDiffs, parseGoldenTyped } from './numeric-kind';
 
 const GOLDEN_PATH = join(process.cwd(), 'tests/fixtures/upstream-rest-golden.json');
 
 interface RestCase { tool: string; args: Record<string, unknown>; result?: Json; error?: string }
 
 const hasGolden = existsSync(GOLDEN_PATH);
+const rawGoldenText = hasGolden ? readFileSync(GOLDEN_PATH, 'utf-8') : '';
 const golden: { cases: RestCase[] } = hasGolden
-  ? JSON.parse(readFileSync(GOLDEN_PATH, 'utf-8'))
+  ? JSON.parse(rawGoldenText)
   : { cases: [] };
+const goldenTyped = (hasGolden
+  ? parseGoldenTyped(rawGoldenText)
+  : { cases: [] }) as { cases: Array<{ tool: string; result?: unknown; error?: string }> };
 
 /** 这些返回数组：exchange-rate-overrides、budgets/usage 及各类列表的项顺序非契约，按多重集合比。 */
 const ORDER_UNDEFINED = new Set([
@@ -131,7 +137,8 @@ describe.skipIf(!hasGolden)('REST 只读计算 vs 上游 golden', () => {
     expect(golden.cases.length).toBeGreaterThan(0);
   });
 
-  for (const kase of golden.cases) {
+  for (let caseIdx = 0; caseIdx < golden.cases.length; caseIdx++) {
+    const kase = golden.cases[caseIdx];
     it(`[${kase.tool}] ${JSON.stringify(kase.args)}`, async () => {
       const h: Harness = makeHarness();
       seed(h);
@@ -154,7 +161,8 @@ describe.skipIf(!hasGolden)('REST 只读计算 vs 上游 golden', () => {
       }
 
       expect(res.status).toBe(200);
-      const body = dropReadVolatile(normalize(JSON.parse(await res.text()) as Json));
+      const rawText = await res.text();
+      const body = dropReadVolatile(normalize(JSON.parse(rawText) as Json));
       const want = dropReadVolatile(normalize(kase.result as Json));
       // list_transactions 投影到核心字段（过滤/排序/分页相关），剔除非确定性/夹具相关元数据
       const bodyProj = kase.tool === 'list_transactions' ? projectListTx(body) : body;
@@ -163,6 +171,17 @@ describe.skipIf(!hasGolden)('REST 只读计算 vs 上游 golden', () => {
       const right = ORDER_UNDEFINED.has(kase.tool) ? sortTop(wantProj) : wantProj;
       const diffs = diffJson(left, right);
       expect(diffs.length ? formatDiffs(kase.tool, diffs) : '').toBe('');
+
+      // 浮点词法契约：REST JSON 文本里整数值 float 必须保留 `.0`（对齐 FastAPI/Pydantic）
+      const localTyped = decodeJsonFastApi(rawText, { pythonNumbers: true });
+      expect(localTyped.ok).toBe(true);
+      const typedCase = goldenTyped.cases[caseIdx];
+      if (localTyped.ok && typedCase && !typedCase.error) {
+        const kindDiffs = numericKindDiffs(typedCase.result, localTyped.value, {
+          sortTopArrays: ORDER_UNDEFINED.has(kase.tool),
+        });
+        expect(kindDiffs.join('\n')).toBe('');
+      }
     });
   }
 });

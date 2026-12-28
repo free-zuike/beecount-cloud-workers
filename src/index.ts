@@ -10,6 +10,7 @@ import { setSelfCall } from './mcp/transaction-service';
 import { spaMiddleware, serveRoot } from './middleware/spa';
 import { parseCorsOrigins, starletteCors } from './middleware/cors';
 import { createUpstreamRouter } from './middleware/upstream-router';
+import { restFloatJsonMiddleware } from './lib/rest-json-floats';
 import { processBackupSchedule } from './services/backup-scheduler';
 import { initLogger, serverLogger } from './lib/logger';
 import { getFirstEnabledS3Config } from './routes/sys_config';
@@ -285,6 +286,9 @@ app.use('*', async (c, next) => {
   await ensureInitialized(c.env.DB, c.env.BEECOUNT_DO);
   await next();
 });
+
+// REST JSON 浮点文本对齐（FastAPI/Pydantic：整数值 float 输出 8000.0）
+app.use('*', restFloatJsonMiddleware());
 
 // 路由层判定先于鉴权：方法不匹配 405、未知路径走 SPA 兜底（对齐 Starlette），
 // 否则 `/api/v1/*` 鉴权中间件会抢先把这些请求变成 401。
