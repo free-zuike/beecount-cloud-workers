@@ -36,7 +36,7 @@
   "status": 200,
   "headers": {
    "content-length": [
-    "238345"
+    "238585"
    ],
    "content-type": [
     "application/json"
@@ -597,7 +597,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -621,13 +621,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "163"
    ],
    "content-type": [
     "application/json"
@@ -687,7 +684,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -747,7 +744,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -771,13 +768,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "37"
    ],
    "content-type": [
     "application/json"
@@ -837,7 +831,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -897,7 +891,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -921,13 +915,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "15"
    ],
    "content-type": [
     "application/json"
@@ -987,7 +978,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1047,7 +1038,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1071,13 +1062,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "18"
    ],
    "content-type": [
     "application/json"
@@ -1137,7 +1125,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1200,7 +1188,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1224,16 +1212,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "241"
    ],
    "content-type": [
-    "application/json"
+    "text/plain; charset=utf-8"
    ],
    "x-request-id": [
     "probe-req-1"
@@ -1290,7 +1275,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1353,7 +1338,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1377,13 +1362,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "207"
    ],
    "content-type": [
     "application/json"
@@ -1443,7 +1425,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1503,7 +1485,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -1527,13 +1509,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "207"
    ],
    "content-type": [
     "application/json"
@@ -1593,7 +1572,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -2145,7 +2124,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -2169,13 +2148,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -2235,7 +2214,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -2910,7 +2889,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -2934,13 +2913,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -3000,7 +2979,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3060,7 +3039,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3084,13 +3063,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -3150,7 +3129,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3456,7 +3435,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3480,13 +3459,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -3546,7 +3525,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3606,7 +3585,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3630,13 +3609,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -3696,7 +3675,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3756,7 +3735,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3780,13 +3759,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -3846,7 +3825,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3906,7 +3885,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -3930,13 +3909,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -3996,7 +3975,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4302,7 +4281,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4326,13 +4305,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -4392,7 +4371,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4452,7 +4431,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4476,13 +4455,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -4542,7 +4521,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4725,7 +4704,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4749,13 +4728,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -4815,7 +4794,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4875,7 +4854,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -4899,13 +4878,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -4965,7 +4944,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5148,7 +5127,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5172,13 +5151,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -5238,7 +5217,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5298,7 +5277,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5322,13 +5301,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -5388,7 +5367,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5448,7 +5427,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5472,13 +5451,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -5538,7 +5517,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5844,7 +5823,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -5868,13 +5847,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -5934,7 +5913,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6240,7 +6219,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6264,13 +6243,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -6330,7 +6309,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6390,7 +6369,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6414,13 +6393,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -6480,7 +6459,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6540,7 +6519,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6564,13 +6543,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -6630,7 +6609,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6813,7 +6792,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -6837,13 +6816,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -6903,7 +6882,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7086,7 +7065,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7110,13 +7089,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -7176,7 +7155,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7236,7 +7215,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7260,13 +7239,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -7326,7 +7305,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7632,7 +7611,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7656,13 +7635,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -7722,7 +7701,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7782,7 +7761,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -7806,13 +7785,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -7872,7 +7851,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8055,7 +8034,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8079,13 +8058,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -8145,7 +8124,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8205,7 +8184,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8229,13 +8208,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -8295,7 +8274,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8355,7 +8334,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8379,13 +8358,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -8445,7 +8424,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8505,7 +8484,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8529,13 +8508,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -8595,7 +8574,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8655,7 +8634,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8679,13 +8658,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -8745,7 +8724,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8805,7 +8784,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8829,13 +8808,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -8895,7 +8874,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8955,7 +8934,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -8979,13 +8958,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9045,7 +9024,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9105,7 +9084,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9129,13 +9108,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9195,7 +9174,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9255,7 +9234,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9279,13 +9258,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9345,7 +9324,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9405,7 +9384,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9429,13 +9408,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9495,7 +9474,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9555,7 +9534,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9579,13 +9558,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9645,7 +9624,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9705,7 +9684,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9729,13 +9708,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9795,7 +9774,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9855,7 +9834,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -9879,13 +9858,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -9945,7 +9924,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10005,7 +9984,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10029,13 +10008,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10095,7 +10074,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10155,7 +10134,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10179,13 +10158,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10245,7 +10224,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10305,7 +10284,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10329,13 +10308,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10395,7 +10374,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10455,7 +10434,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10479,13 +10458,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10545,7 +10524,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10605,7 +10584,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10629,13 +10608,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10695,7 +10674,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10755,7 +10734,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10779,13 +10758,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10845,7 +10824,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10905,7 +10884,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -10929,13 +10908,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -10995,7 +10974,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11055,7 +11034,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11079,13 +11058,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -11145,7 +11124,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11205,7 +11184,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11229,13 +11208,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -11295,7 +11274,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11355,7 +11334,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11379,13 +11358,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -11445,7 +11424,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11505,7 +11484,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -11529,13 +11508,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -11595,7 +11574,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14238,7 +14217,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14262,13 +14241,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -14328,7 +14307,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14388,7 +14367,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14412,13 +14391,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -14478,7 +14457,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14661,7 +14640,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14685,13 +14664,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -14751,7 +14730,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14934,7 +14913,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -14958,13 +14937,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 404,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "145"
    ],
    "content-type": [
     "application/json"
@@ -15024,7 +15000,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -15084,7 +15060,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -15108,13 +15084,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -15174,7 +15150,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -15234,7 +15210,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -15258,13 +15234,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -15324,7 +15300,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -15531,13 +15507,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "POST"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -15780,7 +15756,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -15804,13 +15780,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -15870,7 +15846,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -16164,7 +16140,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -16188,13 +16164,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -16254,7 +16230,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -17322,13 +17298,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "POST"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -17817,7 +17793,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -17841,13 +17817,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -17907,7 +17883,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18213,7 +18189,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18237,13 +18213,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -18303,7 +18279,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18363,7 +18339,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18387,13 +18363,13 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 401,
   "headers": {
-   "allow": [
-    "GET"
+   "www-authenticate": [
+    "Bearer"
    ],
    "content-length": [
-    "31"
+    "119"
    ],
    "content-type": [
     "application/json"
@@ -18453,7 +18429,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18513,7 +18489,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18537,16 +18513,16 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
+   "content-type": [
+    "text/html; charset=utf-8"
+   ],
+   "accept-ranges": [
+    "bytes"
    ],
    "content-length": [
-    "31"
-   ],
-   "content-type": [
-    "application/json"
+    "36"
    ],
    "x-request-id": [
     "probe-req-1"
@@ -18603,7 +18579,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18690,7 +18666,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18714,16 +18690,16 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
+   "content-type": [
+    "text/html; charset=utf-8"
+   ],
+   "accept-ranges": [
+    "bytes"
    ],
    "content-length": [
-    "31"
-   ],
-   "content-type": [
-    "application/json"
+    "36"
    ],
    "x-request-id": [
     "probe-req-1"
@@ -18744,7 +18720,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -18798,7 +18774,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19131,7 +19107,7 @@
   "status": 200,
   "headers": {
    "content-length": [
-    "238345"
+    "238585"
    ],
    "content-type": [
     "application/json"
@@ -19248,13 +19224,10 @@
   "req": {
    "x-request-id": "probe-req-1"
   },
-  "status": 405,
+  "status": 200,
   "headers": {
-   "allow": [
-    "GET"
-   ],
    "content-length": [
-    "31"
+    "15"
    ],
    "content-type": [
     "application/json"
@@ -19278,7 +19251,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19407,7 +19380,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19461,7 +19434,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19488,7 +19461,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19515,7 +19488,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19692,7 +19665,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19719,7 +19692,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19941,7 +19914,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -19992,7 +19965,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20019,7 +19992,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20046,7 +20019,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20097,7 +20070,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20244,7 +20217,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20271,7 +20244,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20370,7 +20343,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20478,7 +20451,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20586,7 +20559,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -20916,7 +20889,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -21598,7 +21571,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -21736,7 +21709,7 @@
   "status": 405,
   "headers": {
    "allow": [
-    "GET"
+    "GET, HEAD"
    ],
    "content-length": [
     "31"
@@ -21885,6 +21858,6 @@
     "Origin"
    ]
   },
-  "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 591.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 54.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 536.0\n"
+  "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 591.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 64.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 526.0\n"
  }
 ]

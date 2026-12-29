@@ -25202,6 +25202,25 @@
     "model": "UserProfilePatchRequest"
   },
   {
+    "method": "PATCH",
+    "path": "/api/v1/profile/me",
+    "body": {
+      "github_community": []
+    },
+    "expected": [
+      {
+        "type": "dict_type",
+        "loc": [
+          "body",
+          "github_community"
+        ],
+        "msg": "Input should be a valid dictionary",
+        "input": []
+      }
+    ],
+    "model": "UserProfilePatchRequest"
+  },
+  {
     "method": "POST",
     "path": "/api/v1/profile/avatar",
     "body": {},

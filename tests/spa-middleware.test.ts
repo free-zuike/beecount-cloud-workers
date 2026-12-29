@@ -79,7 +79,7 @@ describe('SPA 兜底 / 静态边界（对齐上游 serve_spa）', () => {
   it('POST 未知路径 → 405 + Allow: GET', async () => {
     const res = await get(makeApp([]), '/app', 'POST');
     expect(res.status).toBe(405);
-    expect(res.headers.get('allow')).toBe('GET');
+    expect(res.headers.get('allow')).toBe('GET, HEAD');
     expect(await res.json()).toEqual({ detail: 'Method Not Allowed' });
   });
 

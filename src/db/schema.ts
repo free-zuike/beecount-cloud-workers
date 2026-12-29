@@ -3,7 +3,7 @@
  * 每次变更下方 DDL（新建表/加列/索引/迁移）时必须递增，
  * 否则已初始化的库不会重放 DDL。
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 // 迁移失败后的重试退避：避免每次冷启动重跑全量 DDL + 数据复制，
 // 把 D1 免费版每日 10 万行写入配额瞬间烧光（曾经 1 小时烧穿）。
 const MIGRATION_RETRY_BACKOFF_MS = 30 * 60 * 1000;
@@ -95,6 +95,7 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
         appearance_json TEXT,
         ai_config_json TEXT,
         primary_currency TEXT,
+        github_community_json TEXT,
         updated_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL
       )
     `).run();
@@ -104,6 +105,11 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     // 为已有表添加 primary_currency 列（如果不存在）
     try {
       await db.prepare("ALTER TABLE user_profiles ADD COLUMN primary_currency TEXT").run();
+    } catch { /* 列已存在则忽略 */ }
+
+    // v12（上游 alembic 0031）：GitHub 社区荣誉 JSON blob（含只读 token/档案/偏好）
+    try {
+      await db.prepare("ALTER TABLE user_profiles ADD COLUMN github_community_json TEXT").run();
     } catch { /* 列已存在则忽略 */ }
 
     await db.prepare(`
