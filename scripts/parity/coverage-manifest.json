@@ -77,6 +77,24 @@
         ],
         "asserts": 20
       },
+      "test_ai_discover_models.py": {
+        "sha256": "99e9913dd7aa67b9792fc3bdcd84cf4e2f829eaadf24be951eb9ba2ab37596f9",
+        "functions": [
+          "test_discover_requires_auth",
+          "test_discover_data_shape_filters_normalizes_and_parses_efforts",
+          "test_discover_models_shape_and_pagination_has_more_last_id",
+          "test_discover_pagination_next_page_cursor",
+          "test_discover_allows_international_providers_by_default",
+          "test_discover_validation_and_ssrf_block_without_network",
+          "test_discover_domestic_only_blocks_all_international_without_network",
+          "test_discover_upstream_status_mapping_and_sanitization",
+          "test_discover_timeout_and_network_errors",
+          "test_discover_rate_limit_after_30_requests",
+          "test_discover_blocks_dns_rebinding_to_metadata_and_allows_loopback",
+          "test_discover_upstream_error_strips_html_and_truncates_json_message"
+        ],
+        "asserts": 69
+      },
       "test_ai_parse_currency.py": {
         "sha256": "431891a4b0e5675faf5250b5b1fa9b7cf7bc972285d8ecf4c7948c70ae742b05",
         "functions": [
@@ -113,8 +131,31 @@
         ],
         "asserts": 37
       },
+      "test_ai_presets_and_thinking.py": {
+        "sha256": "42a897f1d21b00f3f086b0ebdee9ed82431455a948a14f884621e03cc6d6e546",
+        "functions": [
+          "test_presets_catalog_matches_unified_contract",
+          "test_resolve_template_and_wire_style_from_base_url",
+          "test_resolve_template_does_not_false_match_x_ai_suffix",
+          "test_compliance_helpers_default_global_vs_domestic_only",
+          "test_infer_thinking_control_heuristics_and_saved_override",
+          "test_build_thinking_params_full_matrix",
+          "test_normalize_discovered_model_effort_and_caps",
+          "test_four_scene_resolution_independent_and_fallback",
+          "test_chat_falls_back_to_text_provider_and_defaults_thinking",
+          "test_on_device_and_unavailable_providers_rejected",
+          "test_ask_applies_default_and_per_request_thinking_override",
+          "test_parse_tx_text_uses_text_provider_independently_of_chat_and_defaults_bookkeeping_off",
+          "test_stream_chat_completion_strips_thinking_and_sanitizes_errors",
+          "test_call_chat_json_sanitizes_upstream_error_message",
+          "test_stale_bound_model_falls_back_to_active_provider_models",
+          "test_stale_bound_model_legacy_only_and_binding_only_compat",
+          "test_validate_provider_base_url_allows_loopback_and_lan_and_blocks_ssrf_and_injection"
+        ],
+        "asserts": 178
+      },
       "test_ai_provider_client_adaptive.py": {
-        "sha256": "e14dcbf96aec904d096bb33b35cec02d5f698cde172bc7b52f939df2807a237c",
+        "sha256": "5c4c414ac713a750ab84b213af8a558c28e11d3908ca1e35c1ba2adbc216bfb0",
         "functions": [
           "test_rejected_param_structured_error_param",
           "test_rejected_param_text_fallback_moonshot",
@@ -122,12 +163,15 @@
           "test_rejected_param_non_param_error_returns_none",
           "test_rejected_param_success_status_returns_none",
           "test_rejected_param_response_format",
-          "test_call_chat_json_strips_temperature_and_succeeds"
+          "test_call_chat_json_strips_temperature_and_succeeds",
+          "test_rejected_param_prefers_longest_key_match",
+          "test_rejected_param_detects_human_phrased_thinking_rejections",
+          "test_call_chat_json_strips_rejected_thinking_params"
         ],
-        "asserts": 10
+        "asserts": 22
       },
       "test_ai_test_provider.py": {
-        "sha256": "857661e8b5f5f260883b43daa489324bcd7e3ef6b8e9c225c1c09e1372b30804",
+        "sha256": "5f207422fa1ea983a1a68a97045fb43bbb6dca07eccb6d7dfb0358365ed60458",
         "functions": [
           "test_text_capability_happy_path",
           "test_vision_capability_happy_path",
@@ -137,9 +181,16 @@
           "test_timeout_returns_timeout_code",
           "test_rate_limit_after_30_requests",
           "test_temperature_rejected_retries_without_it",
-          "test_vision_capability_with_empty_model_returns_missing_fields"
+          "test_vision_capability_with_empty_model_returns_missing_fields",
+          "test_explicit_model_override_and_chat_capability",
+          "test_reasoning_content_preview_fallback",
+          "test_international_providers_allowed_and_reasoning_effort_adaptive",
+          "test_domestic_compliance_blocks_without_network_call",
+          "test_upstream_error_message_sanitizes_disallowed_brands",
+          "test_provider_blocks_url_injection_and_metadata_ssrf_without_network",
+          "test_provider_blocks_dns_rebinding_to_metadata_and_allows_loopback"
         ],
-        "asserts": 30
+        "asserts": 67
       },
       "test_analytics_exclude_flags.py": {
         "sha256": "d90ef5f2456095acd4baafed4b70dad6edd87edcacd01444e2825632530f2079",
@@ -718,7 +769,7 @@
         "asserts": 39
       },
       "test_mcp_transaction_timezone.py": {
-        "sha256": "21e43049d53a5dc42faa716e8a5a4ab6afe40e13d1ec5e6a45468d5c059711fd",
+        "sha256": "99a7db8f61fed009330c9f455abfaa45770b71ee67cbda702907ab350d66d4e5",
         "functions": [
           "test_cloud_local_times_and_explicit_offsets",
           "test_cloud_timezone_has_priority_over_agent_fallback",
@@ -1397,6 +1448,11 @@
         "path": "/ask"
       },
       {
+        "file": "src/routers/ai/discover_models.py",
+        "method": "POST",
+        "path": "/discover-models"
+      },
+      {
         "file": "src/routers/ai/parse_tx_image.py",
         "method": "POST",
         "path": "/parse-tx-image"
@@ -1943,7 +1999,8 @@
     },
     "test_ai_test_provider.py": {
       "targets": [
-        "tests/ai-test-provider.test.ts"
+        "tests/ai-test-provider.test.ts",
+        "tests/ai-test-provider-hub.test.ts"
       ]
     },
     "test_analytics_exclude_flags.py": {
@@ -2175,7 +2232,8 @@
     },
     "test_mcp_transaction_timezone.py": {
       "targets": [
-        "tests/mcp-timezone.test.ts"
+        "tests/mcp-timezone.test.ts",
+        "tests/web-config-public.test.ts"
       ]
     },
     "test_mcp_workflows.py": {
@@ -2343,6 +2401,17 @@
     "test_annual_story.py": {
       "targets": [
         "tests/annual-story.test.ts"
+      ]
+    },
+    "test_ai_discover_models.py": {
+      "targets": [
+        "tests/ai-discover-models.test.ts"
+      ]
+    },
+    "test_ai_presets_and_thinking.py": {
+      "targets": [
+        "tests/ai-presets-thinking.test.ts",
+        "tests/ai-thinking-routes.test.ts"
       ]
     }
   },
@@ -3099,6 +3168,11 @@
       "target": "src/routes/read.ts",
       "local_method": "GET",
       "local_path": "/ledgers/:ledgerExternalId/annual-story"
+    },
+    "src/routers/ai/discover_models.py::POST /discover-models": {
+      "target": "src/routes/ai.ts",
+      "local_method": "POST",
+      "local_path": "/discover-models"
     }
   }
 }

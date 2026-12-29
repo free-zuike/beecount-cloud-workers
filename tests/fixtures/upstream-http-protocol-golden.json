@@ -36,7 +36,7 @@
   "status": 200,
   "headers": {
    "content-length": [
-    "238345"
+    "240561"
    ],
    "content-type": [
     "application/json"
@@ -16430,6 +16430,129 @@
  {
   "name": "wrong-method",
   "method": "PATCH",
+  "path": "/api/v1/ai/discover-models",
+  "req": {
+   "x-request-id": "probe-req-1"
+  },
+  "status": 405,
+  "headers": {
+   "allow": [
+    "POST"
+   ],
+   "content-length": [
+    "31"
+   ],
+   "content-type": [
+    "application/json"
+   ],
+   "x-request-id": [
+    "probe-req-1"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "body": "{\"detail\":\"Method Not Allowed\"}"
+ },
+ {
+  "name": "options-preflight",
+  "method": "OPTIONS",
+  "path": "/api/v1/ai/discover-models",
+  "req": {
+   "x-request-id": "probe-req-1",
+   "origin": "http://localhost:5173",
+   "access-control-request-method": "GET"
+  },
+  "status": 200,
+  "headers": {
+   "vary": [
+    "Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"
+   ],
+   "access-control-allow-methods": [
+    "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"
+   ],
+   "access-control-max-age": [
+    "600"
+   ],
+   "access-control-allow-credentials": [
+    "true"
+   ],
+   "access-control-allow-origin": [
+    "http://localhost:5173"
+   ],
+   "content-length": [
+    "2"
+   ],
+   "content-type": [
+    "text/plain; charset=utf-8"
+   ]
+  },
+  "body": "OK"
+ },
+ {
+  "name": "options-plain",
+  "method": "OPTIONS",
+  "path": "/api/v1/ai/discover-models",
+  "req": {
+   "x-request-id": "probe-req-1",
+   "origin": "http://localhost:5173"
+  },
+  "status": 405,
+  "headers": {
+   "allow": [
+    "POST"
+   ],
+   "content-length": [
+    "31"
+   ],
+   "content-type": [
+    "application/json"
+   ],
+   "x-request-id": [
+    "probe-req-1"
+   ],
+   "access-control-allow-credentials": [
+    "true"
+   ],
+   "access-control-expose-headers": [
+    "Retry-After"
+   ],
+   "access-control-allow-origin": [
+    "http://localhost:5173"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "body": "{\"detail\":\"Method Not Allowed\"}"
+ },
+ {
+  "name": "trailing-get",
+  "method": "GET",
+  "path": "/api/v1/ai/discover-models/",
+  "req": {
+   "x-request-id": "probe-req-1"
+  },
+  "status": 404,
+  "headers": {
+   "content-length": [
+    "100"
+   ],
+   "content-type": [
+    "application/json"
+   ],
+   "x-request-id": [
+    "probe-req-1"
+   ],
+   "vary": [
+    "Origin"
+   ]
+  },
+  "body": "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"Not found\",\"request_id\":\"probe-req-1\"},\"detail\":\"Not found\"}"
+ },
+ {
+  "name": "wrong-method",
+  "method": "PATCH",
   "path": "/api/v1/ai/parse-tx-image",
   "req": {
    "x-request-id": "probe-req-1"
@@ -19131,7 +19254,7 @@
   "status": 200,
   "headers": {
    "content-length": [
-    "238345"
+    "240561"
    ],
    "content-type": [
     "application/json"
@@ -21885,6 +22008,6 @@
     "Origin"
    ]
   },
-  "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 591.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 54.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 536.0\n"
+  "body": "# TYPE beecount_http_requests_total counter\nbeecount_http_requests_total 594.0\n# TYPE beecount_http_status_2xx_total counter\nbeecount_http_status_2xx_total 54.0\n# TYPE beecount_http_status_4xx_total counter\nbeecount_http_status_4xx_total 539.0\n"
  }
 ]

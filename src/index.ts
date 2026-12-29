@@ -76,6 +76,7 @@ type Bindings = {
   EMBEDDING_MODEL?: string;
   EMBEDDING_BASE_URL?: string;
   EMBEDDING_API_KEY?: string;
+  AI_DOMESTIC_ONLY?: string;
   INTERNAL_CRON_TOKEN?: string;
   MCP_RECURRING_ENABLED?: string;
 };
@@ -347,7 +348,10 @@ app.get('/api/v1/version', (c) => {
 // 原版 Settings.project_partnerships_enabled 默认 True，由环境变量控制；
 // 这里同样读 vars（PROJECT_PARTNERSHIPS_ENABLED=false 关闭），fork 部署可控。
 app.get('/api/v1/web-config', (c) =>
-  c.json({ project_partnerships_enabled: envBool(c.env.PROJECT_PARTNERSHIPS_ENABLED, true) })
+  c.json({
+    project_partnerships_enabled: envBool(c.env.PROJECT_PARTNERSHIPS_ENABLED, true),
+    ai_domestic_only: envBool(c.env.AI_DOMESTIC_ONLY, false),
+  })
 );
 
 // 头像下载公开访问（与原版一致）

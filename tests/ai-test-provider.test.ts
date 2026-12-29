@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import aiRouter, { resetRateLimitsForTest } from '../src/routes/ai';
+import { setAiDomesticOnly } from '../src/services/ai/presets';
 
 let sqlite: DatabaseSync;
 let db: D1Database;
@@ -54,6 +55,7 @@ beforeEach(() => {
   db = makeD1(sqlite);
   sqlite.prepare("INSERT INTO users (id, email, password_hash) VALUES (?, 'tp@x.com', 'x')").run(USER);
   resetRateLimitsForTest();
+  setAiDomesticOnly(false);
 
   app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>();
   app.use('*', async (c, next) => { c.set('userId', USER); await next(); });
@@ -65,6 +67,7 @@ afterEach(() => {
   resetRateLimitsForTest();
   // @ts-expect-error 清理全局 fetch
   delete globalThis.fetch;
+  setAiDomesticOnly(false);
 });
 
 function env() {
