@@ -955,6 +955,13 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/v1/ai/discover-models",
+    "head": false
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/v1/ai/parse-tx-image",
     "head": false
   },

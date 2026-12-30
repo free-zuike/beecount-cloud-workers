@@ -1897,7 +1897,7 @@ def main(out_path: str) -> int:
         import src.routers.ai.test_provider as _aip_mod
         from src.routers.ai.test_provider import TestProviderRequest
 
-        async def _fake_test_text(base_url, api_key, model):
+        async def _fake_test_text(base_url, api_key, model, **_kwargs):
             return "hi-reply"
         _aip_mod._test_text = _fake_test_text
 

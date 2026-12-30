@@ -52,7 +52,7 @@ describe('HTTP 错误 envelope（移植上游 error_handling.py）', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     });
     expect(res.status).toBe(405);
-    expect(res.headers.get('allow')).toBe('GET');
+    expect(res.headers.get('allow')).toBe('GET, HEAD');
     expect(await res.json()).toEqual({ detail: 'Method Not Allowed' });
   });
   it('GET 未知 API 路径 → 404 envelope（受保护前缀 api/ 不回落 SPA）', async () => {

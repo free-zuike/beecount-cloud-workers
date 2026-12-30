@@ -121,3 +121,140 @@ describe('callAiChatJson 自适应重发（移植上游 call_chat_json）', () =
     expect(jerr.rawContent).toBe('still not json');
   });
 });
+
+// #191 新增：最长键优先匹配、自然语言思考参数报错、thinking 参数自适应剥离
+import { callChatJson } from '../src/services/ai/provider-client';
+
+describe('callChatJson 自适应剥离思考参数（#191）', () => {
+  it('最长键匹配：enable_thinking 与 thinking 同时存在时精确命中更长键', () => {
+    const payload = {
+      model: 'qwen-plus',
+      messages: [],
+      thinking: { type: 'disabled' },
+      enable_thinking: false,
+      reasoning_effort: 'low',
+    };
+    expect(_rejectedParam(payload, 400, '{"error":{"message":"unknown field enable_thinking"}}')).toBe('enable_thinking');
+    expect(_rejectedParam(payload, 400, '{"error":{"message":"invalid reasoning_effort value"}}')).toBe('reasoning_effort');
+  });
+
+  it('自然语言 reasoning effort / enable thinking / thinking 拒收', () => {
+    expect(_rejectedParam(
+      { model: 'm', messages: [], reasoning_effort: 'low' },
+      400,
+      '{"error":{"message":"Reasoning effort is not supported for this model"}}',
+    )).toBe('reasoning_effort');
+    expect(_rejectedParam(
+      { model: 'm', messages: [], enable_thinking: false },
+      422,
+      '{"error":{"message":"Enable thinking toggle is unsupported"}}',
+    )).toBe('enable_thinking');
+    expect(_rejectedParam(
+      { model: 'm', messages: [], thinking: { type: 'disabled' } },
+      400,
+      '{"error":{"message":"This model does not support reasoning mode"}}',
+    )).toBe('thinking');
+  });
+
+  it('callChatJson 遇到 reasoning_effort / enable_thinking 拒收时逐个剥离后成功', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push(body);
+      if ('reasoning_effort' in body) {
+        return new Response('{"error":{"message":"reasoning_effort unsupported"}}', { status: 400 });
+      }
+      if ('enable_thinking' in body) {
+        return new Response('{"error":{"message":"enable_thinking unsupported"}}', { status: 400 });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"tx_drafts":[]}' } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const result = await callChatJson({
+      config: {
+        provider_id: 'custom_1',
+        base_url: 'https://custom.example.cn/v1',
+        api_key: 'sk-x',
+        model: 'custom-model',
+        thinking_wire_style: 'enableThinkingBool',
+        thinking_control: 'effortLevels',
+        supported_efforts: ['low', 'high'],
+        thinking_mode: 'on',
+        thinking_effort: 'low',
+      },
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(result).toEqual({ tx_drafts: [] });
+    expect(calls).toHaveLength(3);
+    expect(calls[0].enable_thinking).toBe(true);
+    expect(calls[0].reasoning_effort).toBe('low');
+    expect('reasoning_effort' in calls[1]).toBe(false);
+    expect('enable_thinking' in calls[1]).toBe(true);
+    expect('enable_thinking' in calls[2]).toBe(false);
+    // @ts-expect-error 清理全局 fetch
+    delete globalThis.fetch;
+  });
+});
+
+describe('streamChatCompletion 自适应剥离 + 错误脱敏（上游 #191）', () => {
+  it('thinking 参数被拒时摘掉重开流，成功返回内容', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push(body);
+      if ('thinking' in body) {
+        return new Response('{"error":{"message":"thinking parameter unsupported"}}', { status: 400 });
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n',
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const { streamChatCompletion } = await import('../src/services/ai/provider-client');
+    let out = '';
+    for await (const chunk of streamChatCompletion({
+      config: {
+        provider_id: 'ds',
+        base_url: 'https://api.deepseek.com',
+        api_key: 'sk-x',
+        model: 'deepseek-chat',
+        thinking_wire_style: 'thinkingObject',
+        thinking_control: 'toggle',
+        thinking_mode: 'on',
+        is_known_preset: true,
+      },
+      messages: [{ role: 'user', content: 'hi' }],
+    })) out += chunk;
+    expect(out).toBe('OK');
+    expect(calls).toHaveLength(2);
+    expect('thinking' in calls[0]).toBe(true);
+    expect('thinking' in calls[1]).toBe(false);
+    // @ts-expect-error 清理全局 fetch
+    delete globalThis.fetch;
+  });
+
+  it('callChatJson 上游错误文案支持国内合规脱敏', async () => {
+    const { setAiDomesticOnly } = await import('../src/services/ai/presets');
+    setAiDomesticOnly(true);
+    globalThis.fetch = (async () => new Response(
+      'OpenRouter failed forwarding gpt-4o to api.openai.com',
+      { status: 500 },
+    )) as unknown as typeof fetch;
+    const { callChatJson, ChatProviderError } = await import('../src/services/ai/provider-client');
+    let err: unknown;
+    try {
+      await callChatJson({
+        config: {
+          provider_id: 'p1', base_url: 'https://example.cn/v1', api_key: 'sk-x', model: 'qwen-plus',
+        },
+        messages: [{ role: 'user', content: 'hi' }],
+        domesticOnly: true,
+      });
+    } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(ChatProviderError);
+    expect(String((err as Error).message)).not.toMatch(/openai|gpt-4o|openrouter/i);
+    setAiDomesticOnly(false);
+    // @ts-expect-error 清理全局 fetch
+    delete globalThis.fetch;
+  });
+});

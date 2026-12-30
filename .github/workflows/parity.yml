@@ -6,9 +6,19 @@ name: Upstream parity check
 #   - 任一差分测试失败、或差分文件被整体跳过 → 失败
 # 失败时 Actions 直接标红并输出 ::error:: 注解，同时上传新生成的 golden 与报告 artifact。
 #
+# 分支自动对齐对应上游 PR：
+#   - 分支名包含上游 PR 编号时（如 feat/upstream-ai-hub-191、feat/upstream-193-latest），
+#     自动通过 GitHub API 解析该 PR 的合并提交（merge_commit_sha / head.sha）作为上游目标；
+#   - 同时用本地最近 release tag（如 1.13.0）匹配上游同名 tag 作为当前已对齐基线：
+#     * 若 PR base 就是该基线 → 直接按 PR 合并提交校验；
+#     * 若 PR base 比基线新（上游中间还合并了其它 PR）→ 自动反向撤销基线与 PR base
+#       之间 src/tests 的变更，只保留当前 PR 的变更做差分，避免不同对齐分支相互卡红；
+#   - 手动 workflow_dispatch 的 upstream_ref 或 Variables PARITY_UPSTREAM_REF 优先；
+#     分支名不含编号时回退 main。
+#
 # 可选配置：
 #   Variables  PARITY_UPSTREAM_REPO  默认 TNT-Likely/BeeCount-Cloud
-#   Variables  PARITY_UPSTREAM_REF   固定 ref（默认 main = 对齐上游主分支）
+#   Variables  PARITY_UPSTREAM_REF   固定 ref（默认自动按分支 PR 解析，再回退 main）
 #   Secrets    PARITY_UPSTREAM_TOKEN 上游私有仓库时使用
 
 on:
@@ -17,7 +27,11 @@ on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: '上游 Python 仓库 ref（默认 main）'
+        description: '上游 Python 仓库 ref（留空则自动按分支识别上游 PR）'
+        required: false
+        default: ''
+      upstream_pr:
+        description: '上游 PR 编号（留空则自动从分支名提取）'
         required: false
         default: ''
   pull_request:
@@ -52,17 +66,80 @@ jobs:
       contents: read
 
     steps:
-      - name: Resolve upstream ref
-        id: upstream
-        run: |
-          REPO="${{ vars.PARITY_UPSTREAM_REPO || 'TNT-Likely/BeeCount-Cloud' }}"
-          REF="${{ github.event.inputs.upstream_ref || vars.PARITY_UPSTREAM_REF || 'main' }}"
-          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
-          echo "::notice::校验对齐上游 $REPO@$REF"
-
       - name: Checkout worker
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve upstream target
+        id: upstream
+        env:
+          INPUT_REF: ${{ github.event.inputs.upstream_ref }}
+          INPUT_PR: ${{ github.event.inputs.upstream_pr }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+          VAR_REPO: ${{ vars.PARITY_UPSTREAM_REPO }}
+          VAR_REF: ${{ vars.PARITY_UPSTREAM_REF }}
+          API_TOKEN: ${{ secrets.PARITY_UPSTREAM_TOKEN || github.token }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+
+          repo = os.environ.get('VAR_REPO') or 'TNT-Likely/BeeCount-Cloud'
+          input_ref = (os.environ.get('INPUT_REF') or '').strip()
+          input_pr = (os.environ.get('INPUT_PR') or '').strip()
+          var_ref = (os.environ.get('VAR_REF') or '').strip()
+          branch = (os.environ.get('HEAD_REF') or os.environ.get('REF_NAME') or '').strip()
+
+          explicit_ref = input_ref or var_ref
+          pr_number = ''
+          ref = explicit_ref
+          base_sha = ''
+
+          if not explicit_ref:
+              pr_number = input_pr
+              if not pr_number and 'upstream' in branch.lower():
+                  matches = re.findall(r'(?:^|[-_/])(?:pr[-_]?)?(\d+)(?=$|[-_/])', branch, flags=re.I)
+                  if matches:
+                      pr_number = matches[-1]
+
+              if pr_number:
+                  url = f'https://api.github.com/repos/{repo}/pulls/{pr_number}'
+                  headers = {
+                      'Accept': 'application/vnd.github+json',
+                      'User-Agent': 'beecount-cloud-workers-parity',
+                  }
+                  token = (os.environ.get('API_TOKEN') or '').strip()
+                  if token:
+                      headers['Authorization'] = f'Bearer {token}'
+                  try:
+                      req = urllib.request.Request(url, headers=headers)
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          data = json.load(resp)
+                  except Exception as exc:
+                      raise SystemExit(f'::error::无法解析上游 PR #{pr_number}（{repo}）: {exc}')
+                  ref = str(data.get('merge_commit_sha') or (data.get('head') or {}).get('sha') or '')
+                  base_sha = str((data.get('base') or {}).get('sha') or '')
+                  if not ref:
+                      raise SystemExit(f'::error::上游 PR #{pr_number} 没有可用的提交 SHA')
+
+          if not ref:
+              ref = 'main'
+
+          print(f'repo={repo}')
+          print(f'ref={ref}')
+          print(f'branch={branch}')
+          print(f'pr={pr_number}')
+          print(f'base_sha={base_sha}')
+          target = f'{repo}@{ref}'
+          detail = f'PR #{pr_number}' if pr_number else '直接指定 ref'
+          print(f'::notice::校验对齐上游 {target}（{detail}，分支: {branch or "-"}）', file=sys.stderr)
+          PY
 
       - name: Checkout upstream (Python)
         uses: actions/checkout@v7
@@ -71,6 +148,40 @@ jobs:
           ref: ${{ steps.upstream.outputs.ref }}
           path: .parity/upstream
           token: ${{ secrets.PARITY_UPSTREAM_TOKEN || github.token }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Apply upstream PR isolation overlay
+        id: overlay
+        if: steps.upstream.outputs.pr != ''
+        env:
+          BASE_SHA: ${{ steps.upstream.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          OVERLAY_LABEL=""
+          if [ -n "$BASE_SHA" ]; then
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+            TAG_COMMIT=""
+            if [ -n "$TAG" ]; then
+              TAG_COMMIT=$(git -C .parity/upstream rev-parse -q --verify "refs/tags/${TAG}^{commit}" || true)
+            fi
+            if [ -n "$TAG_COMMIT" ] && [ "$TAG_COMMIT" = "$BASE_SHA" ]; then
+              echo "::notice::本地基线标签 $TAG 与上游 PR base 一致，无需叠加修正"
+            elif [ -n "$TAG_COMMIT" ] && git -C .parity/upstream merge-base --is-ancestor "$TAG_COMMIT" "$BASE_SHA"; then
+              PATCH="$RUNNER_TEMP/upstream-overlay.patch"
+              git -C .parity/upstream diff "$TAG_COMMIT" "$BASE_SHA" -- src tests > "$PATCH"
+              if [ -s "$PATCH" ]; then
+                git -C .parity/upstream apply -R "$PATCH"
+                OVERLAY_LABEL="+revert:${TAG_COMMIT:0:8}..${BASE_SHA:0:8}"
+                echo "::notice::已按本地基线标签 $TAG 隔离当前 PR：反向撤销上游 ${TAG_COMMIT:0:8}..${BASE_SHA:0:8} 的 src/tests 变更"
+              else
+                echo "::notice::本地基线标签 $TAG 与上游 PR base 之间无 src/tests 差异，无需叠加修正"
+              fi
+            else
+              echo "::warning::未找到与本地基线匹配的上游标签（本地最近标签: ${TAG:-无}），按上游 PR 合并提交原样校验"
+            fi
+          fi
+          echo "label=$OVERLAY_LABEL" >> "$GITHUB_OUTPUT"
 
       - name: Record upstream commit
         id: upstream_sha
@@ -78,6 +189,12 @@ jobs:
           SHA=$(git -C .parity/upstream rev-parse HEAD)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "上游实际 commit: $SHA"
+          if [ -n "${{ steps.upstream.outputs.pr }}" ]; then
+            echo "上游 PR: #${{ steps.upstream.outputs.pr }} (base: ${{ steps.upstream.outputs.base_sha }})"
+          fi
+          if [ -n "${{ steps.overlay.outputs.label }}" ]; then
+            echo "叠加修正: ${{ steps.overlay.outputs.label }}"
+          fi
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -102,7 +219,7 @@ jobs:
         run: >-
           npm run parity:check --
           --upstream-dir .parity/upstream
-          --upstream-ref "${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}"
+          --upstream-ref "${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}${{ steps.overlay.outputs.label }}"
 
       - name: Upload parity report / fresh goldens
         if: always()
@@ -115,11 +232,13 @@ jobs:
       - name: Fail reminder
         if: failure()
         run: |
-          echo "::error::上游一致性校验失败：本地实现与上游 ${{ steps.upstream.outputs.repo }}@${{ steps.upstream.outputs.ref }} 不一致，或差分生成器已失效。请查看本次日志及 parity-report artifact。"
+          echo "::error::上游一致性校验失败：本地实现与上游 ${{ steps.upstream.outputs.repo }}@${{ steps.upstream.outputs.ref }}${{ steps.overlay.outputs.label }} 不一致，或差分生成器已失效。请查看本次日志及 parity-report artifact。"
           {
             echo "### ❌ 上游一致性校验失败"
             echo ""
             echo "- 上游仓库: ${{ steps.upstream.outputs.repo }}"
-            echo "- 对齐 ref: ${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}"
+            echo "- 对齐 ref: ${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}${{ steps.overlay.outputs.label }}"
+            echo "- 分支: ${{ steps.upstream.outputs.branch }}"
+            echo "- 上游 PR: #${{ steps.upstream.outputs.pr }}"
             echo "- 请检查上下步骤中的 ::error:: 注解与上传的 parity-report.json。"
           } >> "$GITHUB_STEP_SUMMARY"

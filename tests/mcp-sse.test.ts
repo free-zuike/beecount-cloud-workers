@@ -57,7 +57,7 @@ describe('MCP Streamable HTTP 端点挂载与旧端点移除（对齐上游 Fast
     expect(get.status).toBe(404);
     const post = await fetchApp(env, 'POST', '/api/v1/mcp/messages/', POST_HEADERS, '{}');
     expect(post.status).toBe(405);
-    expect(post.headers.get('allow')).toBe('GET');
+    expect(post.headers.get('allow')).toBe('GET, HEAD');
     expect(await post.json()).toEqual({ detail: 'Method Not Allowed' });
   });
 
