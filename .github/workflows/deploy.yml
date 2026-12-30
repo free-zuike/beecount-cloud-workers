@@ -249,7 +249,7 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/workers/scripts/${WORKER_NAME}/subdomain" \
             -d '{"enabled":true,"previews_enabled":true}')
           echo "$RESPONSE"
-          if ! echo "$RESPONSE" | grep -q '"success":true'; then
+          if ! echo "$RESPONSE" | grep -Eq '"success"[[:space:]]*:[[:space:]]*true'; then
             echo "::error::开启 Worker Preview URLs 失败"
             exit 1
           fi
