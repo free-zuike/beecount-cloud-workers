@@ -14,11 +14,12 @@ name: Upstream parity check
 #     * 若 PR base 比基线新（上游中间还合并了其它 PR）→ 自动反向撤销基线与 PR base
 #       之间 src/tests 的变更，只保留当前 PR 的变更做差分，避免不同对齐分支相互卡红；
 #   - 手动 workflow_dispatch 的 upstream_ref 或 Variables PARITY_UPSTREAM_REF 优先；
-#     分支名不含编号时回退 main。
+#     分支名不含编号时（main / 普通分支）默认对齐上游最新 release tag，
+#     upstream main 上尚未发布的提交由 upstream-unreleased workflow 单独只读检验，不直接混入稳定基线。
 #
 # 可选配置：
 #   Variables  PARITY_UPSTREAM_REPO  默认 TNT-Likely/BeeCount-Cloud
-#   Variables  PARITY_UPSTREAM_REF   固定 ref（默认自动按分支 PR 解析，再回退 main）
+#   Variables  PARITY_UPSTREAM_REF   固定 ref（默认自动按分支 PR / 最新 release tag 解析）
 #   Secrets    PARITY_UPSTREAM_TOKEN 上游私有仓库时使用
 
 on:
@@ -99,7 +100,16 @@ jobs:
           explicit_ref = input_ref or var_ref
           pr_number = ''
           ref = explicit_ref
+          ref_source = 'explicit' if explicit_ref else ''
           base_sha = ''
+
+          headers = {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'beecount-cloud-workers-parity',
+          }
+          token = (os.environ.get('API_TOKEN') or '').strip()
+          if token:
+              headers['Authorization'] = f'Bearer {token}'
 
           if not explicit_ref:
               pr_number = input_pr
@@ -110,13 +120,6 @@ jobs:
 
               if pr_number:
                   url = f'https://api.github.com/repos/{repo}/pulls/{pr_number}'
-                  headers = {
-                      'Accept': 'application/vnd.github+json',
-                      'User-Agent': 'beecount-cloud-workers-parity',
-                  }
-                  token = (os.environ.get('API_TOKEN') or '').strip()
-                  if token:
-                      headers['Authorization'] = f'Bearer {token}'
                   try:
                       req = urllib.request.Request(url, headers=headers)
                       with urllib.request.urlopen(req, timeout=30) as resp:
@@ -125,11 +128,29 @@ jobs:
                       raise SystemExit(f'::error::无法解析上游 PR #{pr_number}（{repo}）: {exc}')
                   ref = str(data.get('merge_commit_sha') or (data.get('head') or {}).get('sha') or '')
                   base_sha = str((data.get('base') or {}).get('sha') or '')
+                  ref_source = 'pr'
                   if not ref:
                       raise SystemExit(f'::error::上游 PR #{pr_number} 没有可用的提交 SHA')
 
           if not ref:
-              ref = 'main'
+              # main / 默认分支只对齐上游最新 release tag；
+              # upstream main 上尚未发布的提交由 upstream-unreleased workflow 单独检验。
+              try:
+                  req = urllib.request.Request(
+                      f'https://api.github.com/repos/{repo}/releases/latest',
+                      headers=headers,
+                  )
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      release = json.load(resp)
+                  latest_tag = str(release.get('tag_name') or '').strip()
+                  if latest_tag:
+                      ref = latest_tag
+                      ref_source = 'latest_release'
+              except Exception as exc:
+                  print(f'::warning::无法解析上游最新 release tag，回退 main: {exc}', file=sys.stderr)
+              if not ref:
+                  ref = 'main'
+                  ref_source = 'fallback_main'
 
           print(f'repo={repo}')
           print(f'ref={ref}')
@@ -137,7 +158,14 @@ jobs:
           print(f'pr={pr_number}')
           print(f'base_sha={base_sha}')
           target = f'{repo}@{ref}'
-          detail = f'PR #{pr_number}' if pr_number else '直接指定 ref'
+          if pr_number:
+              detail = f'PR #{pr_number}'
+          elif explicit_ref:
+              detail = '直接指定 ref'
+          elif ref_source == 'latest_release':
+              detail = '上游最新 release tag'
+          else:
+              detail = '回退 main'
           print(f'::notice::校验对齐上游 {target}（{detail}，分支: {branch or "-"}）', file=sys.stderr)
           PY
 

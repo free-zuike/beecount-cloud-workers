@@ -1,10 +1,28 @@
 name: Deploy to Cloudflare Workers
 
+# 发布规则（对齐原版仅 tag 发布的语义）：
+# - main 普通提交（未发布版本）：完整校验后只上传 Cloudflare Worker 预览版本
+#   （wrangler versions upload），输出 Preview URL，不切换生产流量；
+# - 版本 tag（x.y.z / vx.y.z，且上游存在同名 release tag）：校验通过后执行
+#   wrangler deploy 生产部署；
+# - workflow_dispatch：默认 preview，可显式选择 production。
+
 on:
   push:
     branches:
       - main
+    tags:
+      - '*.*.*'
+      - 'v*.*.*'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: '部署模式：preview=预览版本（不影响生产流量），production=生产部署'
+        type: choice
+        options:
+          - preview
+          - production
+        default: 'preview'
 
 jobs:
   deploy:
@@ -14,6 +32,54 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Determine deployment mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          MODE="preview"
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$REF_NAME" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::生产部署只允许版本 tag（x.y.z 或 vx.y.z），当前: $REF_NAME"
+              exit 1
+            fi
+            MODE="production"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            MODE="${INPUT_MODE:-preview}"
+          fi
+          if [ "$MODE" = "production" ]; then
+            echo "mode=production" >> "$GITHUB_OUTPUT"
+            echo "::notice::部署模式: production（ref: $REF_NAME）"
+          else
+            echo "mode=preview" >> "$GITHUB_OUTPUT"
+            echo "::notice::部署模式: preview（ref: $REF_NAME）—— 只上传预览版本，不切换生产流量"
+          fi
+
+      - name: Verify production release source
+        if: steps.mode.outputs.mode == 'production'
+        env:
+          UPSTREAM_REPO: ${{ vars.PARITY_UPSTREAM_REPO || 'TNT-Likely/BeeCount-Cloud' }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -oP "export const APP_VERSION = '\K[^']+" src/version.ts)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$VERSION" != "$TAG_VERSION" ]; then
+              echo "::error::版本 tag $GITHUB_REF_NAME 与 src/version.ts APP_VERSION=$VERSION 不一致，拒绝生产部署"
+              exit 1
+            fi
+            if ! git ls-remote --exit-code --tags "https://github.com/${UPSTREAM_REPO}.git" "refs/tags/${TAG_VERSION}" >/dev/null 2>&1 \
+              && ! git ls-remote --exit-code --tags "https://github.com/${UPSTREAM_REPO}.git" "refs/tags/v${TAG_VERSION}" >/dev/null 2>&1; then
+              echo "::error::上游 ${UPSTREAM_REPO} 不存在 release tag ${TAG_VERSION}，未发布版本禁止生产部署"
+              exit 1
+            fi
+          fi
+          echo "生产部署版本校验通过: APP_VERSION=$VERSION ref=$GITHUB_REF_NAME"
 
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -169,10 +235,35 @@ jobs:
             echo "R2 bucket already in wrangler.toml"
           fi
 
-      - name: Deploy
+      - name: Deploy preview version
+        if: steps.mode.outputs.mode == 'preview'
+        run: |
+          set -euo pipefail
+          npx wrangler versions upload \
+            --tag "preview-${GITHUB_SHA::7}" \
+            --message "Preview ${GITHUB_SHA} (${GITHUB_REF_NAME})" \
+            2>&1 | tee preview-upload.log
+          PREVIEW_URL=$(grep -E 'Version Preview URL:' preview-upload.log | sed -E 's/.*Version Preview URL:[[:space:]]*//' | tail -n1 || true)
+          {
+            echo "### 🔍 Preview 版本已上传"
+            echo ""
+            echo "- Preview URL: ${PREVIEW_URL:-见日志}"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Ref: \`${GITHUB_REF_NAME}\`"
+            echo "- 说明：仅生成 Cloudflare Worker 预览版本，未切换生产流量；生产部署仅由版本 tag 触发。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PREVIEW_URL" ]; then
+            echo "::notice::Preview URL: $PREVIEW_URL"
+          else
+            echo "::warning::未从 wrangler 输出解析到 Preview URL，请查看上方日志"
+          fi
+
+      - name: Deploy production
+        if: steps.mode.outputs.mode == 'production'
         run: npx wrangler deploy
 
       - name: Set CLOUDFLARE_API_TOKEN as Secret
+        if: steps.mode.outputs.mode == 'production'
         run: echo "$CLOUDFLARE_API_TOKEN" | npx wrangler secret put CLOUDFLARE_API_TOKEN
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

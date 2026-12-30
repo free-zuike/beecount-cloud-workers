@@ -1,0 +1,128 @@
+name: Upstream unreleased validation
+
+# 检验原版「最新 release tag → upstream main」之间的未发布提交：
+#   - 只做校验，不自动合并、不触发生产部署；
+#   - 有未发布提交时，对 upstream main 运行完整 parity 差分（只读），
+#     验证这些未发布改动是否已被正确移植/适配；
+#   - main 的日常 parity 只对齐上游最新 release tag，未发布提交不会直接混入稳定基线。
+
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-unreleased-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unreleased:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout worker
+        uses: actions/checkout@v7
+
+      - name: Checkout upstream main (Python)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.PARITY_UPSTREAM_REPO || 'TNT-Likely/BeeCount-Cloud' }}
+          ref: main
+          path: .parity/upstream
+          token: ${{ secrets.PARITY_UPSTREAM_TOKEN || github.token }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve unreleased upstream commits
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPO: ${{ vars.PARITY_UPSTREAM_REPO || 'TNT-Likely/BeeCount-Cloud' }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq '.tag_name' 2>/dev/null || true)
+          if [ -z "$TAG" ]; then
+            TAG=$(git -C .parity/upstream tag --list --sort=-v:refname | head -n1)
+          fi
+          if [ -z "$TAG" ]; then
+            echo "has_unreleased=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::上游没有可用的 release tag，跳过未发布提交检验"
+            exit 0
+          fi
+          TAG_COMMIT=$(git -C .parity/upstream rev-parse "${TAG}^{commit}")
+          MAIN_COMMIT=$(git -C .parity/upstream rev-parse HEAD)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tag_commit=$TAG_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "main_commit=$MAIN_COMMIT" >> "$GITHUB_OUTPUT"
+          if [ "$TAG_COMMIT" = "$MAIN_COMMIT" ]; then
+            echo "has_unreleased=false" >> "$GITHUB_OUTPUT"
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            {
+              echo "### ✅ 上游无未发布提交"
+              echo ""
+              echo "- 最新 release tag: \`$TAG\` (\`$TAG_COMMIT\`)"
+              echo "- upstream main: \`$MAIN_COMMIT\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::上游无未发布提交（最新 release tag: $TAG）"
+            exit 0
+          fi
+          if ! git -C .parity/upstream merge-base --is-ancestor "$TAG_COMMIT" "$MAIN_COMMIT"; then
+            echo "::error::最新 release tag $TAG ($TAG_COMMIT) 不是 upstream main ($MAIN_COMMIT) 的祖先，无法计算未发布提交范围"
+            exit 1
+          fi
+          COUNT=$(git -C .parity/upstream rev-list --count "$TAG_COMMIT..$MAIN_COMMIT")
+          COMMITS=$(git -C .parity/upstream log --format='- `%h` %s (%an)' "$TAG_COMMIT..$MAIN_COMMIT")
+          echo "has_unreleased=true" >> "$GITHUB_OUTPUT"
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### 🔍 上游存在 $COUNT 个未发布提交"
+            echo ""
+            echo "- 基线 release tag: \`$TAG\` (\`$TAG_COMMIT\`)"
+            echo "- upstream main: \`$MAIN_COMMIT\`"
+            echo "- 说明：以下提交仅做校验，不自动合并、不触发生产部署。"
+            echo ""
+            echo "#### 未发布提交"
+            echo "$COMMITS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::检测到上游 $COUNT 个未发布提交（$TAG..main），开始只读校验，不会自动合并或生产部署"
+
+      - name: Setup Python
+        if: steps.range.outputs.has_unreleased == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/parity/requirements.txt
+
+      - name: Install upstream deps
+        if: steps.range.outputs.has_unreleased == 'true'
+        run: pip install -r scripts/parity/requirements.txt
+
+      - name: Setup Node
+        if: steps.range.outputs.has_unreleased == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.range.outputs.has_unreleased == 'true'
+        run: npm ci
+
+      - name: Validate unreleased commits against worker (parity, no merge)
+        if: steps.range.outputs.has_unreleased == 'true'
+        run: >-
+          npm run parity:check --
+          --upstream-dir .parity/upstream
+          --upstream-ref "unreleased@${{ steps.range.outputs.main_commit }} (${{ steps.range.outputs.tag }}..main)"
+
+      - name: Upload validation report
+        if: always() && steps.range.outputs.has_unreleased == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-unreleased-report-${{ github.run_id }}
+          path: .parity/parity-artifacts
+          retention-days: 14
