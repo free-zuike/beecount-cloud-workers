@@ -241,7 +241,7 @@ jobs:
           ACCOUNT_ID: ${{ steps.account.outputs.account_id }}
         run: |
           set -euo pipefail
-          WORKER_NAME=$(grep -oP '^name\s*=\s*"\K[^"]+' wrangler.toml)
+          WORKER_NAME=$(grep -m1 -oP '^name\s*=\s*"\K[^"]+' wrangler.toml | tr -d '\r')
           RESPONSE=$(curl -sS -X POST \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             -H "Content-Type: application/json" \
