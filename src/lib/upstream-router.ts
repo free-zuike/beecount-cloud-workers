@@ -59,6 +59,7 @@ const COMPILED: readonly Compiled[] = UPSTREAM_ROUTES.map((r) => ({
 /** 解码后的请求路径（ASGI scope["path"]）+ HTTP 方法 → 上游路由层结论。 */
 export function matchUpstreamRoute(method: string, decodedPath: string): UpstreamRouteMatch {
   let firstPartial: UpstreamRoute | null = null;
+  let headFallback: Compiled | null = null;
   for (const route of COMPILED) {
     if (route.isWebsocket) continue; // WebSocketRoute 只匹配 websocket scope
     if (!route.regex.test(decodedPath)) continue;
@@ -66,7 +67,18 @@ export function matchUpstreamRoute(method: string, decodedPath: string): Upstrea
     if (route.methods.includes(method)) {
       return route.isCatchAll ? { kind: 'spa' } : { kind: 'full' };
     }
+    // FastAPI 0.170+：HEAD 请求可回落到同路径 GET 路由（显式 HEAD 路由优先）
+    if (method === 'HEAD' && route.methods.includes('GET') && !headFallback) {
+      headFallback = route;
+    }
     if (!firstPartial) firstPartial = route;
   }
-  return { kind: 'method-not-allowed', allow: (firstPartial?.methods ?? ['GET']).join(', ') };
+  if (headFallback) {
+    return headFallback.isCatchAll ? { kind: 'spa' } : { kind: 'full' };
+  }
+  const methods = firstPartial?.methods ?? ['GET'];
+  let allow = methods.join(', ');
+  // FastAPI 0.170+：GET 路由的 405 Allow 自动补 HEAD
+  if (methods.includes('GET') && !methods.includes('HEAD')) allow += ', HEAD';
+  return { kind: 'method-not-allowed', allow };
 }
