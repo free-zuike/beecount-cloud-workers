@@ -147,9 +147,12 @@ chmod +x setup.sh
    - Value：粘贴第 1 步复制的 Token
    - 点 **Add secret**
 
-4. 回到仓库首页，**推送到 main 分支自动部署**
+4. 部署规则（预览 / 生产分流，对齐原版仅 tag 发布的语义）
+   - **推送到 main（普通未发布提交）**：自动跑完整校验，并执行 `wrangler versions upload` 上传 Cloudflare Worker 预览版本，日志与 Step Summary 输出 Preview URL，**不切换生产流量**
+   - **推送版本 tag（如 `1.13.1`）**：校验通过且 `src/version.ts` 中 `APP_VERSION` 与 tag 一致、上游存在同名 release tag 后，才执行 `wrangler deploy` 生产部署
+   - **手动触发**：Actions → `Deploy to Cloudflare Workers` → Run workflow，选择 `preview`（默认）或 `production`
    - `CLOUDFLARE_ACCOUNT_ID` 和 `D1_DATABASE_ID` 由 CI 通过 Token 自动解析注入，无需手动配置
-   - 部署完成后 GitHub Actions 日志会打印最终域名
+   - 上游未发布提交由 `Upstream unreleased validation` 每日单独只读校验（最新 release tag..upstream main），不自动合并、不触发生产部署
 
 > 💡 权限说明：Token 使用 **Workers: Edit + D1: Edit** 权限，覆盖 Worker 部署、D1 数据库创建、D1 Export API 生成 `db.sqlite3` 备份三项操作，Fork 用户开箱即用。
 
