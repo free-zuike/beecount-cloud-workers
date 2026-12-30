@@ -292,15 +292,32 @@ jobs:
         run: |
           set -euo pipefail
           trap 'rm -f preview-secrets.json' EXIT
+          USE_SECRETS_FILE=0
           JWT_SECRET_VALUE="${PREVIEW_JWT_SECRET_INPUT:-}"
-          if [ -z "$JWT_SECRET_VALUE" ]; then
-            JWT_SECRET_VALUE=$(openssl rand -hex 32)
-            echo "PREVIEW_JWT_SECRET 未配置，本次部署为预览 Worker 生成临时 JWT_SECRET（重新部署后预览登录态失效）"
-          else
+          if [ -n "$JWT_SECRET_VALUE" ]; then
             echo "使用 PREVIEW_JWT_SECRET 配置预览 Worker JWT_SECRET"
+            USE_SECRETS_FILE=1
+          else
+            EXISTING_SECRETS=$(npx wrangler secret list --config wrangler.preview.toml --format json 2>/dev/null || true)
+            HAS_JWT_SECRET=$(printf '%s' "$EXISTING_SECRETS" | node -e "
+              let list = [];
+              try { list = JSON.parse(require('fs').readFileSync(0, 'utf8') || '[]'); } catch {}
+              process.stdout.write(Array.isArray(list) && list.some(x => (x && x.name) === 'JWT_SECRET') ? 'yes' : 'no');
+            ")
+            if [ "$HAS_JWT_SECRET" = "yes" ]; then
+              echo "预览 Worker 已存在 JWT_SECRET，本次部署保留现有 secret，不重置登录态"
+            else
+              JWT_SECRET_VALUE=$(openssl rand -hex 32)
+              echo "预览 Worker 尚未配置 JWT_SECRET，首次生成并写入（后续部署保持稳定，预览登录态不再失效）"
+              USE_SECRETS_FILE=1
+            fi
           fi
-          JWT_SECRET="$JWT_SECRET_VALUE" node -e "require('fs').writeFileSync('preview-secrets.json', JSON.stringify({ JWT_SECRET: process.env.JWT_SECRET }))"
-          npx wrangler deploy --config wrangler.preview.toml --secrets-file preview-secrets.json 2>&1 | tee preview-deploy.log
+          if [ "$USE_SECRETS_FILE" = "1" ]; then
+            JWT_SECRET="$JWT_SECRET_VALUE" node -e "require('fs').writeFileSync('preview-secrets.json', JSON.stringify({ JWT_SECRET: process.env.JWT_SECRET }))"
+            npx wrangler deploy --config wrangler.preview.toml --secrets-file preview-secrets.json 2>&1 | tee preview-deploy.log
+          else
+            npx wrangler deploy --config wrangler.preview.toml 2>&1 | tee preview-deploy.log
+          fi
           PREVIEW_URL=$(grep -oE 'https://[^[:space:]]+workers\.dev' preview-deploy.log | tail -n1 || true)
           {
             echo "### 🧪 Preview 环境部署完成（独立预览数据库）"
