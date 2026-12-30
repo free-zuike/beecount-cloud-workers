@@ -147,15 +147,16 @@ chmod +x setup.sh
    - Value：粘贴第 1 步复制的 Token
    - 点 **Add secret**
 
-4. 部署规则（预览 / 生产彻底隔离，对齐原版仅 tag 发布的语义）
-   - **推送到 main（普通未发布提交）**：自动跑完整校验，并部署独立 Preview 环境：
-     - 独立 Worker：`beecount-cloud-workers-preview`（可访问 URL，如 `https://beecount-cloud-workers-preview.<subdomain>.workers.dev`）
-     - 独立 D1 数据库：`beecount-cloud-preview`（自动创建，不读写生产 `beecount-cloud`）
-     - 独立 R2 Bucket：`beecount-storage-preview`（R2 启用时自动创建并绑定）
+4. 部署规则
+   - **普通用户 / Fork 仓库**：推送到 `main` 自动跑完整校验并执行 `wrangler deploy` 生产部署（保持原有一键部署体验）
+   - **开发者仓库（`free-zuike/beecount-cloud-workers`）**：`main` 普通提交只部署独立 Preview 环境供开发测试，不读写生产数据库：
+     - 独立 Worker：`beecount-cloud-workers-preview`（如 `https://beecount-cloud-workers-preview.<subdomain>.workers.dev`）
+     - 独立 D1 数据库：`beecount-cloud-preview`
+     - 独立 R2 Bucket：`beecount-storage-preview`
      - 独立 Durable Object / Workflow 命名空间，不配置 cron 定时触发器
-     - 预览 Worker 使用独立 `JWT_SECRET`；可配置 GitHub Secret `PREVIEW_JWT_SECRET` 保持登录态，未配置时每次部署随机生成
+     - 独立 `JWT_SECRET`（优先使用 GitHub Secret `PREVIEW_JWT_SECRET`，未配置时每次部署随机生成）
    - **推送版本 tag（如 `1.13.1`）**：校验通过且 `src/version.ts` 中 `APP_VERSION` 与 tag 一致、上游存在同名 release tag 后，才执行 `wrangler deploy` 生产部署
-   - **手动触发**：Actions → `Deploy to Cloudflare Workers` → Run workflow，选择 `preview`（默认）或 `production`
+   - **手动触发**：Actions → `Deploy to Cloudflare Workers` → Run workflow，选择 `auto`（默认）、`preview` 或 `production`
    - `CLOUDFLARE_ACCOUNT_ID` 和 `D1_DATABASE_ID` 由 CI 通过 Token 自动解析注入，无需手动配置
    - 上游未发布提交由 `Upstream unreleased validation` 每日单独只读校验（最新 release tag..upstream main），不自动合并、不触发生产部署
 

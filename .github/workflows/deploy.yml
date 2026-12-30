@@ -1,11 +1,12 @@
 name: Deploy to Cloudflare Workers
 
-# 发布规则（对齐原版仅 tag 发布的语义）：
-# - main 普通提交（未发布版本）：完整校验后部署独立 Preview 环境
-#   （独立 Worker + 独立 D1 预览库 + 独立 R2 + 独立 DO/Workflow，不读写生产数据）；
+# 发布规则：
+# - 开发者仓库（free-zuike/beecount-cloud-workers）main 普通提交：部署独立 Preview 环境
+#   （独立 Worker + 独立 D1 预览库 + 独立 R2 + 独立 DO/Workflow，不读写生产数据），供开发者测试；
+# - 普通 Fork / 其他仓库 main 推送：保持原行为，直接执行生产部署；
 # - 版本 tag（x.y.z / vx.y.z，且上游存在同名 release tag）：校验通过后执行
 #   wrangler deploy 生产部署；
-# - workflow_dispatch：默认 preview，可显式选择 production。
+# - workflow_dispatch：默认 auto（开发者仓库=preview，普通仓库=production），可显式选择。
 
 on:
   push:
@@ -17,12 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: '部署模式：preview=预览环境（独立数据库，不影响生产），production=生产部署'
+        description: '部署模式：auto=按仓库自动（开发者仓库预览/普通仓库生产），preview=预览环境，production=生产部署'
         type: choice
         options:
+          - auto
           - preview
           - production
-        default: 'preview'
+        default: 'auto'
 
 jobs:
   deploy:
@@ -40,9 +42,11 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_MODE: ${{ inputs.mode }}
+          CURRENT_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          MODE="preview"
+          DEV_REPO="free-zuike/beecount-cloud-workers"
+          MODE=""
           if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
             if [[ ! "$REF_NAME" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
               echo "::error::生产部署只允许版本 tag（x.y.z 或 vx.y.z），当前: $REF_NAME"
@@ -50,14 +54,28 @@ jobs:
             fi
             MODE="production"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            MODE="${INPUT_MODE:-preview}"
+            MODE="${INPUT_MODE:-auto}"
+            if [ "$MODE" = "auto" ]; then
+              if [ "$CURRENT_REPO" = "$DEV_REPO" ]; then
+                MODE="preview"
+              else
+                MODE="production"
+              fi
+            fi
+          else
+            # 普通 Fork / 其他仓库保持 main push 直接生产部署；只有开发者仓库走独立 Preview
+            if [ "$CURRENT_REPO" = "$DEV_REPO" ]; then
+              MODE="preview"
+            else
+              MODE="production"
+            fi
           fi
           if [ "$MODE" = "production" ]; then
             echo "mode=production" >> "$GITHUB_OUTPUT"
-            echo "::notice::部署模式: production（ref: $REF_NAME）"
+            echo "::notice::部署模式: production（ref: $REF_NAME，repo: $CURRENT_REPO）"
           else
             echo "mode=preview" >> "$GITHUB_OUTPUT"
-            echo "::notice::部署模式: preview（ref: $REF_NAME）—— 部署独立预览环境，不读写生产数据库"
+            echo "::notice::部署模式: preview（ref: $REF_NAME，repo: $CURRENT_REPO）—— 开发者测试用独立预览环境，不读写生产数据库"
           fi
 
       - name: Verify production release source
