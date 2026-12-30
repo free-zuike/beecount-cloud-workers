@@ -57,7 +57,7 @@ jobs:
             echo "::notice::部署模式: production（ref: $REF_NAME）"
           else
             echo "mode=preview" >> "$GITHUB_OUTPUT"
-            echo "::notice::部署模式: preview（ref: $REF_NAME，repo: $CURRENT_REPO）—— 开发者测试用独立预览环境，不读写生产数据库"
+            echo "::notice::部署模式: preview（ref: $REF_NAME）—— 部署独立预览环境，不读写生产数据库"
           fi
 
       - name: Verify production release source
