@@ -266,4 +266,38 @@ describe('admin 用户与设备 API', () => {
     expect(deleteSelf.status).toBe(400);
     await deleteSelf.json();
   });
+
+  it('设备时间字段返回带 Z 的 UTC ISO，前端/App 按本地时区解析不会偏移', async () => {
+    const adminAuth = await registerWeb('tz-admin@example.com');
+    const adminToken = adminAuth.access_token as string;
+    setAdmin(adminAuth.user.id);
+
+    const appDevices = await api('GET', '/api/v1/devices?view=sessions&active_within_days=0', undefined, adminToken);
+    expect(appDevices.status).toBe(200);
+    const appRows = await appDevices.json() as any[];
+    expect(appRows.length).toBeGreaterThan(0);
+    for (const row of appRows) {
+      expect(row.last_seen_at).toMatch(/Z$/);
+      expect(row.created_at).toMatch(/Z$/);
+      expect(Math.abs(Date.now() - Date.parse(row.last_seen_at))).toBeLessThan(5 * 60 * 1000);
+    }
+
+    const adminDevices = await api('GET', '/api/v1/admin/devices?active_within_days=0', undefined, adminToken);
+    expect(adminDevices.status).toBe(200);
+    const adminRows = (await adminDevices.json() as any).items as any[];
+    expect(adminRows.length).toBeGreaterThan(0);
+    for (const row of adminRows) {
+      expect(row.last_seen_at).toMatch(/Z$/);
+      expect(row.created_at).toMatch(/Z$/);
+      expect(Math.abs(Date.now() - Date.parse(row.last_seen_at))).toBeLessThan(5 * 60 * 1000);
+    }
+
+    const online = await api('GET', '/api/v1/admin/devices/online', undefined, adminToken);
+    expect(online.status).toBe(200);
+    const onlineRows = (await online.json() as any).devices as any[];
+    expect(onlineRows.length).toBeGreaterThan(0);
+    for (const row of onlineRows) {
+      expect(row.lastSeenAt).toMatch(/Z$/);
+    }
+  });
 });

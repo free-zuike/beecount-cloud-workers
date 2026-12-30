@@ -30,16 +30,6 @@ function nowUtc(): string {
   return new Date().toISOString();
 }
 
-/** SQLAlchemy SQLite 读回的 DateTime(timezone=False) 经 Pydantic 序列化为无时区后缀的 UTC ISO。 */
-function toNaiveUtcIso(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  const ms = parseUtcMs(value);
-  if (ms === null) return value;
-  const iso = new Date(ms).toISOString();
-  return iso.replace(/\.(\d{3})Z$/, (_m, frac: string) => (frac === '000' ? '' : `.${frac}000`));
-}
-
-
 // ===========================
 // 类型定义
 // ===========================
@@ -161,8 +151,8 @@ devicesRouter.get('/', async (c) => {
         os_version: primary.os_version,
         device_model: primary.device_model,
         last_ip: primary.last_ip,
-        last_seen_at: toNaiveUtcIso(primary.last_seen_at) as string,
-        created_at: toNaiveUtcIso(primary.created_at) as string,
+        last_seen_at: toPydanticUtcIso(primary.last_seen_at) as string,
+        created_at: toPydanticUtcIso(primary.created_at) as string,
         session_count: count,
       });
     }
@@ -180,8 +170,8 @@ devicesRouter.get('/', async (c) => {
     os_version: row.os_version,
     device_model: row.device_model,
     last_ip: row.last_ip,
-    last_seen_at: toNaiveUtcIso(row.last_seen_at) as string,
-    created_at: toNaiveUtcIso(row.created_at) as string,
+    last_seen_at: toPydanticUtcIso(row.last_seen_at) as string,
+    created_at: toPydanticUtcIso(row.created_at) as string,
     session_count: 1,
   }));
 
