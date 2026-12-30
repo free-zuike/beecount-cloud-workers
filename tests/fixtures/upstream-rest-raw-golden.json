@@ -479,7 +479,7 @@
    "path": "/api/v1/profile/me",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0,\"income_is_red\":null,\"theme_primary_color\":null,\"appearance\":null,\"ai_config\":null,\"primary_currency\":null}"
+   "body": "{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":null,\"avatar_url\":null,\"avatar_version\":0,\"income_is_red\":null,\"theme_primary_color\":null,\"appearance\":null,\"ai_config\":null,\"primary_currency\":null,\"github_community\":null}"
   },
   {
    "name": "profile_mcp_calls",
@@ -495,7 +495,7 @@
    "path": "/api/v1/profile/me",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":\"测试用户\",\"avatar_url\":null,\"avatar_version\":0,\"income_is_red\":true,\"theme_primary_color\":null,\"appearance\":null,\"ai_config\":null,\"primary_currency\":\"CNY\"}",
+   "body": "{\"user_id\":\"{UID}\",\"email\":\"rest-raw@example.com\",\"display_name\":\"测试用户\",\"avatar_url\":null,\"avatar_version\":0,\"income_is_red\":true,\"theme_primary_color\":null,\"appearance\":null,\"ai_config\":null,\"primary_currency\":\"CNY\",\"github_community\":null}",
    "request_body": "{\"display_name\": \"测试用户\", \"income_is_red\": true, \"primary_currency\": \"CNY\"}"
   },
   {

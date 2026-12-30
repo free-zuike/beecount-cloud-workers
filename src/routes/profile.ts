@@ -37,7 +37,11 @@ const APPEARANCE_KEYS = ['theme_primary_color', 'income_is_red', 'sidebar_collap
 // #158：记账分类排序偏好独立同步（存放在 appearance.recording_category_sort）
 const RECORDING_CATEGORY_SORT_KEY = 'recording_category_sort';
 
-function parseJsonObjectOrNull(savedJson: string | null | undefined): Record<string, unknown> | null {
+function parseJsonObjectOrNull(
+  savedJson: string | null | undefined,
+  fieldName = 'appearance_json',
+  redactOnError = false,
+): Record<string, unknown> | null {
   if (!savedJson) return null;
   try {
     const parsed = JSON.parse(savedJson);
@@ -45,6 +49,11 @@ function parseJsonObjectOrNull(savedJson: string | null | undefined): Record<str
       ? parsed as Record<string, unknown>
       : null;
   } catch {
+    if (redactOnError) {
+      serverLogger.warn('src.routers.profile', `profile ${fieldName} parse failed: len=${savedJson.trim().length}`);
+    } else {
+      serverLogger.warn('src.routers.profile', `profile ${fieldName} parse failed: ${savedJson.trim().slice(0, 80)}`);
+    }
     return null;
   }
 }
@@ -144,6 +153,7 @@ const ProfilePatchSchema = z.object({
   recording_category_sort: z.enum(['custom', 'count', 'recent']).nullable().optional(),
   ai_config: z.record(z.unknown()).nullable().optional(),
   primary_currency: z.string().regex(/^[A-Za-z]{3,8}$/).nullable().optional(),
+  github_community: z.record(z.unknown()).nullable().optional(),
 });
 
 profileRouter.get('/me', async (c) => {
@@ -163,8 +173,9 @@ profileRouter.get('/me', async (c) => {
     income_is_red: profile?.income_is_red != null ? Boolean(profile.income_is_red) : null,
     theme_primary_color: profile?.theme_primary_color ?? null,
     appearance: parseJsonObjectOrNull(profile?.appearance_json),
-    ai_config: parseJsonObjectOrNull(profile?.ai_config_json),
+    ai_config: parseJsonObjectOrNull(profile?.ai_config_json, 'ai_config_json', true),
     primary_currency: profile?.primary_currency || null,
+    github_community: parseJsonObjectOrNull(profile?.github_community_json, 'github_community_json', true),
   });
 });
 
@@ -200,6 +211,10 @@ profileRouter.patch('/me', pydanticJsonValidator(ProfilePatchSchema), async (c) 
     values.push(dumpAppearanceJson(body.ai_config as Record<string, unknown>));
   }
   if (body.primary_currency != null) { updates.push('primary_currency = ?'); values.push(body.primary_currency.toUpperCase()); }
+  if (body.github_community != null) {
+    updates.push('github_community_json = ?');
+    values.push(dumpAppearanceJson(body.github_community as Record<string, unknown>));
+  }
 
   // 上游每次 PATCH 都刷新 updated_at（即使只传 {}），并广播 profile_change
   updates.push('updated_at = ?');
@@ -211,7 +226,7 @@ profileRouter.patch('/me', pydanticJsonValidator(ProfilePatchSchema), async (c) 
   const user = await db.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first<{ email: string }>();
 
   // 广播 profile_change 给其他端实时同步（与原版对齐：发送完整 payload）
-  const profilePayload = {
+  const profilePayload: Record<string, unknown> = {
     avatar_version: updated?.avatar_version ?? 0,
     display_name: updated?.display_name ?? null,
     income_is_red: updated?.income_is_red != null ? Boolean(updated.income_is_red) : null,
@@ -219,6 +234,9 @@ profileRouter.patch('/me', pydanticJsonValidator(ProfilePatchSchema), async (c) 
     appearance: parseJsonObjectOrNull(updated?.appearance_json),
     primary_currency: updated?.primary_currency ?? null,
   };
+  if (body.github_community != null) {
+    profilePayload.github_community_updated = true;
+  }
   try {
     const { getWsManager } = await import('../lib/ws-manager');
     await getWsManager().broadcastToUser(userId, { type: 'profile_change', ...profilePayload });
@@ -242,8 +260,9 @@ profileRouter.patch('/me', pydanticJsonValidator(ProfilePatchSchema), async (c) 
     income_is_red: updated?.income_is_red != null ? Boolean(updated.income_is_red) : null,
     theme_primary_color: updated?.theme_primary_color,
     appearance: parseJsonObjectOrNull(updated?.appearance_json),
-    ai_config: parseJsonObjectOrNull(updated?.ai_config_json),
+    ai_config: parseJsonObjectOrNull(updated?.ai_config_json, 'ai_config_json', true),
     primary_currency: updated?.primary_currency || null,
+    github_community: parseJsonObjectOrNull(updated?.github_community_json, 'github_community_json', true),
   });
 });
 

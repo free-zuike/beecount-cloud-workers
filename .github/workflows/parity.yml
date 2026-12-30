@@ -216,10 +216,39 @@ jobs:
         run: npm ci
 
       - name: Regenerate upstream golden & run all differential tests
-        run: >-
-          npm run parity:check --
-          --upstream-dir .parity/upstream
-          --upstream-ref "${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}${{ steps.overlay.outputs.label }}"
+        id: parity_run
+        env:
+          BASE_LABEL: ${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}
+          OVERLAY_LABEL: ${{ steps.overlay.outputs.label }}
+        run: |
+          set -euo pipefail
+          ATTEMPT_LOG="$RUNNER_TEMP/parity-isolated-attempt.log"
+          ISOLATED_LABEL="${BASE_LABEL}${OVERLAY_LABEL}"
+          FINAL_LABEL="$ISOLATED_LABEL"
+          set +e
+          npm run parity:check -- --upstream-dir .parity/upstream --upstream-ref "$ISOLATED_LABEL" > "$ATTEMPT_LOG" 2>&1
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -eq 0 ]; then
+            cat "$ATTEMPT_LOG"
+          elif [ -n "$OVERLAY_LABEL" ]; then
+            echo "::warning::按隔离基线 ${ISOLATED_LABEL} 校验未通过，分支可能已包含前置 PR 的合并；回退为完整上游合并提交重试"
+            git -C .parity/upstream checkout -- src tests
+            FINAL_LABEL="$BASE_LABEL"
+            set +e
+            npm run parity:check -- --upstream-dir .parity/upstream --upstream-ref "$FINAL_LABEL"
+            FINAL_STATUS=$?
+            set -e
+            if [ "$FINAL_STATUS" -ne 0 ]; then
+              echo "--- 隔离基线首次校验日志（末尾）---"
+              tail -n 80 "$ATTEMPT_LOG"
+              exit "$FINAL_STATUS"
+            fi
+          else
+            cat "$ATTEMPT_LOG"
+            exit "$STATUS"
+          fi
+          echo "final_label=$FINAL_LABEL" >> "$GITHUB_OUTPUT"
 
       - name: Upload parity report / fresh goldens
         if: always()

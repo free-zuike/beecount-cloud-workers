@@ -14,7 +14,7 @@
         "asserts": 39
       },
       "test_account_exclude_from_total_sync.py": {
-        "sha256": "0ae667562a9573392b925edf776365ec299a60765ff7eb02c63bdb35305064e4",
+        "sha256": "bacb711ab37588123677952b6890a88774f1f3a06e07bc66036a0cc559ef7118",
         "functions": [
           "test_alembic_0029_upgrade_downgrade",
           "test_mobile_push_account_partial_update_keeps_exclude_from_total",
@@ -34,7 +34,7 @@
           "test_update_account_rejects_asset_liability_cross_switch",
           "test_rebuild_from_snapshot_preserves_exclude_from_total_for_pre_0029_backup"
         ],
-        "asserts": 200
+        "asserts": 202
       },
       "test_account_hidden_sync.py": {
         "sha256": "be77c8cf2d792643ecee5b57f7425cce44f9998d5c823184b9171f850ef24f89",
@@ -869,6 +869,18 @@
           "test_pat_token_hash_matches_sha256_hex"
         ],
         "asserts": 40
+      },
+      "test_profile_github_community.py": {
+        "sha256": "c83b0365a271b071bfca097dd686a5780a8f29978e9d215ffb8f89c08cfc3c26",
+        "functions": [
+          "test_alembic_0031_github_community_upgrade_downgrade",
+          "test_get_profile_me_initial_github_community_is_none",
+          "test_patch_and_get_github_community_roundtrip_cross_client",
+          "test_partial_patch_display_name_and_appearance_preserves_github_community_and_server_fields",
+          "test_patch_empty_dict_clears_github_community",
+          "test_github_community_token_never_leaks_to_logs_or_ws_broadcast"
+        ],
+        "asserts": 63
       },
       "test_profile_primary_currency.py": {
         "sha256": "6ce679f9b5103bfc45c7447bcb3a768e39ce39f0b05198e6593376b2093c2118",
@@ -2412,6 +2424,11 @@
       "targets": [
         "tests/ai-presets-thinking.test.ts",
         "tests/ai-thinking-routes.test.ts"
+      ]
+    },
+    "test_profile_github_community.py": {
+      "targets": [
+        "tests/profile-github-community.test.ts"
       ]
     }
   },

@@ -16,7 +16,8 @@
         "theme_primary_color": null,
         "appearance": null,
         "ai_config": null,
-        "primary_currency": null
+        "primary_currency": null,
+        "github_community": null
       }
     },
     {
@@ -39,7 +40,8 @@
         "theme_primary_color": "#123456",
         "appearance": null,
         "ai_config": null,
-        "primary_currency": null
+        "primary_currency": null,
+        "github_community": null
       }
     }
   ]
