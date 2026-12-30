@@ -1,0 +1,68 @@
+# Preview 环境配置 —— 与生产 wrangler.toml 完全隔离：
+# - 独立 Worker: beecount-cloud-workers-preview
+# - 独立 D1: beecount-cloud-preview（database_id 由 deploy.yml 在 CI 中解析/创建并注入）
+# - 独立 R2: beecount-storage-preview（R2 可用时由 deploy.yml 追加绑定）
+# - 独立 Durable Object / Workflow 命名空间，不读写生产数据库
+# - 不配置 cron triggers，避免预览环境后台任务
+name = "beecount-cloud-workers-preview"
+main = "src/index.ts"
+compatibility_date = "2026-06-18"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[define]
+__dirname = '""'
+__filename = '""'
+
+[alias]
+tslib = "tslib"
+"@modelcontextprotocol/sdk/server/index.js" = "./node_modules/@modelcontextprotocol/sdk/dist/esm/server/index.js"
+"@modelcontextprotocol/sdk/types.js" = "./node_modules/@modelcontextprotocol/sdk/dist/esm/types.js"
+"@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js" = "./node_modules/@modelcontextprotocol/sdk/dist/esm/server/webStandardStreamableHttp.js"
+"@modelcontextprotocol/sdk" = "./node_modules/@modelcontextprotocol/sdk/dist/esm/index.js"
+"zod/v4" = "./node_modules/zod/v4/index.js"
+"ssh2/lib/protocol/crypto/poly1305.js" = "./shims/ssh2-poly1305.js"
+"age-encryption" = "./node_modules/age-encryption/dist/index.js"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "beecount-cloud-preview"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[durable_objects.bindings]]
+name = "BEECOUNT_DO"
+class_name = "BeeCountDO"
+
+[[workflows]]
+name = "backup-workflow-preview"
+binding = "BACKUP_WORKFLOW"
+class_name = "BackupWorkflow"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["BeeCountDO"]
+
+[vars]
+API_PREFIX = "/api/v1"
+TZ = "Asia/Shanghai"
+REGISTRATION_ENABLED = "true"
+PROJECT_PARTNERSHIPS_ENABLED = "true"
+# 以下两项由 deploy.yml 在 CI 中按预览环境注入（不指向生产数据库）
+CLOUDFLARE_ACCOUNT_ID = "ci-injected-at-deploy-time"
+D1_DATABASE_ID = "00000000-0000-0000-0000-000000000000"
+RAG_INDEX_SOURCE_URL = "https://raw.githubusercontent.com/TNT-Likely/BeeCount-Website/main/data"
+RAG_INDEX_REFRESH_INTERVAL_SECONDS = "21600"
+EMBEDDING_MODEL = "BAAI/bge-m3"
+EMBEDDING_BASE_URL = "https://api.siliconflow.cn/v1"
+
+[observability]
+enabled = true
+
+[[rules]]
+type = "Data"
+globs = ["**/*.node"]
+fallthrough = true
+
+[assets]
+directory = "./frontend/apps/web/dist"
+binding = "ASSETS"

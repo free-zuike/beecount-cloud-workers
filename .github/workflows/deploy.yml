@@ -1,10 +1,8 @@
 name: Deploy to Cloudflare Workers
 
 # 发布规则（对齐原版仅 tag 发布的语义）：
-# - main 普通提交（未发布版本）：完整校验后只上传 Cloudflare Worker 预览版本
-#   （wrangler versions upload），不切换生产流量；
-#   注：本 Worker 含 Durable Object，Cloudflare 不为其生成公开 Version URL，
-#   日志/Step Summary 会输出 Worker Version ID 供 Dashboard 查看与后续发布；
+# - main 普通提交（未发布版本）：完整校验后部署独立 Preview 环境
+#   （独立 Worker + 独立 D1 预览库 + 独立 R2 + 独立 DO/Workflow，不读写生产数据）；
 # - 版本 tag（x.y.z / vx.y.z，且上游存在同名 release tag）：校验通过后执行
 #   wrangler deploy 生产部署；
 # - workflow_dispatch：默认 preview，可显式选择 production。
@@ -19,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: '部署模式：preview=预览版本（不影响生产流量），production=生产部署'
+        description: '部署模式：preview=预览环境（独立数据库，不影响生产），production=生产部署'
         type: choice
         options:
           - preview
@@ -59,7 +57,7 @@ jobs:
             echo "::notice::部署模式: production（ref: $REF_NAME）"
           else
             echo "mode=preview" >> "$GITHUB_OUTPUT"
-            echo "::notice::部署模式: preview（ref: $REF_NAME）—— 只上传预览版本，不切换生产流量"
+            echo "::notice::部署模式: preview（ref: $REF_NAME）—— 部署独立预览环境，不读写生产数据库"
           fi
 
       - name: Verify production release source
@@ -136,28 +134,42 @@ jobs:
       - name: Setup D1 database
         id: d1
         run: |
+          set -euo pipefail
+          if [ "${{ steps.mode.outputs.mode }}" = "production" ]; then
+            DB_NAME="beecount-cloud"
+          else
+            DB_NAME="beecount-cloud-preview"
+          fi
           DB_ID=""
 
-          # 用 JSON 格式查找现有数据库，避免 grep 解析问题
-          DB_ID=$(npx wrangler d1 list --json 2>/dev/null | node -e "
+          # 用 JSON 格式查找现有数据库，避免 grep 解析问题；预览模式使用独立预览库
+          DB_ID=$(DB_NAME="$DB_NAME" npx wrangler d1 list --json 2>/dev/null | DB_NAME="$DB_NAME" node -e "
             const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-            const db = data.find(d => d.name === 'beecount-cloud');
+            const db = data.find(d => d.name === process.env.DB_NAME);
             if (db) process.stdout.write(db.uuid);
           " || true)
 
           if [ -z "$DB_ID" ]; then
-            echo "No existing database found, creating new one..."
-            npx wrangler d1 create beecount-cloud 2>&1 | tee create_out.txt || true
-            DB_ID=$(grep -oP '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}' create_out.txt 2>/dev/null || true)
+            echo "No existing database $DB_NAME found, creating new one..."
+            npx wrangler d1 create "$DB_NAME" 2>&1 | tee create_out.txt || true
+            DB_ID=$(grep -oE '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}' create_out.txt | head -n1 || true)
+            if [ -z "$DB_ID" ]; then
+              DB_ID=$(DB_NAME="$DB_NAME" npx wrangler d1 list --json 2>/dev/null | DB_NAME="$DB_NAME" node -e "
+                const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+                const db = data.find(d => d.name === process.env.DB_NAME);
+                if (db) process.stdout.write(db.uuid);
+              " || true)
+            fi
           fi
 
           if [ -z "$DB_ID" ]; then
-            echo "FATAL: Could not resolve database_id"
+            echo "FATAL: Could not resolve database_id for $DB_NAME"
             exit 1
           fi
 
-          echo "database_id=$DB_ID" >> $GITHUB_OUTPUT
-          echo "Resolved D1 database_id: $DB_ID"
+          echo "database_name=$DB_NAME" >> "$GITHUB_OUTPUT"
+          echo "database_id=$DB_ID" >> "$GITHUB_OUTPUT"
+          echo "Resolved D1 [${{ steps.mode.outputs.mode }}] $DB_NAME: $DB_ID"
 
       - name: Resolve account ID
         id: account
@@ -177,54 +189,77 @@ jobs:
             echo "FATAL: Could not resolve account_id"
             exit 1
           fi
-          echo "account_id=$ACCOUNT_ID" >> $GITHUB_OUTPUT
+          echo "account_id=$ACCOUNT_ID" >> "$GITHUB_OUTPUT"
           echo "Resolved account_id: $ACCOUNT_ID"
 
       - name: Auto-create R2 bucket (if R2 enabled on account)
         id: r2
         run: |
           ACCOUNT_ID="${{ steps.account.outputs.account_id }}"
-          echo "Checking if R2 is available on account..."
+          if [ "${{ steps.mode.outputs.mode }}" = "production" ]; then
+            BUCKET_NAME="beecount-storage"
+          else
+            BUCKET_NAME="beecount-storage-preview"
+          fi
+          echo "Checking if R2 is available on account (bucket: $BUCKET_NAME)..."
           R2_CHECK=$(curl -s -w "%{http_code}" -o /tmp/r2_check.json \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/r2/buckets")
           HTTP_CODE=$(echo "$R2_CHECK" | tail -1)
           if [ "$HTTP_CODE" = "200" ]; then
-            echo "R2 is enabled on this account, creating bucket..."
+            echo "R2 is enabled on this account, ensuring bucket $BUCKET_NAME..."
             CREATE_RESULT=$(curl -s -X POST \
               -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
               -H "Content-Type: application/json" \
               "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/r2/buckets" \
-              -d '{"name":"beecount-storage"}')
-            if echo "$CREATE_RESULT" | grep -q '"success":true'; then
-              echo "R2 bucket beecount-storage created/already exists"
-              echo "r2_enabled=true" >> $GITHUB_OUTPUT
-            elif echo "$CREATE_RESULT" | grep -q 'already exists'; then
-              echo "R2 bucket already exists"
-              echo "r2_enabled=true" >> $GITHUB_OUTPUT
+              -d "{\"name\":\"$BUCKET_NAME\"}")
+            if echo "$CREATE_RESULT" | grep -Eq '"success"[[:space:]]*:[[:space:]]*true'; then
+              echo "R2 bucket $BUCKET_NAME created/already exists"
+              echo "r2_enabled=true" >> "$GITHUB_OUTPUT"
+              echo "bucket_name=$BUCKET_NAME" >> "$GITHUB_OUTPUT"
+            elif echo "$CREATE_RESULT" | grep -qi 'already exists'; then
+              echo "R2 bucket $BUCKET_NAME already exists"
+              echo "r2_enabled=true" >> "$GITHUB_OUTPUT"
+              echo "bucket_name=$BUCKET_NAME" >> "$GITHUB_OUTPUT"
             else
-              echo "Failed to create R2 bucket: $CREATE_RESULT"
-              echo "r2_enabled=false" >> $GITHUB_OUTPUT
+              echo "Failed to create R2 bucket $BUCKET_NAME: $CREATE_RESULT"
+              echo "r2_enabled=false" >> "$GITHUB_OUTPUT"
+              echo "bucket_name=" >> "$GITHUB_OUTPUT"
             fi
           else
             echo "R2 not enabled on this account (HTTP $HTTP_CODE), skipping bucket creation"
-            echo "r2_enabled=false" >> $GITHUB_OUTPUT
+            echo "r2_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "bucket_name=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Patch wrangler.toml
+      - name: Patch wrangler.toml (production)
+        if: steps.mode.outputs.mode == 'production'
         run: |
           DB_ID="${{ steps.d1.outputs.database_id }}"
           ACCOUNT_ID="${{ steps.account.outputs.account_id }}"
-          echo "Patching database_id to: $DB_ID"
-          echo "Patching account_id to: $ACCOUNT_ID"
+          echo "Patching production database_id to: $DB_ID"
+          echo "Patching production account_id to: $ACCOUNT_ID"
           sed -i "s|database_id = \"[^\"]*\"|database_id = \"$DB_ID\"|" wrangler.toml
           sed -i "s|CLOUDFLARE_ACCOUNT_ID = \"[^\"]*\"|CLOUDFLARE_ACCOUNT_ID = \"$ACCOUNT_ID\"|" wrangler.toml
           sed -i "s|D1_DATABASE_ID = \"[^\"]*\"|D1_DATABASE_ID = \"$DB_ID\"|" wrangler.toml
           grep "database_id\|CLOUDFLARE_ACCOUNT_ID\|D1_DATABASE_ID" wrangler.toml
           grep -Fq "D1_DATABASE_ID = \"$DB_ID\"" wrangler.toml
 
+      - name: Patch wrangler.preview.toml (preview)
+        if: steps.mode.outputs.mode == 'preview'
+        run: |
+          DB_ID="${{ steps.d1.outputs.database_id }}"
+          ACCOUNT_ID="${{ steps.account.outputs.account_id }}"
+          echo "Patching preview database_id to: $DB_ID"
+          echo "Patching preview account_id to: $ACCOUNT_ID"
+          sed -i "s|database_id = \"[^\"]*\"|database_id = \"$DB_ID\"|" wrangler.preview.toml
+          sed -i "s|CLOUDFLARE_ACCOUNT_ID = \"[^\"]*\"|CLOUDFLARE_ACCOUNT_ID = \"$ACCOUNT_ID\"|" wrangler.preview.toml
+          sed -i "s|D1_DATABASE_ID = \"[^\"]*\"|D1_DATABASE_ID = \"$DB_ID\"|" wrangler.preview.toml
+          grep "database_id\|CLOUDFLARE_ACCOUNT_ID\|D1_DATABASE_ID" wrangler.preview.toml
+          grep -Fq "D1_DATABASE_ID = \"$DB_ID\"" wrangler.preview.toml
+
       - name: Bind R2 bucket to Worker (if R2 enabled)
-        if: steps.r2.outputs.r2_enabled == 'true'
+        if: steps.mode.outputs.mode == 'production' && steps.r2.outputs.r2_enabled == 'true'
         run: |
           cp wrangler.toml wrangler.toml.bak
           if ! grep -q 'r2_buckets' wrangler.toml; then
@@ -237,29 +272,51 @@ jobs:
             echo "R2 bucket already in wrangler.toml"
           fi
 
-      - name: Deploy preview version
+      - name: Bind R2 bucket to preview Worker (if R2 enabled)
+        if: steps.mode.outputs.mode == 'preview' && steps.r2.outputs.r2_enabled == 'true'
+        run: |
+          if ! grep -q 'r2_buckets' wrangler.preview.toml; then
+            echo "" >> wrangler.preview.toml
+            echo "[[r2_buckets]]" >> wrangler.preview.toml
+            echo 'binding = "R2"' >> wrangler.preview.toml
+            echo 'bucket_name = "beecount-storage-preview"' >> wrangler.preview.toml
+            echo "Preview R2 bucket binding added to wrangler.preview.toml"
+          else
+            echo "Preview R2 bucket already in wrangler.preview.toml"
+          fi
+
+      - name: Deploy preview environment
         if: steps.mode.outputs.mode == 'preview'
+        env:
+          PREVIEW_JWT_SECRET_INPUT: ${{ secrets.PREVIEW_JWT_SECRET }}
         run: |
           set -euo pipefail
-          npx wrangler versions upload \
-            --tag "preview-${GITHUB_SHA::7}" \
-            --message "Preview ${GITHUB_SHA} (${GITHUB_REF_NAME})" \
-            2>&1 | tee preview-upload.log
-          VERSION_ID=$(grep -E 'Worker Version ID:' preview-upload.log | sed -E 's/.*Worker Version ID:[[:space:]]*//' | tail -n1 || true)
-          PREVIEW_URL=$(grep -E 'Version Preview URL:' preview-upload.log | sed -E 's/.*Version Preview URL:[[:space:]]*//' | tail -n1 || true)
+          trap 'rm -f preview-secrets.json' EXIT
+          JWT_SECRET_VALUE="${PREVIEW_JWT_SECRET_INPUT:-}"
+          if [ -z "$JWT_SECRET_VALUE" ]; then
+            JWT_SECRET_VALUE=$(openssl rand -hex 32)
+            echo "PREVIEW_JWT_SECRET 未配置，本次部署为预览 Worker 生成临时 JWT_SECRET（重新部署后预览登录态失效）"
+          else
+            echo "使用 PREVIEW_JWT_SECRET 配置预览 Worker JWT_SECRET"
+          fi
+          JWT_SECRET="$JWT_SECRET_VALUE" node -e "require('fs').writeFileSync('preview-secrets.json', JSON.stringify({ JWT_SECRET: process.env.JWT_SECRET }))"
+          npx wrangler deploy --config wrangler.preview.toml --secrets-file preview-secrets.json 2>&1 | tee preview-deploy.log
+          PREVIEW_URL=$(grep -oE 'https://[^[:space:]]+workers\.dev' preview-deploy.log | tail -n1 || true)
           {
-            echo "### 🔍 Preview 版本已上传"
+            echo "### 🧪 Preview 环境部署完成（独立预览数据库）"
             echo ""
-            echo "- Worker Version ID: ${VERSION_ID:-见日志}"
-            echo "- Preview URL: ${PREVIEW_URL:-未生成（包含 Durable Object 的 Worker 不生成 Version URL）}"
+            echo "- Preview URL: ${PREVIEW_URL:-见日志}"
+            echo "- Preview Worker: \`beecount-cloud-workers-preview\`"
+            echo "- Preview D1: \`${{ steps.d1.outputs.database_name }}\` (\`${{ steps.d1.outputs.database_id }}\`)"
+            echo "- Preview R2: \`beecount-storage-preview\`（R2 启用时绑定）"
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- Ref: \`${GITHUB_REF_NAME}\`"
-            echo "- 说明：仅生成 Cloudflare Worker 预览版本，未切换生产流量；生产部署仅由版本 tag 触发。"
+            echo "- 说明：预览环境使用独立 Worker / D1 / R2 / Durable Object / Workflow，不会读写生产数据库；生产部署仅由版本 tag 触发。"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$PREVIEW_URL" ]; then
             echo "::notice::Preview URL: $PREVIEW_URL"
           else
-            echo "::notice::预览版本已上传，Worker Version ID: ${VERSION_ID:-见日志}（包含 Durable Object 的 Worker 不生成公开 Version URL）"
+            echo "::warning::未从 wrangler 输出解析到 Preview URL，请查看日志"
           fi
 
       - name: Deploy production
