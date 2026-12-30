@@ -235,6 +235,25 @@ jobs:
             echo "R2 bucket already in wrangler.toml"
           fi
 
+      - name: Ensure preview URLs enabled
+        if: steps.mode.outputs.mode == 'preview'
+        env:
+          ACCOUNT_ID: ${{ steps.account.outputs.account_id }}
+        run: |
+          set -euo pipefail
+          WORKER_NAME=$(grep -oP '^name\s*=\s*"\K[^"]+' wrangler.toml)
+          RESPONSE=$(curl -sS -X POST \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            -H "Cloudflare-Workers-Script-Api-Date: 2025-08-01" \
+            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/workers/scripts/${WORKER_NAME}/subdomain" \
+            -d '{"enabled":true,"previews_enabled":true}')
+          echo "$RESPONSE"
+          if ! echo "$RESPONSE" | grep -q '"success":true'; then
+            echo "::error::开启 Worker Preview URLs 失败"
+            exit 1
+          fi
+
       - name: Deploy preview version
         if: steps.mode.outputs.mode == 'preview'
         run: |

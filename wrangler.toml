@@ -2,6 +2,9 @@ name = "beecount-cloud-workers"
 main = "src/index.ts"
 compatibility_date = "2026-06-18"
 compatibility_flags = ["nodejs_compat"]
+# 普通未发布提交只上传预览版本（deploy.yml），显式开启版本预览 URL
+workers_dev = true
+preview_urls = true
 
 [define]
 __dirname = '""'
