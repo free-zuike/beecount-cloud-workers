@@ -2,7 +2,9 @@ name: Deploy to Cloudflare Workers
 
 # 发布规则（对齐原版仅 tag 发布的语义）：
 # - main 普通提交（未发布版本）：完整校验后只上传 Cloudflare Worker 预览版本
-#   （wrangler versions upload），输出 Preview URL，不切换生产流量；
+#   （wrangler versions upload），不切换生产流量；
+#   注：本 Worker 含 Durable Object，Cloudflare 不为其生成公开 Version URL，
+#   日志/Step Summary 会输出 Worker Version ID 供 Dashboard 查看与后续发布；
 # - 版本 tag（x.y.z / vx.y.z，且上游存在同名 release tag）：校验通过后执行
 #   wrangler deploy 生产部署；
 # - workflow_dispatch：默认 preview，可显式选择 production。
@@ -235,25 +237,6 @@ jobs:
             echo "R2 bucket already in wrangler.toml"
           fi
 
-      - name: Ensure preview URLs enabled
-        if: steps.mode.outputs.mode == 'preview'
-        env:
-          ACCOUNT_ID: ${{ steps.account.outputs.account_id }}
-        run: |
-          set -euo pipefail
-          WORKER_NAME=$(grep -m1 -oP '^name\s*=\s*"\K[^"]+' wrangler.toml | tr -d '\r')
-          RESPONSE=$(curl -sS -X POST \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            -H "Content-Type: application/json" \
-            -H "Cloudflare-Workers-Script-Api-Date: 2025-08-01" \
-            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/workers/scripts/${WORKER_NAME}/subdomain" \
-            -d '{"enabled":true,"previews_enabled":true}')
-          echo "$RESPONSE"
-          if ! echo "$RESPONSE" | grep -Eq '"success"[[:space:]]*:[[:space:]]*true'; then
-            echo "::error::开启 Worker Preview URLs 失败"
-            exit 1
-          fi
-
       - name: Deploy preview version
         if: steps.mode.outputs.mode == 'preview'
         run: |
@@ -262,11 +245,13 @@ jobs:
             --tag "preview-${GITHUB_SHA::7}" \
             --message "Preview ${GITHUB_SHA} (${GITHUB_REF_NAME})" \
             2>&1 | tee preview-upload.log
+          VERSION_ID=$(grep -E 'Worker Version ID:' preview-upload.log | sed -E 's/.*Worker Version ID:[[:space:]]*//' | tail -n1 || true)
           PREVIEW_URL=$(grep -E 'Version Preview URL:' preview-upload.log | sed -E 's/.*Version Preview URL:[[:space:]]*//' | tail -n1 || true)
           {
             echo "### 🔍 Preview 版本已上传"
             echo ""
-            echo "- Preview URL: ${PREVIEW_URL:-见日志}"
+            echo "- Worker Version ID: ${VERSION_ID:-见日志}"
+            echo "- Preview URL: ${PREVIEW_URL:-未生成（包含 Durable Object 的 Worker 不生成 Version URL）}"
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- Ref: \`${GITHUB_REF_NAME}\`"
             echo "- 说明：仅生成 Cloudflare Worker 预览版本，未切换生产流量；生产部署仅由版本 tag 触发。"
@@ -274,7 +259,7 @@ jobs:
           if [ -n "$PREVIEW_URL" ]; then
             echo "::notice::Preview URL: $PREVIEW_URL"
           else
-            echo "::warning::未从 wrangler 输出解析到 Preview URL，请查看上方日志"
+            echo "::notice::预览版本已上传，Worker Version ID: ${VERSION_ID:-见日志}（包含 Durable Object 的 Worker 不生成公开 Version URL）"
           fi
 
       - name: Deploy production

@@ -148,7 +148,7 @@ chmod +x setup.sh
    - 点 **Add secret**
 
 4. 部署规则（预览 / 生产分流，对齐原版仅 tag 发布的语义）
-   - **推送到 main（普通未发布提交）**：自动跑完整校验，并执行 `wrangler versions upload` 上传 Cloudflare Worker 预览版本，日志与 Step Summary 输出 Preview URL，**不切换生产流量**
+   - **推送到 main（普通未发布提交）**：自动跑完整校验，并执行 `wrangler versions upload` 上传 Cloudflare Worker 预览版本，日志与 Step Summary 输出 Worker Version ID，**不切换生产流量**（本 Worker 含 Durable Object，Cloudflare 不为其生成公开 Version URL）
    - **推送版本 tag（如 `1.13.1`）**：校验通过且 `src/version.ts` 中 `APP_VERSION` 与 tag 一致、上游存在同名 release tag 后，才执行 `wrangler deploy` 生产部署
    - **手动触发**：Actions → `Deploy to Cloudflare Workers` → Run workflow，选择 `preview`（默认）或 `production`
    - `CLOUDFLARE_ACCOUNT_ID` 和 `D1_DATABASE_ID` 由 CI 通过 Token 自动解析注入，无需手动配置
