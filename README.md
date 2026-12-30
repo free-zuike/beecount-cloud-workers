@@ -153,7 +153,7 @@ chmod +x setup.sh
      - 独立 D1 数据库：`beecount-cloud-preview`（自动创建，不读写生产 `beecount-cloud`）
      - 独立 R2 Bucket：`beecount-storage-preview`（R2 启用时自动创建并绑定）
      - 独立 Durable Object / Workflow 命名空间，不配置 cron 定时触发器
-     - 独立 `JWT_SECRET`（优先使用 GitHub Secret `PREVIEW_JWT_SECRET`，未配置时每次部署随机生成）
+     - 独立 `JWT_SECRET`（优先使用 GitHub Secret `PREVIEW_JWT_SECRET`；未配置时仅在预览 Worker 首次创建时随机生成并持久保存，后续部署保留现有 secret，不会因重新部署退出登录）
    - **推送版本 tag（如 `1.13.1`）**：校验通过且 `src/version.ts` 中 `APP_VERSION` 与 tag 一致、上游存在同名 release tag 后，才执行 `wrangler deploy` 生产部署
    - **手动触发**：Actions → `Deploy to Cloudflare Workers` → Run workflow，默认 `preview`，可显式选 `production`
    - `CLOUDFLARE_ACCOUNT_ID` 和 `D1_DATABASE_ID` 由 CI 通过 Token 自动解析注入，无需手动配置
