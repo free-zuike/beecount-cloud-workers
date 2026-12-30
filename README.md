@@ -31,7 +31,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 
 ### 对齐范围与已知差异
 
-- **已对齐并由 CI 门禁覆盖**：REST 原始响应差分（188 个用例，覆盖上游 149 条路由）、HTTP 协议/CORS/SPA/参数校验矩阵、OpenAPI 快照、MCP 工具目录/参数校验/传输层，以及上游 86 个测试文件的映射覆盖。
+- **已对齐并由 CI 门禁覆盖**：REST 原始响应差分（188 个用例，覆盖上游 150 条路由）、HTTP 协议/CORS/SPA/参数校验矩阵、OpenAPI 快照、MCP 工具目录/参数校验/传输层，以及上游 89 个测试文件的映射覆盖。
 - **尚未完全对齐（后续计划）**：图像缩略图多格式缩放（见上表）。
 - **平台架构例外（不要求逐字复刻，行为由对应测试覆盖）**：
   - 备份/恢复执行器：Worker 由 JS backup-executor 直连 S3/WebDAV/SFTP/FTP 等远端，并用 D1 快照同步恢复；无 rclone 子进程、本地文件系统与 restore 状态机。
@@ -109,7 +109,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 - 🔄 **自动保留策略** — 定时备份后自动清理超期文件
 - 🤖 **AI 集成** — 支持 OpenAI 兼容 API（智谱、DeepSeek 等）与 MCP / PAT
 - 📅 **年度报告与年度提醒** — 年度账本故事与跨端年度提醒状态
-- 📊 **149 条上游路由** — 覆盖所有 BeeCount Cloud API 功能
+- 📊 **150 条上游路由** — 覆盖所有 BeeCount Cloud API 功能
 - 🔄 **完整同步协议** — 支持增量同步、共享账本、多设备
 - 💰 **预算管理** — 总预算/分类预算，支持 month_start_day
 - 📊 **跨账本统计** — 工作区聚合分析、净值趋势
