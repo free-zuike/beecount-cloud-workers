@@ -17,7 +17,7 @@
  * @module routes/two_factor
  */
 
-import { toNaiveUtcIso } from '../lib/datetime';
+import { toPydanticUtcIso } from '../lib/datetime';
 import { Hono } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { z } from 'zod';
@@ -355,7 +355,7 @@ twoFactorRouter.get('/status', async (c) => {
 
   return c.json({
     enabled: Boolean(user.totp_enabled),
-    enabled_at: toNaiveUtcIso(user.totp_enabled_at) ?? null,
+    enabled_at: toPydanticUtcIso(user.totp_enabled_at) ?? null,
   });
 });
 

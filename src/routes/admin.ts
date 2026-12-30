@@ -164,7 +164,7 @@ function toAdminUserOut(row: AdminUserRow, apiPrefix: string): AdminUserOut {
     email: row.email,
     is_admin: Boolean(row.is_admin),
     is_enabled: Boolean(row.is_enabled),
-    created_at: toNaiveUtcIso(row.created_at) as string,
+    created_at: toPydanticUtcIso(row.created_at) as string,
     display_name: row.display_name ?? null,
     avatar_url: avatarFileId ? `${apiPrefix}/profile/avatar/${row.id}?v=${avatarVersion}` : null,
     avatar_version: avatarVersion,
@@ -668,8 +668,8 @@ adminRouter.get('/devices', async (c) => {
       os_version: row.os_version,
       device_model: row.device_model,
       last_ip: row.last_ip,
-      created_at: toNaiveUtcIso(row.created_at),
-      last_seen_at: toNaiveUtcIso(row.last_seen_at),
+      created_at: toPydanticUtcIso(row.created_at),
+      last_seen_at: toPydanticUtcIso(row.last_seen_at),
       is_online: row.revoked_at === null && lastSeenMs !== null && lastSeenMs >= thresholdMs,
       user_id: row.user_id,
       user_email: row.user_email,
@@ -702,7 +702,7 @@ adminRouter.get('/devices/online', async (c) => {
       id: device.id,
       name: device.name,
       platform: device.platform,
-      lastSeenAt: toNaiveUtcIso(device.last_seen_at),
+      lastSeenAt: toPydanticUtcIso(device.last_seen_at),
     })),
   });
 });
@@ -1114,7 +1114,7 @@ adminRouter.get('/sync/errors', async (c) => {
       id: row.id,
       action: row.action,
       metadata,
-      createdAt: toNaiveUtcIso(row.created_at),
+      createdAt: toPydanticUtcIso(row.created_at),
     };
   });
   return c.json({ count: items.length, items });
