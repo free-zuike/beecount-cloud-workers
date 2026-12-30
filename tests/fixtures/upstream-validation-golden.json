@@ -35699,6 +35699,72 @@
     "method": "POST",
     "path": "/api/v1/ai/ask",
     "body": {
+      "thinking_mode": []
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "query"
+        ],
+        "msg": "Field required",
+        "input": {
+          "thinking_mode": []
+        }
+      },
+      {
+        "type": "literal_error",
+        "loc": [
+          "body",
+          "thinking_mode"
+        ],
+        "msg": "Input should be 'off', 'followModel' or 'on'",
+        "input": [],
+        "ctx": {
+          "expected": "'off', 'followModel' or 'on'"
+        }
+      }
+    ],
+    "model": "AskRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/ask",
+    "body": {
+      "thinking_effort": []
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "query"
+        ],
+        "msg": "Field required",
+        "input": {
+          "thinking_effort": []
+        }
+      },
+      {
+        "type": "literal_error",
+        "loc": [
+          "body",
+          "thinking_effort"
+        ],
+        "msg": "Input should be 'low', 'high' or 'max'",
+        "input": [],
+        "ctx": {
+          "expected": "'low', 'high' or 'max'"
+        }
+      }
+    ],
+    "model": "AskRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/ask",
+    "body": {
       "__unknown_field__": 1
     },
     "expected": [
@@ -35715,6 +35781,101 @@
       }
     ],
     "model": "AskRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/discover-models",
+    "body": {
+      "baseUrl": null
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "baseUrl"
+        ],
+        "msg": "Input should be a valid string",
+        "input": null
+      }
+    ],
+    "model": "DiscoverModelsRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/discover-models",
+    "body": {
+      "apiKey": null
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "apiKey"
+        ],
+        "msg": "Input should be a valid string",
+        "input": null
+      }
+    ],
+    "model": "DiscoverModelsRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/discover-models",
+    "body": {
+      "templateId": []
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "templateId"
+        ],
+        "msg": "Input should be a valid string",
+        "input": []
+      }
+    ],
+    "model": "DiscoverModelsRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/discover-models",
+    "body": {
+      "protocol": []
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "protocol"
+        ],
+        "msg": "Input should be a valid string",
+        "input": []
+      }
+    ],
+    "model": "DiscoverModelsRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/discover-models",
+    "body": {
+      "providerId": []
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "providerId"
+        ],
+        "msg": "Input should be a valid string",
+        "input": []
+      }
+    ],
+    "model": "DiscoverModelsRequest"
   },
   {
     "method": "POST",
@@ -36515,6 +36676,151 @@
     "method": "POST",
     "path": "/api/v1/ai/test-provider",
     "body": {
+      "provider": {
+        "templateId": []
+      }
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "provider",
+          "templateId"
+        ],
+        "msg": "Input should be a valid string",
+        "input": []
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "capability"
+        ],
+        "msg": "Field required",
+        "input": {
+          "provider": {
+            "templateId": []
+          }
+        }
+      }
+    ],
+    "model": "TestProviderRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/test-provider",
+    "body": {
+      "provider": {
+        "protocol": []
+      }
+    },
+    "expected": [
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "provider",
+          "protocol"
+        ],
+        "msg": "Input should be a valid string",
+        "input": []
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "capability"
+        ],
+        "msg": "Field required",
+        "input": {
+          "provider": {
+            "protocol": []
+          }
+        }
+      }
+    ],
+    "model": "TestProviderRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/test-provider",
+    "body": {
+      "provider": {
+        "savedModels": {}
+      }
+    },
+    "expected": [
+      {
+        "type": "list_type",
+        "loc": [
+          "body",
+          "provider",
+          "savedModels"
+        ],
+        "msg": "Input should be a valid list",
+        "input": {}
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "capability"
+        ],
+        "msg": "Field required",
+        "input": {
+          "provider": {
+            "savedModels": {}
+          }
+        }
+      }
+    ],
+    "model": "TestProviderRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/test-provider",
+    "body": {
+      "provider": {
+        "savedModels": [
+          "x"
+        ]
+      }
+    },
+    "expected": [
+      {
+        "type": "dict_type",
+        "loc": [
+          "body",
+          "provider",
+          "savedModels",
+          0
+        ],
+        "msg": "Input should be a valid dictionary",
+        "input": "x"
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "capability"
+        ],
+        "msg": "Field required",
+        "input": {
+          "provider": {
+            "savedModels": [
+              "x"
+            ]
+          }
+        }
+      }
+    ],
+    "model": "TestProviderRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/test-provider",
+    "body": {
       "capability": null
     },
     "expected": [
@@ -36535,11 +36841,52 @@
           "body",
           "capability"
         ],
-        "msg": "Input should be 'text', 'vision' or 'speech'",
+        "msg": "Input should be 'chat', 'text', 'vision' or 'speech'",
         "input": null,
         "ctx": {
-          "expected": "'text', 'vision' or 'speech'"
+          "expected": "'chat', 'text', 'vision' or 'speech'"
         }
+      }
+    ],
+    "model": "TestProviderRequest"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ai/test-provider",
+    "body": {
+      "model": []
+    },
+    "expected": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "provider"
+        ],
+        "msg": "Field required",
+        "input": {
+          "model": []
+        }
+      },
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "capability"
+        ],
+        "msg": "Field required",
+        "input": {
+          "model": []
+        }
+      },
+      {
+        "type": "string_type",
+        "loc": [
+          "body",
+          "model"
+        ],
+        "msg": "Input should be a valid string",
+        "input": []
       }
     ],
     "model": "TestProviderRequest"

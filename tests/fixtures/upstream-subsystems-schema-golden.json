@@ -80,6 +80,14 @@
       "locale": {
         "required": false,
         "type": "str"
+      },
+      "thinking_mode": {
+        "required": false,
+        "type": "union"
+      },
+      "thinking_effort": {
+        "required": false,
+        "type": "union"
       }
     },
     "aiTestProvider": {
@@ -90,6 +98,10 @@
       "capability": {
         "required": true,
         "type": "enum"
+      },
+      "model": {
+        "required": false,
+        "type": "union"
       }
     }
   }

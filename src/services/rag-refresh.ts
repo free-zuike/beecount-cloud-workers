@@ -50,7 +50,9 @@ export class EmbeddingNotConfiguredError extends Error {}
  */
 export async function embedQuery(env: RagEnv, text: string): Promise<number[]> {
   const apiKey = env.EMBEDDING_API_KEY?.trim();
-  if (!apiKey) throw new EmbeddingNotConfiguredError('EMBEDDING_API_KEY 未配置');
+  if (!apiKey) {
+    throw new EmbeddingNotConfiguredError('EMBEDDING_API_KEY 未配置;请在 .env 文件或环境变量设置向量模型服务密钥');
+  }
   const baseUrl = (env.EMBEDDING_BASE_URL?.trim() || 'https://api.siliconflow.cn/v1').replace(/\/$/, '');
   const model = env.EMBEDDING_MODEL?.trim() || 'BAAI/bge-m3';
   const timeout = Number(env.RAG_INDEX_REFRESH_TIMEOUT) || 15000;

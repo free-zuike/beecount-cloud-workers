@@ -50,6 +50,28 @@ export type ProfileAppearance = {
   note_display_mode?: 'category' | 'note'
 }
 
+export type AIProviderProtocol = 'standardChat' | 'zhipu' | 'onDevice'
+export type AIModelCapability = 'text' | 'chatTools' | 'vision' | 'speech' | 'thinking'
+export type AIModelThinkingControl = 'unknown' | 'unsupported' | 'toggle' | 'effortLevels' | 'fixedOn'
+export type AIThinkingEffort = 'low' | 'high' | 'max'
+export type AIThinkingMode = 'off' | 'followModel' | 'on'
+
+export type AIModelEntry = {
+  id: string
+  displayName?: string
+  capabilities?: AIModelCapability[]
+  thinkingControl?: AIModelThinkingControl
+  supportedEfforts?: AIThinkingEffort[]
+  verified?: boolean
+  verifiedAt?: string | null
+}
+
+export type AIThinkingSettings = {
+  thinkingMode?: AIThinkingMode
+  thinkingEffort?: AIThinkingEffort
+  bookkeepingThinkingMode?: AIThinkingMode
+}
+
 /** GitHub API 速率配额快照（与 App `GitHubRateLimit.toJson()` 字段完全对齐）。 */
 export interface GitHubRateLimit {
   limit: number
@@ -127,13 +149,21 @@ export type AIProvider = {
   textModel?: string
   visionModel?: string
   audioModel?: string
+  templateId?: string | null
+  protocol?: AIProviderProtocol
+  savedModels?: AIModelEntry[]
   createdAt?: string // ISO 8601
 }
 
 export type AICapabilityBinding = {
+  chatProviderId?: string | null
+  chatModelId?: string | null
   textProviderId?: string | null
+  textModelId?: string | null
   visionProviderId?: string | null
+  visionModelId?: string | null
   speechProviderId?: string | null
+  speechModelId?: string | null
 }
 
 /**
@@ -143,6 +173,7 @@ export type AICapabilityBinding = {
 export type AIConfig = {
   providers?: AIProvider[]
   binding?: AICapabilityBinding
+  thinking?: AIThinkingSettings
   custom_prompt?: string
   strategy?: string
   bill_extraction_enabled?: boolean

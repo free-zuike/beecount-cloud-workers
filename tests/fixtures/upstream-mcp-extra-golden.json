@@ -50,8 +50,8 @@
         "ledger_id": "L1"
       },
       "result": {
-        "export_id": "97db6ed3-4deb-4365-a163-c9a5da239a61",
-        "resource_uri": "beecount://exports/97db6ed3-4deb-4365-a163-c9a5da239a61",
+        "export_id": "38961693-d770-47e0-a6d9-e5732e664699",
+        "resource_uri": "beecount://exports/38961693-d770-47e0-a6d9-e5732e664699",
         "revision": 0,
         "row_count": 7,
         "sha256": "8b07bd1892d9c4739f473e2b2cfa81641ab1aa736da2fc83c7a4eea79dee2da8"

@@ -6,8 +6,9 @@ import { useT } from '@beecount/ui'
 
 import { AppShell } from './app/AppShell'
 import { RequireAuth } from './app/router'
-import { LoginPage } from './pages/LoginPage'
+import { MODEL_CATALOG_CACHE_KEY } from './components/ai-config/ModelDiscoveryDialog'
 import { SetupForm } from './app/SetupForm'
+import { LoginPage } from './pages/LoginPage'
 import { clearCursor } from './state/sync-client'
 
 // Section 页面全部懒加载 — 首屏只下载当前 route 需要的 chunk,显著降低
@@ -90,9 +91,11 @@ const TOKEN_KEY = `beecount.token.${API_BASE}`
  * 的键,不要碰 `primaryColor` / `theme` / `locale` 这些跨用户的偏好。
  * 多用户切换时避免 User A 残留的 activeLedger / txFilter 被 User B 读到。
  */
-function clearUserScopedStorage(userId: string): void {
-  if (typeof window === 'undefined' || !userId) return
+export function clearUserScopedStorage(userId?: string | null): void {
+  if (typeof window === 'undefined') return
   try {
+    window.localStorage.removeItem(MODEL_CATALOG_CACHE_KEY)
+    if (!userId) return
     window.localStorage.removeItem(`beecount.active-ledger.${userId}`)
     const prefix = `beecount:web:txFilter:v1:${userId}:`
     const doomed: string[] = []
@@ -159,8 +162,8 @@ function AppRoutes() {
     const prev = getStoredUserId()
     if (prev) {
       clearCursor(prev)
-      clearUserScopedStorage(prev)
     }
+    clearUserScopedStorage(prev)
     clearStoredSession()
     setToken('')
     navigate('/login', { replace: true })

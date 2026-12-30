@@ -50,6 +50,41 @@ import { buildOwnerHierarchy, type CategoryRow } from '../lib/category-hierarchy
 import { requireAnyScopes } from '../middleware/scope';
 import { getRequestId } from '../lib/request-id';
 import { pythonJsonDumps } from '../lib/python-json';
+import { envBool } from '../lib/env';
+import {
+  ON_DEVICE_PROVIDER_ID,
+  UNAVAILABLE_PROVIDER_MESSAGE,
+  buildThinkingParams,
+  containsDisallowedBrand,
+  firstSavedModelForKind,
+  getAiDomesticOnly,
+  inferThinkingControl,
+  isDisallowedEndpoint,
+  isModelAllowed,
+  isProviderUnavailable,
+  normalizeDiscoveredModel,
+  sanitizeErrorMessage,
+  setAiDomesticOnly,
+  validateProviderBaseUrl,
+  type DiscoveredModel,
+} from '../services/ai/presets';
+import {
+  ChatProviderError,
+  JsonParseFailedError,
+  NoChatProviderError,
+  NoVisionProviderError,
+  callChatJson,
+  getUserCustomPrompt,
+  postChatAdaptive,
+  rejectedParam,
+  resolveChatProvider,
+  resolveProviderByKind,
+  resolveTextProvider,
+  resolveVisionProvider,
+  streamChatCompletion,
+  tryParseJson,
+  type ChatProviderConfig,
+} from '../services/ai/provider-client';
 
 function nowUtc(): string {
   return new Date().toISOString();
@@ -131,67 +166,17 @@ export function resolveProvider(aiConfigJson: string | null | undefined, kind: '
 }
 
 // 自适应参数剥离（对齐原版 Python _post_chat_adaptive + _rejected_param）
-// 不同模型对 OpenAI-compatible 参数有不同约束：推理模型锁 temperature，
-// 部分模型不支持 response_format。与其写死兼容分支，不如听上游报错动态适配。
-const _REQUIRED_KEYS = new Set(['model', 'messages', 'stream']);
-const _MAX_PARAM_STRIPS = 3;
-
 export function _rejectedParam(payload: Record<string, unknown>, statusCode: number, body: string): string | null {
-  if (statusCode < 400) return null;
-  // 1) 结构化: {"error": {"param": "temperature", ...}}
-  try {
-    const parsed = JSON.parse(body);
-    const err = parsed?.error;
-    if (err && typeof err === 'object') {
-      const param = err.param;
-      if (typeof param === 'string' && param in payload && !_REQUIRED_KEYS.has(param)) {
-        return param;
-      }
-    }
-  } catch { /* ignore */ }
-  // 2) 文案兜底: 错误信息点了我们发出去的哪个可丢键
-  const low = body.toLowerCase();
-  for (const key of Object.keys(payload)) {
-    if (!_REQUIRED_KEYS.has(key) && low.includes(key.toLowerCase())) {
-      return key;
-    }
-  }
-  return null;
+  return rejectedParam(payload, statusCode, body);
 }
 
 async function _postChatAdaptive(
   url: string, headers: Record<string, string>, payload: Record<string, unknown>, timeout: number
 ): Promise<Response> {
-  const safeUrl = parseSafeExternalHttpsUrl(url).toString();
-  let currentPayload = { ...payload };
-  let response = await fetch(safeUrl, {
-    method: 'POST', headers, body: JSON.stringify(currentPayload),
-    signal: AbortSignal.timeout(timeout), redirect: 'manual',
-  });
-  for (let i = 0; i < _MAX_PARAM_STRIPS; i++) {
-    if (response.ok) return response;
-    const errText = await response.clone().text();
-    const param = _rejectedParam(currentPayload, response.status, errText);
-    if (param === null) return response;
-    currentPayload = Object.fromEntries(
-      Object.entries(currentPayload).filter(([k]) => k !== param)
-    );
-    response = await fetch(safeUrl, {
-      method: 'POST', headers, body: JSON.stringify(currentPayload),
-      signal: AbortSignal.timeout(timeout), redirect: 'manual',
-    });
-  }
-  return response;
+  return postChatAdaptive(url, headers, payload, timeout);
 }
 
-/** 对齐原版 JsonParseFailedError：携带 raw_content，供 AI_PARSE_FAILED 回传 LLM 原文 */
-export class JsonParseFailedError extends Error {
-  rawContent: string;
-  constructor(message: string, rawContent: string) {
-    super(message);
-    this.rawContent = rawContent;
-  }
-}
+export { JsonParseFailedError };
 
 /** 对齐原版 ChatProviderError 文案：timeout / network error（provider_client.py） */
 function _providerCallError(
@@ -603,6 +588,8 @@ export async function loadLedgerContext(
 export const AiAskSchema = z.object({
   query: z.string().min(1).max(1000),
   locale: z.string().regex(/^(zh|zh-CN|zh-TW|en)$/).default('zh'),
+  thinking_mode: z.enum(['off', 'followModel', 'on']).nullable().optional(),
+  thinking_effort: z.enum(['low', 'high', 'max']).nullable().optional(),
 });
 
 // 对齐原版：parse-tx-image 收 multipart FormData，parse-tx-text 收 JSON
@@ -622,8 +609,20 @@ export const AiTestProviderSchema = z.object({
     textModel: z.string().default(''),
     visionModel: z.string().default(''),
     audioModel: z.string().default(''),
+    templateId: z.string().nullable().optional(),
+    protocol: z.string().nullable().optional(),
+    savedModels: z.array(z.record(z.unknown())).nullable().optional(),
   }),
-  capability: z.enum(['text', 'vision', 'speech']),
+  capability: z.enum(['chat', 'text', 'vision', 'speech']),
+  model: z.string().nullable().optional(),
+});
+
+export const AiDiscoverModelsSchema = z.object({
+  baseUrl: z.string().default(''),
+  apiKey: z.string().default(''),
+  templateId: z.string().nullable().optional(),
+  protocol: z.string().nullable().optional(),
+  providerId: z.string().nullable().optional(),
 });
 
 export const AiSpeechToTextSchema = z.object({
@@ -636,6 +635,7 @@ export const AiSpeechToTextSchema = z.object({
 type Bindings = {
   DB: D1Database;
   JWT_SECRET: string;
+  AI_DOMESTIC_ONLY?: string;
   S3_ENDPOINT?: string;
   S3_REGION?: string;
   S3_ACCESS_KEY_ID?: string;
@@ -653,6 +653,25 @@ type Variables = {
 };
 
 const aiRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+
+/** 从 Worker env 同步国内合规开关（测试可通过 setAiDomesticOnly 直接控制）。 */
+function syncDomesticOnly(c: any): boolean {
+  const value = envBool(c.env?.AI_DOMESTIC_ONLY, getAiDomesticOnly());
+  setAiDomesticOnly(value);
+  return value;
+}
+
+function aiExceptionDictResponse(c: any, statusCode: number, errorCode: string) {
+  return c.json({
+    error: {
+      code: statusCode === 429 ? 'RATE_LIMITED' : 'BAD_REQUEST',
+      message: 'Request failed',
+      request_id: getRequestId(c),
+    },
+    detail: 'Request failed',
+    error_code: errorCode,
+  }, statusCode);
+}
 
 // ---------------------------------------------------------------------------
 // GET /ai/docs-index/status - 文档索引状态（用户可读，对齐原版 ask.py）
@@ -683,6 +702,7 @@ function sseEvent(eventType: string, data: unknown): string {
 aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
   if (denied) return denied;
+  const domesticOnly = syncDomesticOnly(c);
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
@@ -693,9 +713,9 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
     .bind(userId)
     .first<{ ai_config_json: string | null }>();
 
-  let provider: AiProvider;
+  let provider: ChatProviderConfig;
   try {
-    provider = resolveProvider(profile?.ai_config_json, 'text');
+    provider = resolveChatProvider(profile?.ai_config_json, domesticOnly);
   } catch (exc) {
     // 对齐原版：NoChatProviderError → 400 + dict detail（message=str(exc)）
     return c.json({
@@ -742,21 +762,21 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
     url: r.chunk.url,
   }));
 
-  serverLogger.info('src.routers.ai', '[AI] /ai/ask user:', userId, 'lang:', req.locale, 'query:', req.query.slice(0, 50), 'top_k:', retrieved.length, 'provider:', provider.id);
+  serverLogger.info('src.routers.ai', '[AI] /ai/ask user:', userId, 'lang:', req.locale, 'query:', req.query.slice(0, 50), 'top_k:', retrieved.length, 'provider:', provider.provider_id);
 
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        for await (const chunk of streamAiChat(
-          provider.baseUrl,
-          provider.apiKey,
-          provider.textModel!,
+        for await (const chunk of streamChatCompletion({
+          config: provider,
           messages,
-          30000,
-          provider.id
-        )) {
+          timeout: 30,
+          thinkingMode: req.thinking_mode ?? null,
+          thinkingEffort: req.thinking_effort ?? null,
+          domesticOnly,
+        })) {
           controller.enqueue(encoder.encode(sseEvent('chunk', { text: chunk })));
         }
         controller.enqueue(encoder.encode(sseEvent('sources', { items: sources })));
@@ -764,7 +784,10 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
         controller.close();
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-        controller.enqueue(encoder.encode(sseEvent('error', { error_code: 'AI_PROVIDER_ERROR', message: errorMsg.slice(0, 200) })));
+        controller.enqueue(encoder.encode(sseEvent('error', {
+          error_code: 'AI_PROVIDER_ERROR',
+          message: sanitizeErrorMessage(errorMsg, domesticOnly).slice(0, 200),
+        })));
         controller.close();
       }
     },
@@ -773,8 +796,7 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
   return new Response(stream, {
     headers: {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
+      'Cache-Control': 'no-store, no-transform',
       'X-Accel-Buffering': 'no',
     },
   });
@@ -796,6 +818,7 @@ aiRouter.post('/ask', apiValidator('json', AiAskSchema), async (c) => {
 aiRouter.post('/parse-tx-image', async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_write'], []);
   if (denied) return denied;
+  const domesticOnly = syncDomesticOnly(c);
   const userId = c.get('userId');
   const db = c.env.DB;
 
@@ -838,10 +861,9 @@ aiRouter.post('/parse-tx-image', async (c) => {
     .prepare('SELECT ai_config_json FROM user_profiles WHERE user_id = ?')
     .bind(userId)
     .first<{ ai_config_json: string | null }>();
-  const aiConfig = parseAiConfig(profile?.ai_config_json ?? null);
-  let provider: AiProvider;
+  let provider: ChatProviderConfig;
   try {
-    provider = resolveProvider(profile?.ai_config_json, 'vision');
+    provider = resolveVisionProvider(profile?.ai_config_json, domesticOnly);
   } catch (exc) {
     // 对齐原版：NoVisionProviderError → 400 + dict detail（message=str(exc)）
     return c.json({
@@ -864,22 +886,13 @@ aiRouter.post('/parse-tx-image', async (c) => {
     now: new Date(),
     locale,
     imageDataUrl,
-    customPromptTemplate: (aiConfig as Record<string, unknown>).parseTxImagePrompt as string | null,
+    customPromptTemplate: getUserCustomPrompt(profile?.ai_config_json, 'parseTxImagePrompt'),
   });
 
   // 6. 调 vision LLM（对齐原版三分支：provider 错误 / JSON 解析失败 / schema 不对）
-  let content: string;
+  let parsed: unknown;
   try {
-    content = await callAiChatJson(
-      provider.baseUrl,
-      provider.apiKey,
-      provider.visionModel!,
-      messages,
-      30000,
-      true,
-      undefined,
-      provider.id
-    );
+    parsed = await callChatJson({ config: provider, messages, domesticOnly });
   } catch (err) {
     if (err instanceof JsonParseFailedError) {
       // 对齐原版 JsonParseFailedError → 422 AI_PARSE_FAILED（message 截 200，raw 回传 1000）
@@ -892,20 +905,9 @@ aiRouter.post('/parse-tx-image', async (c) => {
     // 对齐原版 ChatProviderError → 502 AI_PROVIDER_ERROR
     const errorMsg = err instanceof Error ? err.message : 'AI parsing failed';
     return c.json({
-      ...httpErrorPayload(502, errorMsg.slice(0, 200), getRequestId(c)),
+      ...httpErrorPayload(502, sanitizeErrorMessage(errorMsg, domesticOnly).slice(0, 200), getRequestId(c)),
       error_code: 'AI_PROVIDER_ERROR',
     }, 502);
-  }
-
-  // callAiChatJson 在 JSON 模式下已内部校验可解析（对齐原版 call_chat_json）
-  const parsed = extractJson(content);
-  if (parsed === null) {
-    // 防御兜底：理论上不可达（解析失败已在 callAiChatJson 内重试并抛 JsonParseFailedError）
-    return c.json({
-      ...httpErrorPayload(422, `LLM did not return parseable JSON; raw[:120]='${content.slice(0, 120)}'`, getRequestId(c)),
-      error_code: 'AI_PARSE_FAILED',
-      raw: content.slice(0, 1000),
-    }, 422);
   }
 
   let drafts: Array<Record<string, unknown>>;
@@ -961,6 +963,7 @@ aiRouter.post('/parse-tx-image', async (c) => {
 aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async (c) => {
   const denied = requireAnyScopes(c, ['app_write', 'web_write'], []);
   if (denied) return denied;
+  const domesticOnly = syncDomesticOnly(c);
   const userId = c.get('userId');
   const db = c.env.DB;
   const req = c.req.valid('json');
@@ -970,14 +973,13 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
     .prepare('SELECT ai_config_json FROM user_profiles WHERE user_id = ?')
     .bind(userId)
     .first<{ ai_config_json: string | null }>();
-  const aiConfig = parseAiConfig(profile?.ai_config_json ?? null);
-  let provider: AiProvider;
+  let provider: ChatProviderConfig;
   try {
-    provider = resolveProvider(profile?.ai_config_json, 'text');
+    provider = resolveTextProvider(profile?.ai_config_json, domesticOnly);
   } catch (exc) {
     // 对齐原版：NoChatProviderError → 400 + dict detail（message=str(exc)）
     return c.json({
-      ...httpErrorPayload(400, (exc as Error).message, getRequestId(c)),
+      ...httpErrorPayload(400, sanitizeErrorMessage((exc as Error).message, domesticOnly), getRequestId(c)),
       error_code: 'AI_NO_CHAT_PROVIDER',
     }, 400);
   }
@@ -994,22 +996,13 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
     ledgerCurrency,
     now: new Date(),
     locale,
-    customPromptTemplate: (aiConfig as Record<string, unknown>).parseTxTextPrompt as string | null,
+    customPromptTemplate: getUserCustomPrompt(profile?.ai_config_json, 'parseTxTextPrompt'),
   });
 
   // 对齐原版三分支：provider 错误 / JSON 解析失败 / schema 不对
-  let content: string;
+  let parsed: unknown;
   try {
-    content = await callAiChatJson(
-      provider.baseUrl,
-      provider.apiKey,
-      provider.textModel!,
-      messages,
-      30000,
-      true,
-      undefined,
-      provider.id
-    );
+    parsed = await callChatJson({ config: provider, messages, domesticOnly });
   } catch (err) {
     if (err instanceof JsonParseFailedError) {
       // 对齐原版 JsonParseFailedError → 422 AI_PARSE_FAILED（message 截 200，raw 回传 1000）
@@ -1022,20 +1015,9 @@ aiRouter.post('/parse-tx-text', apiValidator('json', AiParseTxTextSchema), async
     // 对齐原版 ChatProviderError → 502 AI_PROVIDER_ERROR
     const errorMsg = err instanceof Error ? err.message : 'AI parsing failed';
     return c.json({
-      ...httpErrorPayload(502, errorMsg.slice(0, 200), getRequestId(c)),
+      ...httpErrorPayload(502, sanitizeErrorMessage(errorMsg, domesticOnly).slice(0, 200), getRequestId(c)),
       error_code: 'AI_PROVIDER_ERROR',
     }, 502);
-  }
-
-  // callAiChatJson 在 JSON 模式下已内部校验可解析（对齐原版 call_chat_json）
-  const parsed = extractJson(content);
-  if (parsed === null) {
-    // 防御兜底：理论上不可达（解析失败已在 callAiChatJson 内重试并抛 JsonParseFailedError）
-    return c.json({
-      ...httpErrorPayload(422, `LLM did not return parseable JSON; raw[:120]='${content.slice(0, 120)}'`, getRequestId(c)),
-      error_code: 'AI_PARSE_FAILED',
-      raw: content.slice(0, 1000),
-    }, 422);
   }
 
   let drafts: Array<Record<string, unknown>>;
@@ -1093,8 +1075,10 @@ const _TEST_WAV_BASE64 = _buildTestWavBase64();
 /**
  * 语音测试：发 1 秒静音 WAV 到 /audio/transcriptions（对齐原版 _test_speech）
  */
-async function _testSpeech(baseUrl: string, apiKey: string, model: string, timeout: number): Promise<string> {
-  const whisperUrl = parseSafeExternalHttpsUrl(`${baseUrl.replace(/\/$/, '')}/audio/transcriptions`).toString();
+async function _testSpeech(baseUrl: string, apiKey: string, model: string, timeout = 20000): Promise<string> {
+  const whisperUrl = `${baseUrl.replace(/\/+$/, '')}/audio/transcriptions`;
+  const [urlOk, urlErr] = validateProviderBaseUrl(whisperUrl);
+  if (!urlOk) throw new Error(urlErr);
   const wavBytes = Uint8Array.from(atob(_TEST_WAV_BASE64), c => c.charCodeAt(0));
 
   // 手动构造 multipart body（Workers 的 FormData 在某些 provider 上兼容性有问题）
@@ -1137,8 +1121,7 @@ async function _testSpeech(baseUrl: string, apiKey: string, model: string, timeo
 
   if (!response.ok) {
     const errText = await response.text();
-    // 对齐原版 test_provider._UpstreamHTTPError：error_message = "{status}: {body[:200]}"
-    throw new Error(`${response.status}: ${errText.slice(0, 200)}`);
+    throw new UpstreamHttpError(response.status, errText);
   }
 
   const data = await response.json() as { text?: string };
@@ -1177,14 +1160,13 @@ async function _testVision(baseUrl: string, apiKey: string, model: string): Prom
 
   const response = await _postChatAdaptive(url, headers, payload, 20000);
 
-  if (!response.ok) {
+  if (response.status >= 400) {
     const errorText = await response.text();
-    // 对齐原版 test_provider._UpstreamHTTPError：error_message = "{status}: {body[:200]}"
-    throw new Error(`${response.status}: ${errorText.slice(0, 200)}`);
+    throw new UpstreamHttpError(response.status, errorText);
   }
 
-  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-  return (data.choices?.[0]?.message?.content ?? '').trim();
+  const data = await response.json();
+  return extractChatPreview(data);
 }
 
 // ---------------------------------------------------------------------------
@@ -1192,15 +1174,16 @@ async function _testVision(baseUrl: string, apiKey: string, model: string): Prom
 // ---------------------------------------------------------------------------
 
 const _rateWindows = new Map<string, number[]>();
+const _discoverWindows = new Map<string, number[]>();
 const _RATE_LIMIT_WINDOW_MS = 60_000;
 const _RATE_LIMIT_MAX = 30;
 
-function checkRateLimit(userId: string): boolean {
+function checkRateLimit(userId: string, windows: Map<string, number[]> = _rateWindows): boolean {
   const now = Date.now();
-  let window = _rateWindows.get(userId);
+  let window = windows.get(userId);
   if (!window) {
     window = [];
-    _rateWindows.set(userId, window);
+    windows.set(userId, window);
   }
   while (window.length > 0 && now - window[0] > _RATE_LIMIT_WINDOW_MS) {
     window.shift();
@@ -1213,120 +1196,626 @@ function checkRateLimit(userId: string): boolean {
 /** 测试用：清空速率限制窗口（对齐上游 fixture _RATE_WINDOWS.clear()） */
 export function resetRateLimitsForTest(): void {
   _rateWindows.clear();
+  _discoverWindows.clear();
+}
+
+export function resetDiscoveryRateLimitsForTest(): void {
+  _discoverWindows.clear();
+}
+
+// ---------------------------------------------------------------------------
+// AI provider 测试辅助
+// ---------------------------------------------------------------------------
+
+class UpstreamHttpError extends Error {
+  statusCode: number;
+  body: string;
+  constructor(statusCode: number, body: string) {
+    super(`upstream ${statusCode}: ${body.slice(0, 120)}`);
+    this.name = 'UpstreamHttpError';
+    this.statusCode = statusCode;
+    this.body = body;
+  }
+}
+
+function extractChatPreview(data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
+  const choices = (data as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return '';
+  const first = choices[0];
+  const msg = first && typeof first === 'object' ? (first as Record<string, unknown>).message : null;
+  if (!msg || typeof msg !== 'object') return '';
+  const rec = msg as Record<string, unknown>;
+  const content = rec.content || rec.reasoning_content || '';
+  return String(content).trim();
+}
+
+async function _testText(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  providerDict?: Record<string, unknown> | null,
+): Promise<string> {
+  const url = `${baseUrl}/chat/completions`;
+  const payload: Record<string, unknown> = {
+    model,
+    messages: [{ role: 'user', content: 'hi' }],
+    max_tokens: 16,
+    temperature: 0.2,
+  };
+  if (providerDict) {
+    const [control] = inferThinkingControl(providerDict, model);
+    if (control === 'toggle' || control === 'effortLevels') {
+      const thinkingParams = buildThinkingParams({
+        providerDict,
+        modelId: model,
+        mode: 'off',
+      });
+      if (Object.keys(thinkingParams).length > 0) Object.assign(payload, thinkingParams);
+    }
+  }
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+  };
+  const response = await postChatAdaptive(url, headers, payload, 15000);
+  if (response.status >= 400) {
+    throw new UpstreamHttpError(response.status, await response.text());
+  }
+  return extractChatPreview(await response.json());
+}
+
+function _classifyError(statusCode: number, body: string): string {
+  if (statusCode === 401 || statusCode === 403) return 'AI_TEST_AUTH';
+  if (statusCode === 429) return 'AI_TEST_RATE_LIMITED';
+  const bodyLower = typeof body === 'string' ? body.toLowerCase() : '';
+  if (statusCode === 404) return 'AI_TEST_MODEL_NOT_FOUND';
+  if (statusCode === 400 || statusCode === 422) {
+    if (bodyLower.includes('temperature')) return 'AI_TEST_UNKNOWN';
+    if (bodyLower.includes('model')
+      && (bodyLower.includes('not') || bodyLower.includes('invalid') || bodyLower.includes('support'))) {
+      return 'AI_TEST_MODEL_NOT_FOUND';
+    }
+    return 'AI_TEST_UNKNOWN';
+  }
+  return 'AI_TEST_UNKNOWN';
+}
+
+function isTimeoutLike(exc: unknown): boolean {
+  if (exc instanceof Error) {
+    if (exc.name === 'TimeoutError' || exc.name === 'AbortError') return true;
+    if (/timed? ?out|timeout/i.test(exc.message)) return true;
+  }
+  return false;
+}
+
+function isNetworkLike(exc: unknown): boolean {
+  if (exc instanceof TypeError) return true;
+  const msg = exc instanceof Error ? exc.message : String(exc);
+  return /fetch failed|network|connect|econn|socket|failed to fetch/i.test(msg);
+}
+
+function testProviderResponse(fields: {
+  success: boolean;
+  error_code?: string | null;
+  error_message?: string | null;
+  latency_ms?: number;
+  preview?: string;
+}) {
+  return {
+    success: fields.success,
+    error_code: fields.error_code ?? null,
+    error_message: fields.error_message ?? null,
+    latency_ms: fields.latency_ms ?? 0,
+    preview: fields.preview ?? '',
+  };
 }
 
 // ---------------------------------------------------------------------------
 // POST /ai/test-provider - 测试 AI provider 连通性
 // ---------------------------------------------------------------------------
 
-/**
- * 测试 AI provider 是否可用
- */
 aiRouter.post('/test-provider', apiValidator('json', AiTestProviderSchema), async (c) => {
+  const domesticOnly = syncDomesticOnly(c);
   const userId = c.get('userId');
   const req = c.req.valid('json');
-  const startTime = Date.now();
 
   // 速率限制：单用户 60s 内最多 30 次（对齐原版 Python _check_rate_limit，429）
-  if (!checkRateLimit(userId)) {
-    return c.json({
-      success: false,
-      error_code: 'AI_TEST_RATE_LIMITED',
-      error_message: '测试过于频繁，请 1 分钟后再试',
-      latency_ms: Date.now() - startTime,
-      preview: '',
-    }, 429);
+  if (!checkRateLimit(userId, _rateWindows)) {
+    return aiExceptionDictResponse(c, 429, 'AI_TEST_RATE_LIMITED');
   }
 
   const p = req.provider;
-  const capability = req.capability;
-  const providerId = p.id || 'unknown';
-  const apiKey = p.apiKey;
-  const baseUrl = p.baseUrl;
+  const cap = req.capability;
+  const providerDict: Record<string, unknown> = {
+    id: p.id ?? null,
+    name: p.name ?? null,
+    isBuiltIn: p.isBuiltIn,
+    apiKey: p.apiKey,
+    baseUrl: p.baseUrl,
+    textModel: p.textModel,
+    visionModel: p.visionModel,
+    audioModel: p.audioModel,
+    templateId: p.templateId ?? null,
+    protocol: p.protocol ?? null,
+    savedModels: p.savedModels ?? null,
+  };
+  const explicitModel = (req.model || '').trim();
 
-  if (!apiKey || !baseUrl) {
-    return c.json({
+  if (isProviderUnavailable(providerDict, domesticOnly)
+    || (explicitModel && !isModelAllowed(explicitModel, '', domesticOnly))) {
+    return c.json(testProviderResponse({
+      success: false,
+      error_code: 'AI_TEST_PROVIDER_UNAVAILABLE',
+      error_message: UNAVAILABLE_PROVIDER_MESSAGE,
+    }));
+  }
+
+  if (!p.apiKey || !p.baseUrl) {
+    return c.json(testProviderResponse({
       success: false,
       error_code: 'AI_TEST_MISSING_FIELDS',
       error_message: 'apiKey or baseUrl empty',
-      latency_ms: Date.now() - startTime,
-      preview: '',
-    });
+    }));
   }
 
-  const model = capability === 'vision'
-    ? p.visionModel
-    : capability === 'speech'
-      ? p.audioModel
-      : p.textModel;
+  let model: string;
+  if (explicitModel) {
+    model = explicitModel;
+  } else if (cap === 'chat' || cap === 'text') {
+    model = (p.textModel || '').trim() || firstSavedModelForKind(providerDict, cap, domesticOnly);
+  } else if (cap === 'vision') {
+    model = (p.visionModel || '').trim() || firstSavedModelForKind(providerDict, 'vision', domesticOnly);
+  } else {
+    model = (p.audioModel || '').trim() || firstSavedModelForKind(providerDict, 'speech', domesticOnly);
+  }
+
   if (!model) {
-    return c.json({
+    return c.json(testProviderResponse({
       success: false,
       error_code: 'AI_TEST_MISSING_FIELDS',
-      error_message: `${capability} model not configured`,
-      latency_ms: Date.now() - startTime,
-      preview: '',
-    });
+      error_message: `${cap} model not configured`,
+    }));
   }
 
-  try {
-    let content: string;
-
-    if (capability === 'speech') {
-      // 语音测试: 发 1 秒静音 WAV 到 /audio/transcriptions（对齐原版 _test_speech）
-      content = await _testSpeech(baseUrl, apiKey, model, 15000);
-    } else if (capability === 'vision') {
-      // 视觉测试: 发 64×64 红色 JPEG + "describe" prompt（对齐原版 _test_vision）
-      content = await _testVision(baseUrl, apiKey, model);
-    } else {
-      // 文本测试
-      const messages = [
-        { role: 'user', content: 'Hi' }
-      ];
-      content = await callAiChatJson(baseUrl, apiKey, model, messages, 10000, false, 16, providerId);
-    }
-
-    return c.json({
-      success: true,
-      error_code: null,
-      error_message: null,
-      latency_ms: Date.now() - startTime,
-      preview: content.slice(0, 200),
-    });
-  } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : 'Connection failed';
-
-    let errorCode = 'AI_TEST_UNKNOWN';
-    if (errorMsg.includes('401') || errorMsg.includes('403') || errorMsg.includes('auth') || errorMsg.includes('API key')) {
-      errorCode = 'AI_TEST_AUTH';
-    } else if (errorMsg.includes('余额') || errorMsg.includes('充值') || errorMsg.includes('insufficient') || errorMsg.includes('balance')) {
-      errorCode = 'AI_TEST_INSUFFICIENT_BALANCE';
-    } else if (errorMsg.includes('429') || errorMsg.includes('rate') || errorMsg.includes('quota')) {
-      errorCode = 'AI_TEST_RATE_LIMITED';
-    } else if (errorMsg.includes('404') || errorMsg.includes('model not found') || errorMsg.includes('not exist')) {
-      errorCode = 'AI_TEST_MODEL_NOT_FOUND';
-    } else if (errorMsg.includes('timeout') || errorMsg.includes('AbortError')) {
-      errorCode = 'AI_TEST_TIMEOUT';
-    } else if (errorMsg.includes('network') || errorMsg.includes('fetch') || errorMsg.includes('ECONNREFUSED')) {
-      errorCode = 'AI_TEST_NETWORK';
-    }
-
-    return c.json({
+  if (!isModelAllowed(model, '', domesticOnly)) {
+    return c.json(testProviderResponse({
       success: false,
-      error_code: errorCode,
-      error_message: errorMsg,
-      latency_ms: Date.now() - startTime,
-      preview: '',
-    });
+      error_code: 'AI_TEST_PROVIDER_UNAVAILABLE',
+      error_message: UNAVAILABLE_PROVIDER_MESSAGE,
+    }));
+  }
+
+  const [urlOk, urlErr] = validateProviderBaseUrl(p.baseUrl);
+  if (!urlOk) {
+    return c.json(testProviderResponse({
+      success: false,
+      error_code: 'AI_TEST_NETWORK',
+      error_message: urlErr,
+    }));
+  }
+
+  const baseUrl = p.baseUrl.trim().replace(/\/+$/, '');
+  const started = Date.now();
+  try {
+    let preview: string;
+    if (cap === 'chat' || cap === 'text') {
+      preview = await _testText(baseUrl, p.apiKey, model, providerDict);
+    } else if (cap === 'vision') {
+      preview = await _testVision(baseUrl, p.apiKey, model);
+    } else {
+      preview = await _testSpeech(baseUrl, p.apiKey, model);
+    }
+    const latency = Date.now() - started;
+    serverLogger.info(
+      'src.services.ai',
+      `ai.test_provider success user=${userId} capability=${cap} model=${model} latency=${latency}ms`,
+    );
+    return c.json(testProviderResponse({
+      success: true,
+      latency_ms: latency,
+      preview: preview ? preview.slice(0, 200) : '',
+    }));
+  } catch (exc) {
+    const latency = Date.now() - started;
+    if (exc instanceof UpstreamHttpError) {
+      const code = _classifyError(exc.statusCode, exc.body);
+      serverLogger.warn(
+        'src.services.ai',
+        `ai.test_provider upstream error user=${userId} capability=${cap} status=${exc.statusCode} code=${code} body=${exc.body.slice(0, 200)}`,
+      );
+      return c.json(testProviderResponse({
+        success: false,
+        error_code: code,
+        error_message: sanitizeErrorMessage(`${exc.statusCode}: ${exc.body.slice(0, 200)}`, domesticOnly),
+        latency_ms: latency,
+      }));
+    }
+    if (isTimeoutLike(exc)) {
+      const msg = exc instanceof Error ? exc.message : String(exc);
+      serverLogger.warn(
+        'src.services.ai',
+        `ai.test_provider timeout user=${userId} elapsed=${latency}ms err=${msg}`,
+      );
+      return c.json(testProviderResponse({
+        success: false,
+        error_code: 'AI_TEST_TIMEOUT',
+        error_message: sanitizeErrorMessage(msg, domesticOnly),
+        latency_ms: latency,
+      }));
+    }
+    if (isNetworkLike(exc)) {
+      const msg = exc instanceof Error ? exc.message : String(exc);
+      serverLogger.warn(
+        'src.services.ai',
+        `ai.test_provider network user=${userId} elapsed=${latency}ms err=${msg}`,
+      );
+      return c.json(testProviderResponse({
+        success: false,
+        error_code: 'AI_TEST_NETWORK',
+        error_message: sanitizeErrorMessage(msg, domesticOnly),
+        latency_ms: latency,
+      }));
+    }
+    const msg = exc instanceof Error ? exc.message : String(exc);
+    serverLogger.error('src.services.ai', `ai.test_provider unknown user=${userId} err=${msg}`);
+    return c.json(testProviderResponse({
+      success: false,
+      error_code: 'AI_TEST_UNKNOWN',
+      error_message: sanitizeErrorMessage(msg, domesticOnly),
+      latency_ms: latency,
+    }));
   }
 });
 
 // ---------------------------------------------------------------------------
-// POST /ai/speech-to-text - 语音转文字（Whisper API）
+// POST /ai/discover-models - 代理拉取上游 `/models` 并标准化
 // ---------------------------------------------------------------------------
 
-/**
- * 接收音频数据，调用兼容 OpenAI 的 Whisper API 进行转录
- */
+const MAX_DISCOVERY_PAGES = 5;
+const DISCOVERY_TIMEOUT_MS = 15000;
+const MAX_UPSTREAM_ERROR_LEN = 160;
+
+function firstNonEmptyAny(values: unknown[]): string | number | null {
+  for (const val of values) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed) return trimmed;
+    } else if (typeof val === 'number' && Number.isInteger(val)) {
+      return val;
+    }
+  }
+  return null;
+}
+
+function mapDiscoverStatusError(statusCode: number): [string, boolean] {
+  if (statusCode === 401 || statusCode === 403) return ['AI_DISCOVER_AUTH', true];
+  if (statusCode === 402 || statusCode === 429) return ['AI_DISCOVER_QUOTA', true];
+  if (statusCode === 404 || statusCode === 405 || statusCode === 501) return ['AI_DISCOVER_UNSUPPORTED', false];
+  return ['AI_DISCOVER_UNKNOWN', true];
+}
+
+function formatUpstreamError(statusCode: number, body: string, domesticOnly: boolean): string {
+  let detail = '';
+  if (body) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      parsed = null;
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      const err = obj.error;
+      let rawDetail: unknown = null;
+      if (err && typeof err === 'object' && !Array.isArray(err)) {
+        const errObj = err as Record<string, unknown>;
+        rawDetail = firstNonEmptyAny([errObj.message, errObj.msg, errObj.detail]);
+      } else if (typeof err === 'string' && err.trim()) {
+        rawDetail = err.trim();
+      } else {
+        rawDetail = firstNonEmptyAny([obj.message, obj.msg, obj.detail]);
+      }
+      if (typeof rawDetail === 'string') {
+        detail = rawDetail.trim().split(/\s+/).join(' ');
+      }
+    }
+  }
+  let summary = `HTTP ${statusCode}`;
+  if (detail) {
+    const sanitized = sanitizeErrorMessage(detail, domesticOnly);
+    summary = sanitized ? `HTTP ${statusCode}: ${sanitized}` : `HTTP ${statusCode}`;
+  }
+  return summary.slice(0, MAX_UPSTREAM_ERROR_LEN);
+}
+
+function extractRawListAndRoot(payload: unknown): [unknown[] | null, Record<string, unknown> | null] {
+  if (Array.isArray(payload)) return [payload, null];
+  if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    if (Array.isArray(obj.data)) return [obj.data, obj];
+    if (Array.isArray(obj.models)) return [obj.models, obj];
+    const output = obj.output;
+    if (output && typeof output === 'object' && !Array.isArray(output)
+      && Array.isArray((output as Record<string, unknown>).models)) {
+      return [(output as Record<string, unknown>).models as unknown[], obj];
+    }
+    if (Array.isArray(obj.result)) return [obj.result, obj];
+  }
+  return [null, null];
+}
+
+function extractNextPageQuery(
+  root: Record<string, unknown> | null,
+  lastRawId: string | null,
+): Record<string, string> | null {
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return null;
+  const rawOutput = root.output;
+  const output: Record<string, unknown> = rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput)
+    ? rawOutput as Record<string, unknown>
+    : {};
+
+  const nextPageToken = firstNonEmptyAny([
+    root.next_page_token,
+    root.nextPageToken,
+    output.next_page_token,
+    output.nextPageToken,
+  ]);
+  if (nextPageToken !== null) return { page_token: String(nextPageToken) };
+
+  const nextPage = firstNonEmptyAny([
+    root.next_page,
+    root.nextPage,
+    output.next_page,
+    output.nextPage,
+  ]);
+  if (nextPage !== null) {
+    const token = String(nextPage);
+    if (/^\d+$/.test(token)) return { page: token };
+    return { cursor: token };
+  }
+
+  const nextCursor = firstNonEmptyAny([
+    root.next_cursor,
+    root.nextCursor,
+    output.next_cursor,
+    output.nextCursor,
+  ]);
+  if (nextCursor !== null) return { cursor: String(nextCursor) };
+
+  const hasMore = root.has_more === true
+    || root.hasMore === true
+    || output.has_more === true
+    || output.hasMore === true;
+  if (!hasMore) return null;
+
+  const cursor = firstNonEmptyAny([root.cursor, output.cursor]);
+  if (cursor !== null) return { cursor: String(cursor) };
+
+  const lastId = firstNonEmptyAny([root.last_id, root.lastId, lastRawId]);
+  if (lastId !== null) return { after: String(lastId) };
+  return null;
+}
+
+function discoverResponse(fields: {
+  success: boolean;
+  models?: DiscoveredModel[];
+  error_code?: string | null;
+  error_message?: string | null;
+  latency_ms?: number;
+  list_supported?: boolean;
+}) {
+  return {
+    success: fields.success,
+    models: fields.models ?? [],
+    error_code: fields.error_code ?? null,
+    error_message: fields.error_message ?? null,
+    latency_ms: fields.latency_ms ?? 0,
+    list_supported: fields.list_supported ?? true,
+  };
+}
+
+aiRouter.post('/discover-models', apiValidator('json', AiDiscoverModelsSchema), async (c) => {
+  const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
+  if (denied) return denied;
+  const domesticOnly = syncDomesticOnly(c);
+  const userId = c.get('userId');
+  const req = c.req.valid('json');
+
+  if (!checkRateLimit(userId, _discoverWindows)) {
+    return aiExceptionDictResponse(c, 429, 'AI_DISCOVER_RATE_LIMITED');
+  }
+
+  const baseUrl = (req.baseUrl || '').trim();
+  const apiKey = (req.apiKey || '').trim();
+  const providerId = (req.providerId || '').trim();
+  const templateId = (req.templateId || '').trim() || null;
+  const protocol = (req.protocol || '').trim() || null;
+
+  if (providerId === ON_DEVICE_PROVIDER_ID || protocol === 'onDevice') {
+    return c.json(discoverResponse({
+      success: false,
+      error_code: 'AI_DISCOVER_UNSUPPORTED',
+      error_message: 'on-device provider does not support remote model discovery',
+      list_supported: false,
+    }));
+  }
+
+  if (!baseUrl || !apiKey) {
+    return c.json(discoverResponse({
+      success: false,
+      error_code: 'AI_DISCOVER_MISSING_FIELDS',
+      error_message: 'baseUrl or apiKey empty',
+    }));
+  }
+
+  if (
+    isDisallowedEndpoint(baseUrl, domesticOnly)
+    || containsDisallowedBrand(providerId, domesticOnly)
+    || containsDisallowedBrand(templateId, domesticOnly)
+  ) {
+    return c.json(discoverResponse({
+      success: false,
+      error_code: 'AI_DISCOVER_PROVIDER_UNAVAILABLE',
+      error_message: UNAVAILABLE_PROVIDER_MESSAGE,
+    }));
+  }
+
+  const [urlOk, urlErr] = validateProviderBaseUrl(baseUrl);
+  if (!urlOk) {
+    return c.json(discoverResponse({
+      success: false,
+      error_code: 'AI_DISCOVER_NETWORK',
+      error_message: urlErr,
+    }));
+  }
+
+  const normalizedBase = baseUrl.replace(/\/+$/, '');
+  const endpoint = `${normalizedBase}/models`;
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    Accept: 'application/json',
+  };
+
+  const started = Date.now();
+  const discoveredById = new Map<string, DiscoveredModel>();
+  const seenCursors = new Set<string>();
+  let queryParams: Record<string, string> | null = null;
+
+  try {
+    for (let page = 0; page < MAX_DISCOVERY_PAGES; page++) {
+      let requestUrl = endpoint;
+      if (queryParams) {
+        const sp = new URLSearchParams();
+        for (const [k, v] of Object.entries(queryParams)) sp.append(k, v);
+        requestUrl = `${endpoint}?${sp.toString()}`;
+      }
+      const resp = await fetch(requestUrl, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+
+      if (resp.status >= 400) {
+        const body = await resp.text();
+        const latency = Date.now() - started;
+        const [errCode, listSupported] = mapDiscoverStatusError(resp.status);
+        serverLogger.warn(
+          'src.services.ai',
+          `ai.discover_models upstream error user=${userId} status=${resp.status} code=${errCode}`,
+        );
+        return c.json(discoverResponse({
+          success: false,
+          error_code: errCode,
+          error_message: formatUpstreamError(resp.status, body, domesticOnly),
+          latency_ms: latency,
+          list_supported: listSupported,
+        }));
+      }
+
+      let payload: unknown;
+      try {
+        payload = await resp.json();
+      } catch {
+        const latency = Date.now() - started;
+        return c.json(discoverResponse({
+          success: false,
+          error_code: 'AI_DISCOVER_UNSUPPORTED',
+          error_message: 'invalid JSON response from /models',
+          latency_ms: latency,
+          list_supported: false,
+        }));
+      }
+
+      const [rawList, rootMap] = extractRawListAndRoot(payload);
+      if (rawList === null) {
+        const latency = Date.now() - started;
+        return c.json(discoverResponse({
+          success: false,
+          error_code: 'AI_DISCOVER_UNSUPPORTED',
+          error_message: 'unsupported /models response shape',
+          latency_ms: latency,
+          list_supported: false,
+        }));
+      }
+
+      let lastRawId: string | null = null;
+      for (const item of rawList) {
+        if (typeof item === 'string' && item.trim()) {
+          lastRawId = item.trim();
+        } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const rec = item as Record<string, unknown>;
+          const rawId = firstNonEmptyAny([rec.id, rec.model, rec.model_id, rec.name]);
+          if (rawId !== null) lastRawId = String(rawId);
+        }
+        const normalized = normalizeDiscoveredModel(item, templateId, normalizedBase, domesticOnly);
+        if (normalized !== null && !discoveredById.has(normalized.id)) {
+          discoveredById.set(normalized.id, normalized);
+        }
+      }
+
+      const nextQuery = extractNextPageQuery(rootMap, lastRawId);
+      if (!nextQuery) break;
+      const cursorSig = JSON.stringify(
+        Object.keys(nextQuery).sort().map((k) => [k, nextQuery[k]]),
+      );
+      if (seenCursors.has(cursorSig)) break;
+      seenCursors.add(cursorSig);
+      queryParams = nextQuery;
+    }
+
+    const latency = Date.now() - started;
+    const models = [...discoveredById.values()].sort((a, b) => {
+      const la = a.id.toLowerCase();
+      const lb = b.id.toLowerCase();
+      return la < lb ? -1 : la > lb ? 1 : 0;
+    });
+    serverLogger.info(
+      'src.services.ai',
+      `ai.discover_models success user=${userId} count=${models.length} latency=${latency}ms`,
+    );
+    return c.json(discoverResponse({
+      success: true,
+      models,
+      latency_ms: latency,
+      list_supported: true,
+    }));
+  } catch (exc) {
+    const latency = Date.now() - started;
+    const msg = exc instanceof Error ? exc.message : String(exc);
+    if (isTimeoutLike(exc)) {
+      serverLogger.warn(
+        'src.services.ai',
+        `ai.discover_models timeout user=${userId} elapsed=${latency}ms err=${msg}`,
+      );
+      return c.json(discoverResponse({
+        success: false,
+        error_code: 'AI_DISCOVER_TIMEOUT',
+        error_message: sanitizeErrorMessage(msg, domesticOnly),
+        latency_ms: latency,
+      }));
+    }
+    if (isNetworkLike(exc)) {
+      serverLogger.warn(
+        'src.services.ai',
+        `ai.discover_models network user=${userId} elapsed=${latency}ms err=${msg}`,
+      );
+      return c.json(discoverResponse({
+        success: false,
+        error_code: 'AI_DISCOVER_NETWORK',
+        error_message: sanitizeErrorMessage(msg, domesticOnly),
+        latency_ms: latency,
+      }));
+    }
+    serverLogger.error('src.services.ai', `ai.discover_models unknown user=${userId} err=${msg}`);
+    return c.json(discoverResponse({
+      success: false,
+      error_code: 'AI_DISCOVER_UNKNOWN',
+      error_message: sanitizeErrorMessage(msg, domesticOnly),
+      latency_ms: latency,
+    }));
+  }
+});
 
 export default aiRouter;

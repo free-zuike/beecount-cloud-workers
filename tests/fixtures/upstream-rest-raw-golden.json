@@ -771,7 +771,7 @@
    "path": "/api/v1/ai/ask",
    "status": 400,
    "content_type": "application/json",
-   "body": "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"user has no ai_config (kind=text)\",\"request_id\":\"{RID}\"},\"detail\":\"user has no ai_config (kind=text)\",\"error_code\":\"AI_NO_CHAT_PROVIDER\"}",
+   "body": "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"user has no ai_config (kind=chat)\",\"request_id\":\"{RID}\"},\"detail\":\"user has no ai_config (kind=chat)\",\"error_code\":\"AI_NO_CHAT_PROVIDER\"}",
    "request_body": "{\"query\": \"如何导出账本？\", \"locale\": \"zh\"}"
   },
   {
@@ -1277,7 +1277,7 @@
    "path": "/api/v1/web-config",
    "status": 200,
    "content_type": "application/json",
-   "body": "{\"project_partnerships_enabled\":true}"
+   "body": "{\"project_partnerships_enabled\":true,\"ai_domestic_only\":false}"
   },
   {
    "name": "version",
