@@ -1009,7 +1009,7 @@ export async function applyChangeToProjection(
 
         const txUpsertStmt = db
           .prepare(
-            `INSERT OR REPLACE INTO read_tx_projection
+            `INSERT INTO read_tx_projection
              (ledger_id, sync_id, user_id, tx_type, amount, happened_at, note,
               category_sync_id, category_name, category_kind,
               account_sync_id, account_name,
@@ -1020,7 +1020,35 @@ export async function applyChangeToProjection(
               currency_code, native_amount,
               exclude_from_stats, exclude_from_budget,
               pending_attachment_gc_json, attachment_gc_after)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(ledger_id, sync_id) DO UPDATE SET
+              user_id = excluded.user_id,
+              tx_type = excluded.tx_type,
+              amount = excluded.amount,
+              happened_at = excluded.happened_at,
+              note = excluded.note,
+              category_sync_id = excluded.category_sync_id,
+              category_name = excluded.category_name,
+              category_kind = excluded.category_kind,
+              account_sync_id = excluded.account_sync_id,
+              account_name = excluded.account_name,
+              from_account_sync_id = excluded.from_account_sync_id,
+              from_account_name = excluded.from_account_name,
+              to_account_sync_id = excluded.to_account_sync_id,
+              to_account_name = excluded.to_account_name,
+              tags_csv = excluded.tags_csv,
+              tag_sync_ids_json = excluded.tag_sync_ids_json,
+              attachments_json = excluded.attachments_json,
+              tx_index = excluded.tx_index,
+              created_by_user_id = excluded.created_by_user_id,
+              last_edited_by_user_id = excluded.last_edited_by_user_id,
+              source_change_id = excluded.source_change_id,
+              currency_code = excluded.currency_code,
+              native_amount = excluded.native_amount,
+              exclude_from_stats = excluded.exclude_from_stats,
+              exclude_from_budget = excluded.exclude_from_budget,
+              pending_attachment_gc_json = excluded.pending_attachment_gc_json,
+              attachment_gc_after = excluded.attachment_gc_after`
           )
           .bind(
             ledgerId,
