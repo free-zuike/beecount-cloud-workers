@@ -3,6 +3,7 @@
 // - attach_image_id → 转正式 attachment 并返回 attachment_id
 // - issue #5:batch 路径按 tags 名字反查已有 tag 的 sync_id
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import batchWriteRouter from '../src/routes/batch_write';
@@ -278,6 +279,34 @@ describe('batch attach_image_id（移植上游 test_batch_create_with_image_atta
     expect(body.attachment_id).toBeTruthy();
     expect(store.has('ai-tmp/user-1/img-legacy')).toBe(false);
     expect(store.has(`beecount/attachments/L1/${body.attachment_id}_screenshot.jpg`)).toBe(true);
+  });
+
+  it('已有附件行但 R2 原件丢失时，AI 重新识别上传补写回原存储路径', async () => {
+    const imageBytes = new TextEncoder().encode('fakejpegbytes');
+    const sha = createHash('sha256').update(imageBytes).digest('hex');
+    sqlite.prepare(
+      "INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at) VALUES ('att-broken', 'lg1', ?, ?, 13, 'image/jpeg', 'screenshot.jpg', 'attachments/L1/att-broken_screenshot.jpg', 'transaction', '2026-05-06T00:00:00Z')"
+    ).run(USER, sha);
+    sqlite.prepare(
+      "INSERT INTO ai_image_cache (image_id, user_id, mime_type, size_bytes, r2_key, created_at) VALUES ('img-heal', ?, 'image/jpeg', 13, 'ai-tmp/user-1/img-heal', '2026-05-06T00:00:00Z')"
+    ).run(USER);
+    const { bucket: r2, store } = makeKeyedR2({ 'beecount/ai-tmp/user-1/img-heal': imageBytes });
+
+    const res = await batchCreate({
+      base_change_id: 0,
+      transactions: [
+        { tx_type: 'expense', amount: 35.0, happened_at: '2026-05-06T12:30:00Z', note: '星巴克' },
+      ],
+      auto_ai_tag: false,
+      attach_image_id: 'img-heal',
+      locale: 'zh',
+    }, r2);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.attachment_id).toBe('att-broken');
+    expect(store.has('beecount/attachments/L1/att-broken_screenshot.jpg')).toBe(true);
+    expect(store.has('beecount/ai-tmp/user-1/img-heal')).toBe(false);
+    expect(sqlite.prepare('SELECT COUNT(*) AS c FROM attachment_files').get()).toEqual({ c: 1 });
   });
 
   it('存储上传失败时不写损坏的 attachment_files 行', async () => {

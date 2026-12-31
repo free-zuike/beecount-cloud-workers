@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildRouterApp, createLedger, makeHarness, registerUser } from './mcp-harness';
+import { createHash } from 'node:crypto';
+import { buildRouterApp, createLedger, insertRow, makeHarness, registerUser } from './mcp-harness';
 import attachmentsRouter from '../src/routes/attachments';
 
 function makeDelayedR2() {
@@ -83,5 +84,50 @@ describe('POST /attachments/upload 并发同一文件', () => {
       expect(row).toBeTruthy();
       expect(r2.store.has(`beecount/${row!.storage_path}`)).toBe(true);
     }
+  });
+});
+
+describe('POST /attachments/upload 历史缺失附件自愈', () => {
+  it('已有附件行但 R2 原件丢失时，重新上传同一文件补写回原存储路径', async () => {
+    const h = makeHarness();
+    registerUser(h, 'u1', 'u1@example.com');
+    createLedger(h, 'u1', 'L1-i', 'L1', '主账本', 'CNY');
+    const app = buildRouterApp(attachmentsRouter as never, '/api/v1/attachments', h.db);
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 7, 8, 9, 0xff, 0xd9]);
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    insertRow(h.sqlite, 'attachment_files', {
+      id: 'att-broken',
+      ledger_id: 'L1-i',
+      user_id: 'u1',
+      sha256: sha,
+      size_bytes: bytes.length,
+      mime_type: 'image/jpeg',
+      file_name: 'photo.jpg',
+      storage_path: 'attachments/L1/att-broken_photo.jpg',
+      attachment_kind: 'transaction',
+      created_at: '2026-01-01T00:00:00Z',
+    });
+    const store = new Map<string, Uint8Array>();
+    const r2 = {
+      put: async (key: string, value: Uint8Array) => { store.set(key, value.slice()); return undefined as never; },
+      get: async (key: string) => {
+        const b = store.get(key);
+        return b ? { arrayBuffer: async () => b.slice().buffer } as never : null;
+      },
+      head: async (key: string) => {
+        const b = store.get(key);
+        return b ? { key, size: b.byteLength } as never : null;
+      },
+      delete: async (key: string) => { store.delete(key); return undefined as never; },
+    } as unknown as R2Bucket;
+    const env = { DB: h.db, JWT_SECRET: 'test-secret', R2: r2 } as never;
+
+    const res = await app.request('/api/v1/attachments/upload', uploadRequest('L1', bytes), env);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { file_id: string };
+    expect(body.file_id).toBe('att-broken');
+    expect(store.has('beecount/attachments/L1/att-broken_photo.jpg')).toBe(true);
+    const count = h.sqlite.prepare('SELECT COUNT(*) AS c FROM attachment_files').get() as { c: number };
+    expect(count.c).toBe(1);
   });
 });

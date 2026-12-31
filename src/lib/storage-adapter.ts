@@ -21,6 +21,30 @@ function prefixKey(key: string): string {
   return PREFIX + k;
 }
 
+/**
+ * 判断对象是否存在于 R2（head 优先，不下载内容）。
+ * 返回 null 表示无法低成本判断（未配置 R2 / R2 异常），调用方不应据此阻断流程；
+ * false 表示确定缺失，可用于修复历史“有记录无原件”的附件。
+ */
+export async function r2ObjectExists(env: { R2?: R2Bucket }, key: string): Promise<boolean | null> {
+  if (!env.R2) return null;
+  const k = key.replace(/^\//, '');
+  if (!k) return false;
+  const prefixed = prefixKey(k);
+  try {
+    if (typeof env.R2.head === 'function') {
+      if (await env.R2.head(prefixed)) return true;
+      if (k !== prefixed && await env.R2.head(k)) return true;
+      return false;
+    }
+    if (await env.R2.get(prefixed)) return true;
+    if (k !== prefixed && await env.R2.get(k)) return true;
+    return false;
+  } catch {
+    return null;
+  }
+}
+
 // 安全解析 config_summary
 function parseConfig(summary: string): Record<string, any> {
   if (!summary) return {};

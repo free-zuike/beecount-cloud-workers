@@ -11,7 +11,7 @@ import type { Context, Handler } from 'hono';
 import { serverLogger } from '../lib/logger';
 import { randomUUID } from 'crypto';
 import { createAccessToken } from '../auth';
-import { uploadToStorage } from '../lib/storage-adapter';
+import { uploadToStorage, r2ObjectExists } from '../lib/storage-adapter';
 import { REGISTERED_TOOLS, getRegisteredTool } from '../mcp/registry';
 import { ensureProductionBytesSource, attachmentBytes as fileAttachmentBytes } from '../mcp/file-tools';
 import * as readTools from '../mcp/tools/read-tools';
@@ -561,10 +561,18 @@ export async function execTool(db: D1Database, env: { JWT_SECRET: string; CLOUD_
         const mimeType = (args.mime_type as string) || guessMimeType(safeName);
         const hashBuf = await crypto.subtle.digest('SHA-256', bytes);
         const sha256Hash = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
-        const existing = await db.prepare(`SELECT id, created_at FROM attachment_files WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction'`).bind(sha256Hash, led.id).first<{ id: string; created_at: string }>();
+        const existing = await db.prepare(`SELECT id, created_at, storage_path, mime_type FROM attachment_files WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction' ORDER BY created_at ASC, id ASC LIMIT 1`).bind(sha256Hash, led.id).first<{ id: string; created_at: string; storage_path: string | null; mime_type: string | null }>();
         let now: string;
         let effectiveFileId: string;
         if (existing) {
+          if (existing.storage_path) {
+            const storagePath = existing.storage_path.replace(/^beecount\//, '');
+            const available = await r2ObjectExists(env, storagePath);
+            if (available === false) {
+              const repair = await uploadToStorage(db, env, storagePath, bytes, existing.mime_type || mimeType);
+              if (!repair.ok) throw new Error('Failed to upload attachment (no available storage)');
+            }
+          }
           now = existing.created_at;
           effectiveFileId = existing.id;
         } else {
