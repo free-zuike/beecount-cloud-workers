@@ -66,3 +66,7 @@ fallthrough = true
 [assets]
 directory = "./frontend/apps/web/dist"
 binding = "ASSETS"
+
+# Cloudflare Images binding：R2/备份远端图片缩略图变换（仅消耗 Images 免费变换额度）
+[images]
+binding = "IMAGES"

@@ -27,7 +27,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 | 指标监控 | Prometheus `/metrics` | Prometheus `/metrics` | 已对齐 |
 | 注册控制 | 环境变量 REGISTRATION_ENABLED | 环境变量 REGISTRATION_ENABLED | 已对齐 |
 | 前端部署 | 前后端分离部署 | Workers Assets 同域部署 | 一起部署到同一 Workers 域名，无需跨域配置 |
-| 图像缩略图 | Pillow 将任意常见图片缩为 ≤640 JPEG | 纯 JS 仅 PNG 缩放为 JPEG；JPEG/WebP/GIF 当前直接返回原图字节 | Workers 无 Pillow/本地磁盘；**未完全对齐**，多格式解码缩放为后续计划项 |
+| 图像缩略图 | Pillow 将任意常见图片缩为 ≤640 JPEG（quality 78） | 优先通过 Cloudflare Images binding 对 R2/备份远端原图生成 ≤640 JPEG（scale-down, quality 78）；无 binding 或额度/临时异常时 PNG 走纯 JS，JPEG/WebP/GIF 回退原图 | 常见格式已对齐；R2 图片属于 Images 外部图片，仅消耗 Free 计划 5,000 次唯一变换/月，超额返回 9422 不扣费 |
 | MCP 本地文件桥接 | `scripts/mcp_local_files.py` 在客户端读取本地 `file_path` 后上传 | MCP 服务端 `upload_attachment` 接收 `content_base64`/`file_name` | Worker 无法读取用户本机文件；上传与校验行为由测试覆盖 |
 | SPA 兜底路由 | FastAPI 末尾注册 `GET /{full_path:path}` | `upstreamRouter` + `spaMiddleware` + `ASSETS` 按相同语义处理 | 实现位置不同，行为已对齐 |
 | Schema 扩展 | 上游核心表 | 核心表列/约束对齐；保留本地扩展表、性能索引与 DB 默认值 | Workers 部署向导/设置/缓存/恢复等需要；详见 `docs/schema-parity-audit.md` |
@@ -38,7 +38,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 ### 对齐范围与已知差异
 
 - **已对齐并由 CI 门禁覆盖**：REST 原始响应差分（188 个用例，覆盖上游 150 条路由）、HTTP 协议/CORS/SPA/参数校验矩阵、OpenAPI 快照、MCP 工具目录/参数校验/传输层，以及上游 89 个测试文件的映射覆盖。
-- **尚未完全对齐（后续计划）**：图像缩略图多格式缩放（见上表）。
+- **图像缩略图**：通过 Cloudflare Images binding 对 R2/备份远端原图生成缩略图；无 `IMAGES` binding、Images 免费额度耗尽（9422）或临时异常时，PNG 回退纯 JS 缩略图，JPEG/WebP/GIF 返回原图，不影响原图读取/下载。
 - **平台架构例外（不要求逐字复刻，行为由对应测试覆盖）**：
   - 备份/恢复执行器：Worker 由 JS backup-executor 直连 S3/WebDAV/SFTP/FTP 等远端，并用 D1 快照同步恢复；无 rclone 子进程、本地文件系统与 restore 状态机。
   - SQLite 生命周期与快照：D1 为请求级无状态连接，快照通过 D1 Export API + sql.js 生成；不支持本地 WAL/busy_timeout/VACUUM INTO。
@@ -261,6 +261,11 @@ database_id = "你的数据库ID"
 [[durable_objects.bindings]]
 name = "BEECOUNT_DO"
 class_name = "BeeCountDO"
+
+# Cloudflare Images binding（缩略图）：R2/备份远端图片缩略图变换
+# Free 计划含 5,000 次唯一变换/月；超出 9422 时自动回退纯 JS PNG/原图
+[images]
+binding = "IMAGES"
 
 # R2 对象存储（可选）：无信用卡账户可注释掉以下三行，附件/头像将自动使用已有的备份远端
 # [[r2_buckets]]

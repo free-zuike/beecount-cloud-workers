@@ -25,7 +25,7 @@ import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/
 import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { sweepDuplicateAttachments } from '../lib/attachment-dedup';
 import { detectSafeImageMime } from '../lib/image-mime';
-import { pngToThumbnailJpeg } from '../lib/image-thumbnail';
+import { imagesToThumbnailJpeg, pngToThumbnailJpeg } from '../lib/image-thumbnail';
 import { httpError, validationError } from '../lib/http-error';
 import { apiValidator } from '../lib/api-validator';
 import { requireAnyScopes } from '../middleware/scope';
@@ -104,6 +104,7 @@ type Bindings = {
   DB: D1Database;
   JWT_SECRET: string;
   R2?: R2Bucket;
+  IMAGES?: ImagesBinding;
   S3_ENDPOINT?: string;
   S3_REGION?: string;
   S3_ACCESS_KEY_ID?: string;
@@ -492,17 +493,38 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
 
     // 上游用 Pillow 实际解码字节判断可预览性（与存储 mime/扩展名无关）
     const detectedMime = detectSafeImageMime(bytes);
-    if (!detectedMime) {
-        return httpError(c, 415, 'Attachment format cannot be previewed');
+    let thumbBytes: Uint8Array | null = null;
+    let thumbMime = 'image/jpeg';
+
+    if (c.env.IMAGES) {
+        try {
+            thumbBytes = await imagesToThumbnailJpeg(c.env.IMAGES, bytes);
+            thumbMime = 'image/jpeg';
+        } catch (err) {
+            const code = (err as { code?: number } | null)?.code;
+            if (code === 9412) {
+                return httpError(c, 415, 'Attachment format cannot be previewed');
+            }
+            serverLogger.warn(
+                'src.routers.attachments',
+                `[ATTACH] Images binding thumbnail failed: code=${code ?? '-'} message=${err instanceof Error ? err.message : String(err)}`,
+            );
+        }
     }
 
-    let thumbBytes: Uint8Array = bytes;
-    let thumbMime = detectedMime;
-    if (detectedMime === 'image/png') {
-        const jpeg = await pngToThumbnailJpeg(bytes);
-        if (!jpeg) return httpError(c, 415, 'Attachment format cannot be previewed');
-        thumbBytes = jpeg;
-        thumbMime = 'image/jpeg';
+    if (!thumbBytes) {
+        if (!detectedMime) {
+            return httpError(c, 415, 'Attachment format cannot be previewed');
+        }
+        if (detectedMime === 'image/png') {
+            const jpeg = await pngToThumbnailJpeg(bytes);
+            if (!jpeg) return httpError(c, 415, 'Attachment format cannot be previewed');
+            thumbBytes = jpeg;
+            thumbMime = 'image/jpeg';
+        } else {
+            thumbBytes = bytes;
+            thumbMime = detectedMime;
+        }
     }
 
     return new Response(thumbBytes.slice().buffer as ArrayBuffer, {
