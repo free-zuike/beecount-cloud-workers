@@ -23,7 +23,6 @@ import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
-import { sweepDuplicateAttachments } from '../lib/attachment-dedup';
 import { detectSafeImageMime } from '../lib/image-mime';
 import { imagesToThumbnailJpeg, pngToThumbnailJpeg } from '../lib/image-thumbnail';
 import { httpError, validationError } from '../lib/http-error';
@@ -226,9 +225,10 @@ const handleUpload = async (c: any) => {
                 mime_type: string | null; file_name: string | null; created_at: string;
             } | null;
 
-        const now = new Date().toISOString();
+        let now: string;
         let effectiveFileId: string;
         if (existing) {
+            now = existing.created_at;
             effectiveFileId = existing.id;
         } else {
             const fileId = randomUUID();
@@ -243,6 +243,9 @@ const handleUpload = async (c: any) => {
             }
             serverLogger.info('src.routers.attachments', '[ATTACHMENT] Upload ok:', storageKey);
 
+            // 上传完成后再生成 created_at，避免慢请求带着更早时间戳插入后
+            // 反过来成为“最早行”，导致另一个已完成上传的响应 id 被当成重复项。
+            now = new Date().toISOString();
             await db
                 .prepare(
                     `INSERT INTO attachment_files
@@ -252,8 +255,9 @@ const handleUpload = async (c: any) => {
                 .bind(fileId, ledger.id, userId, sha256Hash, size, mimeType, actualFileName, storageKey, now)
                 .run();
 
-            // 并发去重兜底：多个请求同时上传同一文件时（去重检查与 INSERT 之间
-            // 是竞态），统一返回最早插入的那行 id，避免同一文件出现多个 file_id。
+            // 并发上传兜底：统一返回最早插入的行 id（不在此处删除重复行/存储）。
+            // 上传响应先于客户端 sync 推送到达；此时交易尚未引用该 fileId，
+            // 若立即 sweep 会把另一个在途响应的附件删除，造成“文件缺失”。
             const canonical = await db
                 .prepare(
                     `SELECT id FROM attachment_files
@@ -264,11 +268,6 @@ const handleUpload = async (c: any) => {
                 .first() as { id: string } | null;
             effectiveFileId = canonical?.id ?? fileId;
         }
-
-        // 竞态清扫：同 (sha, ledger, kind) 只保留最早行；未被任何交易引用的
-        // 重复行连同存储对象一起删除（对齐原版 gc 语义，已引用行即使不是
-        // 最早行也保留，避免破坏交易预览）。
-        await sweepDuplicateAttachments(db, c.env, sha256Hash, ledger.id, 'transaction');
 
         // 对齐原版：附件不写 sync_changes（App 不识别 attachment 实体类型，
         // 附件信息通过交易 payload 的 attachments 字段同步）

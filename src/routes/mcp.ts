@@ -12,7 +12,6 @@ import { serverLogger } from '../lib/logger';
 import { randomUUID } from 'crypto';
 import { createAccessToken } from '../auth';
 import { uploadToStorage } from '../lib/storage-adapter';
-import { sweepDuplicateAttachments } from '../lib/attachment-dedup';
 import { REGISTERED_TOOLS, getRegisteredTool } from '../mcp/registry';
 import { ensureProductionBytesSource, attachmentBytes as fileAttachmentBytes } from '../mcp/file-tools';
 import * as readTools from '../mcp/tools/read-tools';
@@ -562,21 +561,23 @@ export async function execTool(db: D1Database, env: { JWT_SECRET: string; CLOUD_
         const mimeType = (args.mime_type as string) || guessMimeType(safeName);
         const hashBuf = await crypto.subtle.digest('SHA-256', bytes);
         const sha256Hash = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
-        const existing = await db.prepare(`SELECT id FROM attachment_files WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction'`).bind(sha256Hash, led.id).first<{ id: string }>();
-        const now = new Date().toISOString();
+        const existing = await db.prepare(`SELECT id, created_at FROM attachment_files WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction'`).bind(sha256Hash, led.id).first<{ id: string; created_at: string }>();
+        let now: string;
         let effectiveFileId: string;
         if (existing) {
+          now = existing.created_at;
           effectiveFileId = existing.id;
         } else {
           const fileId = randomUUID();
           const storageKey = `attachments/${led.external_id}/${fileId}_${safeName}`;
           const up = await uploadToStorage(db, env, storageKey, bytes, mimeType);
           if (!up.ok) throw new Error('Failed to upload attachment (no available storage)');
+          now = new Date().toISOString();
           await db.prepare(`INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'transaction', ?)`).bind(fileId, led.id, userId, sha256Hash, bytes.length, mimeType, safeName, storageKey, now).run();
           const canonical = await db.prepare(`SELECT id FROM attachment_files WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction' ORDER BY created_at ASC, id ASC LIMIT 1`).bind(sha256Hash, led.id).first<{ id: string }>();
           effectiveFileId = canonical?.id ?? fileId;
         }
-        await sweepDuplicateAttachments(db, env, sha256Hash, led.id, 'transaction');
+        // 不在上传时立即 sweep 重复附件：客户端尚未 sync 交易引用，先删会误删在途附件。
         r = { file_id: effectiveFileId, ledger_id: led.external_id, sha256: sha256Hash, size: bytes.length, mime_type: mimeType, file_name: safeName, created_at: now };
         break;
       }

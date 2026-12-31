@@ -201,9 +201,32 @@ describe('batch fills tag_sync_ids for existing tags（移植上游 test_batch_c
   });
 });
 
+function makeKeyedR2(initial: Record<string, Uint8Array> = {}) {
+  const store = new Map<string, Uint8Array>();
+  for (const [k, v] of Object.entries(initial)) store.set(k, v.slice());
+  const bucket = {
+    put: async (key: string, value: Uint8Array | ArrayBuffer | string) => {
+      const bytes = typeof value === 'string'
+        ? new TextEncoder().encode(value)
+        : value instanceof Uint8Array ? value.slice() : new Uint8Array(value);
+      store.set(key, bytes);
+      return undefined as never;
+    },
+    get: async (key: string) => {
+      const bytes = store.get(key);
+      if (!bytes) return null;
+      return { arrayBuffer: async () => bytes.slice().buffer } as never;
+    },
+    delete: async (key: string) => { store.delete(key); return undefined as never; },
+  };
+  return { bucket: bucket as unknown as R2Bucket, store };
+}
+
 describe('batch attach_image_id（移植上游 test_batch_create_with_image_attachment）', () => {
   it('consume ai_image_cache → 转正式 attachment → 返回 attachment_id', async () => {
-    // 模拟 parse-tx-image 缓存（image_id → 字节在 mock R2）
+    const imageBytes = new TextEncoder().encode('fakejpegbytes');
+    // parse-tx-image 通过 storage-adapter 写入 beecount/ 前缀；mock R2 严格按 key 读取
+    const { bucket: r2, store } = makeKeyedR2({ 'beecount/ai-tmp/user-1/img-1': imageBytes });
     sqlite.prepare(
       "INSERT INTO ai_image_cache (image_id, user_id, mime_type, size_bytes, r2_key, created_at) VALUES ('img-1', ?, 'image/jpeg', 13, 'ai-tmp/user-1/img-1', '2026-05-06T00:00:00Z')"
     ).run(USER);
@@ -216,7 +239,7 @@ describe('batch attach_image_id（移植上游 test_batch_create_with_image_atta
       auto_ai_tag: false,
       attach_image_id: 'img-1',
       locale: 'zh',
-    });
+    }, r2);
     expect(res.status).toBe(200);
     const body = await res.json() as any;
     expect(body.attachment_id).toBeTruthy();
@@ -227,8 +250,60 @@ describe('batch attach_image_id（移植上游 test_batch_create_with_image_atta
     expect(cacheLeft.c).toBe(0);
     const att = sqlite.prepare('SELECT COUNT(*) AS c FROM attachment_files WHERE id = ?').get(body.attachment_id) as { c: number };
     expect(att.c).toBe(1);
+    // 缓存对象已被删除，正式附件对象确实存在于 R2（防止“有记录无原件”）
+    expect(store.has('beecount/ai-tmp/user-1/img-1')).toBe(false);
+    expect(store.has(`beecount/attachments/L1/${body.attachment_id}_screenshot.jpg`)).toBe(true);
     // 共享附件挂到 tx 的 attachments_json
     const tx = sqlite.prepare('SELECT attachments_json FROM read_tx_projection WHERE sync_id = ?').get(body.created_sync_ids[0]) as { attachments_json: string | null };
     expect(tx.attachments_json).toContain(body.attachment_id);
+  });
+
+  it('兼容历史上无 beecount/ 前缀的缓存对象', async () => {
+    const imageBytes = new TextEncoder().encode('legacybytes');
+    const { bucket: r2, store } = makeKeyedR2({ 'ai-tmp/user-1/img-legacy': imageBytes });
+    sqlite.prepare(
+      "INSERT INTO ai_image_cache (image_id, user_id, mime_type, size_bytes, r2_key, created_at) VALUES ('img-legacy', ?, 'image/jpeg', 11, 'ai-tmp/user-1/img-legacy', '2026-05-06T00:00:00Z')"
+    ).run(USER);
+    const res = await batchCreate({
+      base_change_id: 0,
+      transactions: [
+        { tx_type: 'expense', amount: 12.0, happened_at: '2026-05-06T12:30:00Z', note: '旧缓存' },
+      ],
+      auto_ai_tag: false,
+      attach_image_id: 'img-legacy',
+      locale: 'zh',
+    }, r2);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.attachment_id).toBeTruthy();
+    expect(store.has('ai-tmp/user-1/img-legacy')).toBe(false);
+    expect(store.has(`beecount/attachments/L1/${body.attachment_id}_screenshot.jpg`)).toBe(true);
+  });
+
+  it('存储上传失败时不写损坏的 attachment_files 行', async () => {
+    sqlite.prepare(
+      "INSERT INTO ai_image_cache (image_id, user_id, mime_type, size_bytes, r2_key, created_at) VALUES ('img-fail', ?, 'image/jpeg', 13, 'ai-tmp/user-1/img-fail', '2026-05-06T00:00:00Z')"
+    ).run(USER);
+    const imageBytes = new TextEncoder().encode('fakejpegbytes');
+    const keyed = makeKeyedR2({ 'beecount/ai-tmp/user-1/img-fail': imageBytes });
+    const failingR2 = {
+      ...keyed.bucket,
+      put: async () => { throw new Error('R2 unavailable'); },
+    } as unknown as R2Bucket;
+
+    const res = await batchCreate({
+      base_change_id: 0,
+      transactions: [
+        { tx_type: 'expense', amount: 35.0, happened_at: '2026-05-06T12:30:00Z', note: '星巴克' },
+      ],
+      auto_ai_tag: false,
+      attach_image_id: 'img-fail',
+      locale: 'zh',
+    }, failingR2);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.attachment_id).toBeNull();
+    expect(sqlite.prepare('SELECT COUNT(*) AS c FROM attachment_files').get()).toEqual({ c: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS c FROM ai_image_cache WHERE image_id = 'img-fail'").get()).toEqual({ c: 0 });
   });
 });

@@ -45,6 +45,7 @@ import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydanti
 import { apiValidator } from '../lib/api-validator';
 import { parseSafeExternalHttpsUrl, readResponseBodyLimited } from '../lib/external-url';
 import { bytesToBase64 } from '../lib/base64';
+import { uploadToStorage } from '../lib/storage-adapter';
 import { buildAskMessages, buildParseTxImageMessages, buildParseTxTextMessages, type CategoryHierarchyHint } from '../services/ai/prompts';
 import { buildOwnerHierarchy, type CategoryRow } from '../lib/category-hierarchy';
 import { requireAnyScopes } from '../middleware/scope';
@@ -923,24 +924,13 @@ aiRouter.post('/parse-tx-image', async (c) => {
     }, 422);
   }
 
-  // 7. 缓存 image bytes（R2 优先，无 R2 则用 S3）
+  // 7. 缓存 image bytes（统一走 storage-adapter，保证写入与 consumeAiImageAsAttachment
+  //    读取/删除使用同一 beecount/ 前缀；R2 优先，无 R2 回退远端存储）
   const imageId = randomUUID().replace(/-/g, '');
   const r2Key = `ai-tmp/${userId}/${imageId}`;
-  if (c.env.R2) {
-    try {
-      await c.env.R2.put(r2Key, imageBytes, { httpMetadata: { contentType: mime } });
-    } catch { /* 缓存失败不阻断解析 */ }
-  } else {
-    try {
-      const { getFirstEnabledS3Config } = await import('./sys_config');
-      const { signRequest } = await import('../lib/s3');
-      const s3Config = await getFirstEnabledS3Config(db, c.env);
-      if (s3Config) {
-        const { url, headers } = await signRequest(s3Config.accessKeyId, s3Config.secretAccessKey, s3Config.region, s3Config.endpoint, s3Config.bucketName, r2Key, 'PUT', mime, imageBytes.byteLength);
-        await fetch(url, { method: 'PUT', headers: { ...headers, 'Content-Type': mime }, body: imageBytes });
-      }
-    } catch { /* 缓存失败不阻断解析 */ }
-  }
+  try {
+    await uploadToStorage(db, c.env, r2Key, imageBytes, mime);
+  } catch { /* 缓存失败不阻断解析 */ }
   await db.prepare(
     `INSERT INTO ai_image_cache (image_id, user_id, mime_type, size_bytes, r2_key, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`
