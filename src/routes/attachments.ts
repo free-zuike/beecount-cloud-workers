@@ -50,6 +50,44 @@ function stripBeecountPrefix(key: string): string {
   return key.replace(/^beecount\//, '').replace(/^attachments\/attachments\//, 'attachments/');
 }
 
+/** 候选 R2 key 顺序：优先按 storage-adapter 实际写入的 beecount/ 前缀路径，
+ * 命中后不再对每个缺失路径逐个 R2 get，避免每次下载/缩略图多打几次空请求。 */
+function attachmentR2CandidateKeys(
+  storagePath: string,
+  ledgerExternalId: string | null | undefined,
+  fileId: string,
+  fileName: string | null | undefined,
+): string[] {
+  const normalized = storagePath.replace(/^attachments\/attachments\//, 'attachments/');
+  const stripped = stripBeecountPrefix(storagePath);
+  const candidates = [
+    `beecount/${stripped}`,
+    stripped,
+    storagePath,
+    normalized,
+    `beecount/${normalized}`,
+  ];
+  if (ledgerExternalId && fileName) {
+    candidates.push(
+      `beecount/attachments/${ledgerExternalId}/${fileId}_${fileName}`,
+      `attachments/${ledgerExternalId}/${fileId}_${fileName}`,
+    );
+  }
+  if (fileName) candidates.push(`beecount/attachments/${fileId}_${fileName}`);
+  return [...new Set(candidates.filter(Boolean))];
+}
+
+function thumbnailResponse(bytes: Uint8Array, mime: string): Response {
+  return new Response(bytes.slice().buffer as ArrayBuffer, {
+    headers: {
+      'Content-Type': mime,
+      'Content-Length': String(bytes.byteLength),
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 /**
  * 对齐上游 download_attachment 权限校验（download 与 thumbnail 共用）：
  * admin / 上传者本人 / user-global 共享账本 owner / 账本可访问成员。
@@ -384,21 +422,13 @@ attachmentsRouter.get('/:id', async (c) => {
     // 先尝试 R2（附件存储在 R2 bucket）
     serverLogger.info('src.routers.attachments', '[ATTACH] R2 available:', !!c.env.R2, 'storage_path:', row.storage_path);
     if (c.env.R2) {
-        // 优先用 DB 中的 storage_path（已含 beecount/ 前缀），回退尝试其他格式
-        const normalizedPath = row.storage_path.replace(/^attachments\/attachments\//, 'attachments/');
-        // DB 路径格式: beecount/attachments/{ledgerId}/{fileId}/{fileName}
-        // R2 实际路径格式: beecount/attachments/{ledgerId}/{fileId}_{fileName}
-        const r2Key = `beecount/attachments/${row.ledger_external_id}/${row.id}_${row.file_name}`;
-        const possiblePaths = [
-            row.storage_path,                    // DB 中的完整路径 (beecount/attachments/...)
-            normalizedPath,                      // 去双重前缀
-            `beecount/${normalizedPath}`,        // 加前缀
-            r2Key,                               // R2 实际格式: {ledgerId}/{fileId}_{fileName}
-            `attachments/${row.ledger_external_id}/${row.id}_${row.file_name}`,
-            `beecount/attachments/${row.id}_${row.file_name}`,
-        ];
+        const possiblePaths = attachmentR2CandidateKeys(
+            row.storage_path,
+            row.ledger_external_id,
+            row.id,
+            row.file_name,
+        );
         for (const key of possiblePaths) {
-            if (!key) continue;
             serverLogger.info('src.routers.attachments', '[ATTACH] Trying R2 key:', key);
             const obj = await c.env.R2.get(key);
             if (obj) {
@@ -424,8 +454,9 @@ attachmentsRouter.get('/:id', async (c) => {
 });
 
 // GET /attachments/:id/thumbnail - 缩略图（对齐上游 #129 attachment_thumbnail）
-// 平台适配：上游用 Pillow 生成 640×640 JPEG 并落盘缓存；Workers 无 Pillow/本地盘，
-// 这里复用下载权限校验后直接返回原图字节（图片可预览即功能等价），非图片返回 415。
+// 平台适配：上游用 Pillow 生成 640×640 JPEG 并落盘缓存；Workers 使用 Images binding 生成，
+// 并把结果缓存到 R2（`beecount/thumbnails/v1/{fileId}_{sha256}.jpg`），避免每次重新读取
+// 原图 + 变换；无 binding 或额度/临时异常时回退纯 JS PNG / 原图。非图片返回 415。
 attachmentsRouter.get('/:id/thumbnail', async (c) => {
     const denied = requireAnyScopes(c, ['app_write', 'web_read', 'web_write'], []);
     if (denied) return denied;
@@ -435,17 +466,22 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
 
     const row = await db
         .prepare(
-            `SELECT a.id, a.mime_type, a.file_name, a.ledger_id, a.user_id
+            `SELECT a.id, a.sha256, a.mime_type, a.file_name, a.ledger_id, a.user_id,
+                    a.storage_path, l.external_id as ledger_external_id
              FROM attachment_files a
+             LEFT JOIN ledgers l ON a.ledger_id = l.id
              WHERE a.id = ?`
         )
         .bind(fileId)
         .first<{
             id: string;
+            sha256: string | null;
             mime_type: string | null;
             file_name: string | null;
             ledger_id: string | null;
             user_id: string | null;
+            storage_path: string | null;
+            ledger_external_id: string | null;
         }>();
 
     if (!row) {
@@ -455,37 +491,60 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
         return httpError(c, 403, 'Attachment access forbidden');
     }
 
-    // 复用下载路径取原图字节（R2 优先，回退备份远端）
-    // 顺序对齐上游：先查文件存在（missing → 404），再尝试解码图片（失败 → 415）。
+    const cacheKey = row.sha256
+        ? `beecount/thumbnails/v1/${row.id}_${row.sha256}.jpg`
+        : null;
+
+    // 顺序对齐上游：先确认原图存在（missing → 404），再读缩略图缓存，最后才解码/变换。
     let bytes: Uint8Array | null = null;
-    if (c.env.R2) {
-        const stored = await db.prepare('SELECT storage_path, ledger_id FROM attachment_files WHERE id = ?')
-            .bind(fileId).first<{ storage_path: string; ledger_id: string }>();
-        const ledger = stored ? await db.prepare('SELECT external_id FROM ledgers WHERE id = ?')
-            .bind(stored.ledger_id).first<{ external_id: string }>() : null;
-        if (stored && ledger) {
-            const stripped = stripBeecountPrefix(stored.storage_path);
-            const possiblePaths = [
-                stored.storage_path,
-                stored.storage_path.replace(/^beecount\//, ''),
-                stripped,
-                `beecount/attachments/${ledger.external_id}/${fileId}_${row.file_name}`,
-                `attachments/${ledger.external_id}/${fileId}_${row.file_name}`,
-            ];
-            for (const key of possiblePaths) {
-                if (!key) continue;
+    let r2OriginalKey: string | null = null;
+    if (c.env.R2 && row.storage_path) {
+        const candidateKeys = attachmentR2CandidateKeys(
+            row.storage_path,
+            row.ledger_external_id,
+            fileId,
+            row.file_name,
+        );
+        if (typeof c.env.R2.head === 'function') {
+            for (const key of candidateKeys) {
+                const head = await c.env.R2.head(key);
+                if (head) { r2OriginalKey = key; break; }
+            }
+        } else {
+            // 兼容没有 head 的旧 mock/适配层；生产 R2 一定支持 head。
+            for (const key of candidateKeys) {
                 const obj = await c.env.R2.get(key);
-                if (obj) { bytes = new Uint8Array(await obj.arrayBuffer()); break; }
+                if (obj) {
+                    r2OriginalKey = key;
+                    bytes = new Uint8Array(await obj.arrayBuffer());
+                    break;
+                }
             }
         }
-    }
-    if (!bytes) {
-        const storedPath = await db.prepare('SELECT storage_path FROM attachment_files WHERE id = ?')
-            .bind(fileId).first<{ storage_path: string }>();
-        if (storedPath?.storage_path) {
-            const data = await downloadFromStorage(db, c.env, stripBeecountPrefix(storedPath.storage_path));
-            bytes = data ?? null;
+        if (r2OriginalKey && cacheKey) {
+            try {
+                const cached = await c.env.R2.get(cacheKey);
+                if (cached) {
+                    const cachedBytes = new Uint8Array(await cached.arrayBuffer());
+                    if (cachedBytes.length > 0) {
+                        return thumbnailResponse(cachedBytes, 'image/jpeg');
+                    }
+                }
+            } catch (err) {
+                serverLogger.warn(
+                    'src.routers.attachments',
+                    `[ATTACH] Read thumbnail cache failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+            }
         }
+        if (r2OriginalKey && !bytes) {
+            const obj = await c.env.R2.get(r2OriginalKey);
+            if (obj) bytes = new Uint8Array(await obj.arrayBuffer());
+        }
+    }
+    if (!bytes && row.storage_path) {
+        const data = await downloadFromStorage(db, c.env, stripBeecountPrefix(row.storage_path));
+        bytes = data ?? null;
     }
     if (!bytes || bytes.length === 0) {
         return httpError(c, 404, 'Attachment file missing');
@@ -495,11 +554,13 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
     const detectedMime = detectSafeImageMime(bytes);
     let thumbBytes: Uint8Array | null = null;
     let thumbMime = 'image/jpeg';
+    let generatedJpeg = false;
 
     if (c.env.IMAGES) {
         try {
             thumbBytes = await imagesToThumbnailJpeg(c.env.IMAGES, bytes);
             thumbMime = 'image/jpeg';
+            generatedJpeg = true;
         } catch (err) {
             const code = (err as { code?: number } | null)?.code;
             if (code === 9412) {
@@ -521,18 +582,25 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
             if (!jpeg) return httpError(c, 415, 'Attachment format cannot be previewed');
             thumbBytes = jpeg;
             thumbMime = 'image/jpeg';
+            generatedJpeg = true;
         } else {
             thumbBytes = bytes;
             thumbMime = detectedMime;
         }
     }
 
-    return new Response(thumbBytes.slice().buffer as ArrayBuffer, {
-        headers: {
-            'Content-Type': thumbMime,
-            'Cache-Control': 'private, no-store',
-        },
-    });
+    if (generatedJpeg && cacheKey && r2OriginalKey && c.env.R2) {
+        try {
+            await c.env.R2.put(cacheKey, thumbBytes, { httpMetadata: { contentType: 'image/jpeg' } });
+        } catch (err) {
+            serverLogger.warn(
+                'src.routers.attachments',
+                `[ATTACH] Write thumbnail cache failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+        }
+    }
+
+    return thumbnailResponse(thumbBytes, thumbMime);
 });
 
 // DELETE /attachments/:id - 删除附件

@@ -205,6 +205,15 @@ export function makeMockR2(): R2Bucket {
         httpMetadata: e.httpMetadata,
       } as unknown as R2Object;
     },
+    head: async (key: string) => {
+      const e = store.get(key);
+      if (!e) return null;
+      return {
+        key,
+        size: e.body.byteLength,
+        httpMetadata: e.httpMetadata,
+      } as unknown as R2Object;
+    },
     delete: async (key: string) => { store.delete(key); },
   } as unknown as R2Bucket;
 }

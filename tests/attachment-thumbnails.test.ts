@@ -27,9 +27,11 @@ function makeMockImages(options: {
     transform?: Record<string, unknown>;
     output?: Record<string, unknown>;
   } = {};
+  const counts = { input: 0 };
 
   const binding = {
     input(stream: ReadableStream<Uint8Array>) {
+      counts.input += 1;
       const transformer = {
         transform(transform: Record<string, unknown>) {
           captured.transform = transform;
@@ -79,7 +81,7 @@ function makeMockImages(options: {
     hosted: {},
   } as unknown as ImagesBinding;
 
-  return { binding, captured };
+  return { binding, captured, counts };
 }
 
 async function setupAttachment(
@@ -110,7 +112,7 @@ async function setupAttachment(
     created_at: '2026-01-01T00:00:00Z',
   });
   const r2 = makeMockR2();
-  await r2.put(storagePath, bytes);
+  await r2.put(`beecount/${storagePath}`, bytes);
   const app = buildRouterApp(attachmentsRouter as never, '/api/v1/attachments', h.db);
   const env: Record<string, unknown> = {
     DB: h.db,
@@ -119,29 +121,45 @@ async function setupAttachment(
   };
   if (options.withImages && options.images) env.IMAGES = options.images;
 
-  const response = await app.request(
+  const requestThumbnail = () => app.request(
     `/api/v1/attachments/${fileId}/thumbnail`,
     { method: 'GET', headers: { 'X-Test-User': 'u1' } },
     env as never,
   );
-  return { response, h, r2 };
+  const response = await requestThumbnail();
+  return { response, requestThumbnail, h, r2 };
 }
 
 describe('GET /attachments/:id/thumbnail', () => {
-  it('使用 Cloudflare Images binding 将 R2 原图生成 640px JPEG 缩略图', async () => {
+  it('使用 Cloudflare Images binding 将 R2 原图生成 640px JPEG 缩略图并缓存', async () => {
     const mock = makeMockImages();
-    const { response } = await setupAttachment(JPEG_INPUT, {
+    const { response, requestThumbnail, r2 } = await setupAttachment(JPEG_INPUT, {
       withImages: true,
       images: mock.binding,
     });
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toBe('image/jpeg');
-    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable');
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(FAKE_THUMB);
     expect(mock.captured.input).toEqual(JPEG_INPUT);
     expect(mock.captured.transform).toEqual({ width: 640, height: 640, fit: 'scale-down' });
     expect(mock.captured.output).toEqual({ format: 'image/jpeg', quality: 78 });
+    expect(mock.counts.input).toBe(1);
+
+    // 第二次请求命中 R2 缩略图缓存：不再调用 Images binding / 不再读取原图
+    const second = await requestThumbnail();
+    expect(second.status).toBe(200);
+    expect(second.headers.get('Content-Type')).toBe('image/jpeg');
+    expect(new Uint8Array(await second.arrayBuffer())).toEqual(FAKE_THUMB);
+    expect(mock.counts.input).toBe(1);
+
+    // 原图被删除后即使存在缓存也不能绕过 404（对齐上游先查原件的顺序）
+    const storagePath = 'attachments/L1/att-1_receipt.jpg';
+    await r2.delete(storagePath);
+    await r2.delete(`beecount/${storagePath}`);
+    const missing = await requestThumbnail();
+    expect(missing.status).toBe(404);
   });
 
   it('Images binding 遇到非图片错误 9412 返回 415', async () => {
