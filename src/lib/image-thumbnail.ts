@@ -375,3 +375,52 @@ export async function pngToThumbnailJpeg(bytes: Uint8Array, maxDim = 640): Promi
   const resized = resizeNearest(decoded, maxDim);
   return encodeJpeg(resized);
 }
+
+function bytesToReadableStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  const copy = bytes.slice();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(copy);
+      controller.close();
+    },
+  });
+}
+
+async function readStreamBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Cloudflare Images binding 生成缩略 JPEG：
+ * - fit: scale-down + 640×640 对齐 Pillow `Image.thumbnail((640, 640))`（不放大小图、最长边 ≤640）
+ * - 输出 JPEG quality=78 对齐上游 `image.save(..., format="JPEG", quality=78, optimize=True)`
+ * - 输入图片字节直接来自 R2/备份远端，不经过 Cloudflare Images 存储，只消耗 Images 变换额度。
+ */
+export async function imagesToThumbnailJpeg(
+  images: ImagesBinding,
+  bytes: Uint8Array,
+  maxDim = 640,
+): Promise<Uint8Array> {
+  const result = await images
+    .input(bytesToReadableStream(bytes))
+    .transform({ width: maxDim, height: maxDim, fit: 'scale-down' })
+    .output({ format: 'image/jpeg', quality: 78 });
+  return readStreamBytes(result.image());
+}
