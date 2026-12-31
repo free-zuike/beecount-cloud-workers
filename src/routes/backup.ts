@@ -9,6 +9,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { httpError, httpErrorPayload } from '../lib/http-error';
 import { getRequestId } from '../lib/request-id';
+import { deleteFromStorage } from '../lib/storage-adapter';
 
 type Bindings = {
   DB: D1Database;
@@ -160,6 +161,13 @@ backupRouter.delete('/clear-data', async (c) => {
 
     serverLogger.info('src.routers.admin', '[BACKUP] Found', accounts.results.length, 'accounts to preserve');
 
+    // 删账本会按外键级联删掉带 ledger_id 的 attachment_files 行，
+    // 远端对象的 storage_path 必须在删账本之前取出，否则 R2 blob 会变成任何清理器都找不到的孤儿
+    const attachmentFiles = await db
+      .prepare('SELECT id, storage_path FROM attachment_files WHERE user_id = ?')
+      .bind(userId)
+      .all<{ id: string; storage_path: string | null }>();
+
     // 2. 删除所有账本（会通过外键级联删除大部分数据）
     const ledgers = await db
       .prepare('SELECT id FROM ledgers WHERE user_id = ?')
@@ -189,11 +197,18 @@ backupRouter.delete('/clear-data', async (c) => {
     await db.prepare('DELETE FROM user_tag_projection WHERE user_id = ?').bind(userId).run();
     await db.prepare('DELETE FROM read_budget_projection WHERE user_id = ?').bind(userId).run();
 
-    // 5. 清理附件文件（按 user_id 或 ledger_id）
+    // 5. 清理剩余附件行（账本级联后剩下的是无 ledger_id 的行，如分类图标），
+    //    再 best-effort 删远端对象（与账本删除 write.ts 同款顺序）
     await db
       .prepare('DELETE FROM attachment_files WHERE user_id = ?')
       .bind(userId)
       .run();
+    for (const att of attachmentFiles.results ?? []) {
+      if (!att.storage_path) continue;
+      try {
+        await deleteFromStorage(db, { R2: c.env.R2 }, att.storage_path.replace(/^beecount\//, ''));
+      } catch { /* best-effort */ }
+    }
 
     serverLogger.info('src.routers.admin', '[BACKUP] Cleared projections and attachments');
 

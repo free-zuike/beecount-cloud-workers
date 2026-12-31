@@ -3,7 +3,7 @@
  * 每次变更下方 DDL（新建表/加列/索引/迁移）时必须递增，
  * 否则已初始化的库不会重放 DDL。
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 // 迁移失败后的重试退避：避免每次冷启动重跑全量 DDL + 数据复制，
 // 把 D1 免费版每日 10 万行写入配额瞬间烧光（曾经 1 小时烧穿）。
 const MIGRATION_RETRY_BACKOFF_MS = 30 * 60 * 1000;
@@ -1090,6 +1090,18 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
            created_at
          )
          WHERE cron_effective_at IS NULL`
+      ).run();
+    } catch { /* 表结构异常时跳过数据修复，不影响初始化主流程 */ }
+
+    // v13：统一 read_tx_projection.happened_at 为固定 3 位毫秒 UTC Z 文本，
+    // 避免 App（.000Z）与 Web（+00:00 / 无小数）混存导致排序和日期边界比较错乱。
+    try {
+      await db.prepare(
+        `UPDATE read_tx_projection
+         SET happened_at = strftime('%Y-%m-%dT%H:%M:%fZ', happened_at)
+         WHERE happened_at IS NOT NULL
+           AND strftime('%Y-%m-%dT%H:%M:%fZ', happened_at) IS NOT NULL
+           AND happened_at NOT GLOB '????-??-??T??:??:??.???Z'`
       ).run();
     } catch { /* 表结构异常时跳过数据修复，不影响初始化主流程 */ }
 

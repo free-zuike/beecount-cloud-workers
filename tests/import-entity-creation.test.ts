@@ -206,12 +206,12 @@ describe('导入 execute 自动创建缺失实体', () => {
     ).all(LEDGER_ID) as Array<Record<string, any>>;
     expect(txRows).toHaveLength(2);
     expect(txRows[0]).toMatchObject({
-      note: '发薪', tx_type: 'income', amount: 8000, happened_at: '2026-05-05T18:00:00+00:00',
+      note: '发薪', tx_type: 'income', amount: 8000, happened_at: '2026-05-05T18:00:00.000Z',
       category_sync_id: byCatName.get('工资')?.sync_id, category_name: '工资', category_kind: 'income',
       account_sync_id: byAccName.get('招商银行')?.sync_id, account_name: '招商银行',
     });
     expect(txRows[1]).toMatchObject({
-      note: '午饭', tx_type: 'expense', amount: 35, happened_at: '2026-05-01T12:30:00+00:00',
+      note: '午饭', tx_type: 'expense', amount: 35, happened_at: '2026-05-01T12:30:00.000Z',
       category_sync_id: byCatName.get('餐饮')?.sync_id, category_name: '餐饮', category_kind: 'expense',
       account_sync_id: byAccName.get('微信')?.sync_id, account_name: '微信',
     });

@@ -678,10 +678,10 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
           conflictAuditStmts.push(
             db.prepare(
               `INSERT INTO audit_logs (user_id, ledger_id, action, metadata_json)
-               VALUES (?, ?, 'sync_push', ?)`
+               VALUES (?, ?, 'sync_conflict', ?)`
             ).bind(
               userId, isUserGlobal ? null : (ledgerRowId ?? null),
-              safeJsonStringify({ entityType: 'sync_conflict', entityId: null, details: auditDetails, level: 'INFO', logger: null }),
+              safeJsonStringify(auditDetails),
             ),
           );
           itemReceipts[changeIdx].status = 'conflict';

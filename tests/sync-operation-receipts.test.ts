@@ -219,3 +219,21 @@ describe('操作回执（移植上游 test_operation_receipts_*）', () => {
     expect(body.accepted).toBe(1);
   });
 });
+
+describe('冲突审计日志（对齐上游 audit_logs action=sync_conflict）', () => {
+  it('LWW 冲突写 action=sync_conflict，metadata 为原始冲突字段', async () => {
+    await send(event('newer', 10, NOW));
+    const stale = await send(event('older', 5, new Date(NOW.getTime() - 1000)));
+    expect(stale.results[0].reason).toBe('lww_rejected_older_change');
+
+    const rows = sqlite.prepare("SELECT action, metadata_json FROM audit_logs WHERE action = 'sync_conflict'").all() as Array<{ action: string; metadata_json: string }>;
+    expect(rows).toHaveLength(1);
+    const meta = JSON.parse(rows[0].metadata_json) as Record<string, unknown>;
+    expect(meta.reason).toBe('lww_rejected_older_change');
+    expect(meta.entityType).toBe('transaction');
+    expect(meta.entitySyncId).toBe('T');
+    expect(meta.incomingUpdatedAt).toBe(new Date(NOW.getTime() - 1000).toISOString());
+    expect(meta.existingUpdatedAt).toBe(NOW.toISOString());
+    expect(meta).not.toHaveProperty('details');
+  });
+});

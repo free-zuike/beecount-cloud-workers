@@ -34,6 +34,8 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 | 部署 / 发布策略 | Docker 镜像仅在版本 tag 发布 | `main` 推送部署独立 Preview 环境；版本 tag 才生产部署 | 本移植版新增，Preview 与生产使用独立 Worker/D1/R2/DO/Workflow，详见下文 |
 | 上游同步门禁 | 无内置差分门禁 | `Upstream parity check` + `Upstream unreleased validation` | 自动对齐上游 PR/tag；未发布提交只读校验，不自动合并、不触发生产部署 |
 | 时间字段序列化 | SQLite 场景为 naive UTC，PostgreSQL 保留时区 | 对外时间字段统一返回带 `Z` 的 UTC ISO | 避免 Web/App 在 UTC+8 等本地时区解析出现 8 小时偏差 |
+| `happened_at` 存储格式 | SQLAlchemy DateTime 列（naive UTC） | `read_tx_projection.happened_at` 统一为固定 3 位毫秒 UTC `Z` 文本，schema v13 一次性归一化历史行 | 历史上 App 推送（`.000Z`）、Web 写入（`+00:00`）、导入（无小数）多格式混存，按文本比较的排序与日期边界会错乱 |
+| 交易列表并列排序 | `ORDER BY happened_at DESC, tx_index DESC`，并列顺序随查询计划而定（多账本 `IN` 走临时排序时不固定） | 末尾补 `rowid ASC` 作为并列 tie-break | 单账本仍走 `ix_read_tx_ledger_time` 索引扫描，输出与原版一致；多账本「全部账本」视图并列顺序固定为写入顺序，与 App 一致 |
 
 ### 对齐范围与已知差异
 

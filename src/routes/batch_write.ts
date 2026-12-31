@@ -28,7 +28,7 @@ import { idempotencyMiddleware } from '../lib/idempotency';
 import { httpError, httpErrorPayload, validationError } from '../lib/http-error';
 import { apiValidator } from '../lib/api-validator';
 import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
-import { toPydanticUtcIso } from '../lib/datetime';
+import { toPydanticUtcIso, toStorageUtcIso } from '../lib/datetime';
 import { getRequestId } from '../lib/request-id';
 
 // ===========================
@@ -635,6 +635,7 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
     const tagIdsJson = Array.isArray(item.tagIds) && item.tagIds.length ? safeJsonStringify(item.tagIds) : null;
     const attachmentsJson = Array.isArray(item.attachments) && item.attachments.length
       ? safeJsonStringify(item.attachments) : null;
+    const happenedAtStored = toStorageUtcIso(item.happenedAt) ?? item.happenedAt;
 
     const batchResults = await db.batch([
       db.prepare(`INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_user_id, updated_by_device_id, scope)
@@ -652,7 +653,7 @@ async function runBatchCreate(c: any, ledgerExternalId: string): Promise<Respons
            currency_code, native_amount)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT last_insert_rowid()),
           ?, ?, ?, ?, ?, ?)`)
-        .bind(ledger.id, txSyncId, ledgerUserId, txType, item.amount, item.happenedAt,
+        .bind(ledger.id, txSyncId, ledgerUserId, txType, item.amount, happenedAtStored,
           item.note ?? null,
           item.categoryId ?? null, item.categoryName ?? null, item.categoryKind ?? null,
           accountSyncId, item.accountName ?? null,

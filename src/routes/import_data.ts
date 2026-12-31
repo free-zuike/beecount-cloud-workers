@@ -40,7 +40,7 @@ import { httpError, httpErrorPayload, validationError } from '../lib/http-error'
 import { formFileValue, formIntValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { pydanticJsonValidator } from '../lib/api-validator';
 import { allowAppRwScopes, requireAnyScopes } from '../middleware/scope';
-import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { toPydanticUtcIso, toPythonUtcIso, toStorageUtcIso } from '../lib/datetime';
 import { getRequestId } from '../lib/request-id';
 
 function nowUtc(): string { return new Date().toISOString(); }
@@ -1108,6 +1108,7 @@ importRouter.post('/:token/execute', async (c) => {
               const syncId = newSyncId('tx');
               const payload = buildTxPayload(tx, syncId, autoTagNames, categoryId, actorUserId);
               const happenedAt = tx.happenedAt || serverNow;
+              const happenedAtStored = toStorageUtcIso(happenedAt) ?? happenedAt;
               const mergedTags = mergeImportTags(tx, autoTagNames);
               const tagsCsv = mergedTags.length ? mergedTags.join(',') : null;
               // 与原版 transaction_normalization 对齐：按交易类型清空无效账户列
@@ -1179,7 +1180,7 @@ importRouter.post('/:token/execute', async (c) => {
                     native_amount = excluded.native_amount`
                 ).bind(
                   ledger.id, syncId, ledger.user_id,
-                  tx.txType, tx.amount, happenedAt,
+                  tx.txType, tx.amount, happenedAtStored,
                   tx.note ?? null,
                   categoryId, tx.categoryName ?? null, tx.categoryKind ?? (tx.txType !== 'transfer' ? tx.txType : null),
                   txAccountCols.account_sync_id, txAccountCols.account_name,

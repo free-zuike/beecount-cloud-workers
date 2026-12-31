@@ -25,7 +25,7 @@ import { serverLogger } from '../lib/logger';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
 import { hashRequest } from '../lib/idempotency';
 import { TX_PROJECTION_COLS, type TxProjectionRow } from '../lib/tx-upsert-payload';
-import { toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { toPydanticUtcIso, toPythonUtcIso, toStorageUtcIso } from '../lib/datetime';
 
 // ===========================
 // 辅助
@@ -631,7 +631,7 @@ moveRouter.post(
             userId,
             row.tx_type,
             row.amount,
-            row.happened_at,
+            toStorageUtcIso(row.happened_at) ?? row.happened_at,
             row.note,
             row.category_sync_id,
             row.category_name,

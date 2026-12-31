@@ -130,7 +130,7 @@ describe('sync push D1 调用预算（免费档 50 次/请求）', () => {
       'SELECT amount, note, happened_at FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?',
     ).get('lg-i', 'tx_dup') as { amount: number; note: string | null; happened_at: string };
     // 第二次是 partial：金额更新，备注/时间沿用第一次的结果
-    expect(row).toEqual({ amount: 20, note: 'keep-me', happened_at: '2026-09-01T00:00:00Z' });
+    expect(row).toEqual({ amount: 20, note: 'keep-me', happened_at: '2026-09-01T00:00:00.000Z' });
   });
 
   it('100 笔仅带账户名/标签 UUID 的交易：批量解析仍 ≤ 50 次且结果正确', async () => {
