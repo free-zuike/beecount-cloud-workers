@@ -21,7 +21,7 @@ import { newSyncId } from '../lib/sync-id';
 import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
+import { uploadToStorage, downloadFromStorage, deleteFromStorage, r2ObjectExists } from '../lib/storage-adapter';
 import { randomUUID } from 'crypto';
 import { insertAuditRecord } from '../lib/audit';
 import { idempotencyMiddleware } from '../lib/idempotency';
@@ -290,18 +290,36 @@ async function consumeAiImageAsAttachment(
   const hashBuf = await crypto.subtle.digest('SHA-256', imageBytes.slice().buffer);
   const sha256 = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
   const existing = await db
-    .prepare("SELECT id FROM attachment_files WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction'")
+    .prepare(
+      `SELECT id, storage_path, file_name, mime_type, size_bytes FROM attachment_files
+       WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction'
+       ORDER BY created_at ASC, id ASC LIMIT 1`
+    )
     .bind(sha256, ledger.id)
-    .first<{ id: string }>();
+    .first<{ id: string; storage_path: string | null; file_name: string | null; mime_type: string | null; size_bytes: number }>();
   if (existing) {
-    // 去重命中：删缓存行后返回已有附件
+    // 去重命中：若历史记录对应的 R2 原件丢失，用本次图片字节补写回原路径
+    if (existing.storage_path) {
+      const storagePath = existing.storage_path.replace(/^beecount\//, '');
+      const available = await r2ObjectExists(env, storagePath);
+      if (available === false) {
+        const repair = await uploadToStorage(
+          db, env, storagePath, imageBytes, existing.mime_type || cacheRow!.mime_type || 'image/jpeg',
+        );
+        if (!repair.ok) {
+          await db.prepare('DELETE FROM ai_image_cache WHERE image_id = ?').bind(attachImageId).run().catch(() => {});
+          serverLogger.error('src.routes.batch_write', '[BATCH] AI attachment repair upload failed: no available storage', { storagePath });
+          return null;
+        }
+      }
+    }
     await db.prepare('DELETE FROM ai_image_cache WHERE image_id = ?').bind(attachImageId).run().catch(() => {});
     return {
       cloudFileId: existing.id,
-      fileName: 'screenshot.jpg',
-      mimeType: cacheRow!.mime_type || 'image/jpeg',
+      fileName: existing.file_name || 'screenshot.jpg',
+      mimeType: existing.mime_type || cacheRow!.mime_type || 'image/jpeg',
       sha256,
-      sizeBytes: cacheRow!.size_bytes,
+      sizeBytes: existing.size_bytes ?? cacheRow!.size_bytes,
     };
   }
   const fileId = randomUUID();

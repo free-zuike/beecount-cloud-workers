@@ -21,7 +21,7 @@ import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
+import { uploadToStorage, downloadFromStorage, deleteFromStorage, r2ObjectExists } from '../lib/storage-adapter';
 import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { detectSafeImageMime } from '../lib/image-mime';
 import { imagesToThumbnailJpeg, pngToThumbnailJpeg } from '../lib/image-thumbnail';
@@ -215,19 +215,38 @@ const handleUpload = async (c: any) => {
 
         const existing = await db
             .prepare(
-                `SELECT id, sha256, size_bytes, mime_type, file_name, created_at
+                `SELECT id, sha256, size_bytes, mime_type, file_name, storage_path, created_at
                  FROM attachment_files
-                 WHERE sha256 = ? AND ledger_id = ?`
+                 WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = 'transaction'
+                 ORDER BY created_at ASC, id ASC LIMIT 1`
             )
             .bind(sha256Hash, ledger.id)
             .first() as {
                 id: string; sha256: string; size_bytes: number;
-                mime_type: string | null; file_name: string | null; created_at: string;
+                mime_type: string | null; file_name: string | null;
+                storage_path: string | null; created_at: string;
             } | null;
 
         let now: string;
         let effectiveFileId: string;
         if (existing) {
+            // 历史坏数据修复：记录还在但 R2 原件已丢失时，重新上传同一文件
+            // 不能只返回旧 id（否则永远缺失），把字节补写回原存储路径。
+            if (existing.storage_path) {
+                const storagePath = stripBeecountPrefix(existing.storage_path);
+                const available = await r2ObjectExists(c.env, storagePath);
+                if (available === false) {
+                    const repair = await uploadToStorage(
+                        db, c.env, storagePath, new Uint8Array(fileBuffer),
+                        existing.mime_type || mimeType,
+                    );
+                    if (!repair.ok) {
+                        serverLogger.error('src.routers.attachments', '[ATTACHMENT] Repair upload failed: no available storage', { storagePath });
+                        return httpError(c, 503, 'Failed to upload attachment (no available storage)');
+                    }
+                    serverLogger.info('src.routers.attachments', '[ATTACHMENT] Repaired missing attachment object:', storagePath);
+                }
+            }
             now = existing.created_at;
             effectiveFileId = existing.id;
         } else {
