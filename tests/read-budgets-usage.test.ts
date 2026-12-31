@@ -94,16 +94,16 @@ describe('read/ledgers/:id/budgets/usage(对齐原版 dedup + abs)', () => {
   it('负数用量取 abs(原版 used=abs(used));total 预算汇总全部 expense', async () => {
     const { sqlite, db } = createRealDb();
     sqlite.exec(TABLES);
-    // 预算用量周期由 read.ts 按本地 new Date() + month_start_day(默认 1) 计算，
-    // 为避免"硬编码某月、跨月即挂"的脆弱性，这里按相同口径动态生成周期内的日期。
+    // 预算用量周期由 read.ts 在未传 time_zone 时按 UTC + month_start_day(默认 1) 计算，
+    // 为避免"硬编码某月、跨月即挂"的脆弱性，这里按相同口径(UTC)动态生成周期内的日期。
     const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth();
+    const y = now.getUTCFullYear();
+    const m = now.getUTCMonth();
     const pad = (n: number) => String(n).padStart(2, '0');
-    const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const inMonth1 = `${fmt(new Date(y, m, 5))}T00:00:00Z`; // 当月内
-    const inMonth2 = `${fmt(new Date(y, m, 6))}T00:00:00Z`; // 当月内(负数)
-    const prevMonthLast = `${fmt(new Date(y, m, 0))}T00:00:00Z`; // 上月最后一天,应在周期外
+    const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const inMonth1 = `${fmt(Date.UTC(y, m, 5))}T00:00:00Z`; // 当月内
+    const inMonth2 = `${fmt(Date.UTC(y, m, 6))}T00:00:00Z`; // 当月内(负数)
+    const prevMonthLast = `${fmt(Date.UTC(y, m, 0))}T00:00:00Z`; // 上月最后一天,应在周期外
     sqlite.exec(`
       INSERT INTO users (id, email, password_hash, is_enabled) VALUES ('u1', 'abs@x.com', 'x', 1);
       INSERT INTO ledgers (id, external_id, user_id, name) VALUES ('lg1', 'lg1', 'u1', '账本');

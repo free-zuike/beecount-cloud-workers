@@ -55,10 +55,11 @@ function insertCategory(syncId: string, name: string, parentSyncId: string | nul
 }
 
 function currentPeriod() {
-  // 本地实现用本地时区计算当月周期(start_day=1 → 本月 1 日到下月 1 日),测试按同口径造数
+  // usage 未传 time_zone 时按 UTC 计算当月周期(start_day=1 → 本月 1 日到下月 1 日),
+  // 测试按同口径用 UTC 造数(用本地月份会在每月 1 号本地/UTC 跨月窗口内假失败)
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-01`;
 }
 
 function insertTx(syncId: string, amount: number, categorySyncId: string | null, opts: { excludeBudget?: boolean; excludeStats?: boolean } = {}) {

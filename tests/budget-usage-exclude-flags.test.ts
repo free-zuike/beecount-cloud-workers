@@ -57,9 +57,10 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 function currentPeriod(): string {
+  // usage 未传 time_zone 时按 UTC 计算周期,测试按同口径用 UTC 造数
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-01`;
 }
 
 describe('预算用量 exclude_from_budget 过滤(移植上游 test_budget_usage_exclude_flags.py)', () => {

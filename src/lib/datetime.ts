@@ -83,6 +83,26 @@ export function toPydanticUtcIso(value: string | number | Date | null | undefine
   return formatUtcParts(d, micros, 'Z');
 }
 
+/** 统一写入投影表 happened_at 的存储格式：固定 3 位毫秒 + Z（与 JS toISOString / App 一致）。
+ * 固定宽度保证 SQLite 文本字典序 == 时间顺序，避免 `.000Z` / `+00:00` /
+ * 无小数格式混存导致排序和日期边界比较出错。 */
+export function toStorageUtcIso(value: string | number | Date | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  let date: Date | null = null;
+  let ms = 0;
+  if (typeof value === 'string') {
+    const parts = parseIsoParts(value);
+    if (parts) { date = parts.date; ms = Math.floor(parts.micros / 1000); }
+  }
+  if (!date) {
+    date = parseUtc(value);
+    if (!date) return null;
+    ms = date.getUTCMilliseconds();
+  }
+  const base = formatUtcParts(date, 0, '');
+  return `${base}.${String(ms).padStart(3, '0')}Z`;
+}
+
 /** Python datetime.isoformat() 风格 UTC（`_utc_iso` 显式序列化器用，带 +00:00）。 */
 export function toPythonUtcIso(value: string | number | Date | null | undefined): string | null | undefined {
   if (value === null) return null;

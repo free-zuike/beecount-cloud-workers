@@ -25,7 +25,7 @@
  *
  * @module routes/write
  */
-import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso } from '../lib/datetime';
+import { isValidPydanticDatetimeString, toPydanticUtcIso, toPythonUtcIso, toStorageUtcIso } from '../lib/datetime';
 import { pydanticDatetimeSchema } from '../lib/pydantic-validation';
 
 import { Hono } from 'hono';
@@ -1365,6 +1365,7 @@ writeRouter.post('/ledgers/:ledgerId/transactions', apiValidator('json', WriteTr
   const attachmentsJson = Array.isArray(item.attachments) && item.attachments.length ? safeJsonStringify(item.attachments) : null;
   const payload = fullTxChange(item);
   const happenedAt = item.happenedAt;
+  const happenedAtStored = toStorageUtcIso(happenedAt) ?? happenedAt;
 
   const batchResults = await db.batch([
     db.prepare(
@@ -1389,7 +1390,7 @@ writeRouter.post('/ledgers/:ledgerId/transactions', apiValidator('json', WriteTr
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT last_insert_rowid()),
        ?, ?, ?, ?, ?, ?)`
     ).bind(
-      ledger.id, syncId, ledger.user_id ?? userId, txType, item.amount, happenedAt,
+      ledger.id, syncId, ledger.user_id ?? userId, txType, item.amount, happenedAtStored,
       item.note ?? null, item.categoryId ?? null, item.categoryName ?? null, item.categoryKind ?? null,
       accountSyncId, item.accountName ?? null,
       fromAccountSyncId, item.fromAccountName ?? null,
@@ -1998,6 +1999,7 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', apiValidator('json', Wr
   const tagIdsJson = Array.isArray(item.tagIds) && item.tagIds.length ? safeJsonStringify(item.tagIds) : null;
   const attachmentsJson = Array.isArray(item.attachments) && item.attachments.length
     ? safeJsonStringify(item.attachments) : null;
+  const happenedAtStored = toStorageUtcIso(item.happenedAt) ?? item.happenedAt;
   const txIndex = row.tx_index ?? 0;
 
   const batchResults = await db.batch([
@@ -2023,7 +2025,7 @@ writeRouter.patch('/ledgers/:ledgerId/transactions/:id', apiValidator('json', Wr
        source_change_id = (SELECT last_insert_rowid())
        WHERE ledger_id = ? AND sync_id = ?`
     ).bind(
-      item.type, item.amount, item.happenedAt, item.note ?? null,
+      item.type, item.amount, happenedAtStored, item.note ?? null,
       item.categoryId ?? null, item.categoryName ?? null, item.categoryKind ?? null,
       item.accountId ?? null, item.accountName ?? null,
       item.fromAccountId ?? null, item.fromAccountName ?? null,

@@ -35,7 +35,7 @@ import {
 import { z } from 'zod';
 import { httpError, validationError } from '../lib/http-error';
 import { roundCurrencyAmount } from '../lib/money';
-import { isValidPydanticDatetimeString, toPydanticUtcIso } from '../lib/datetime';
+import { isValidPydanticDatetimeString, toPydanticUtcIso, toStorageUtcIso } from '../lib/datetime';
 import { pydanticDatetimeError } from '../lib/pydantic-validation';
 import { queryBool, queryDateTime, queryFloat, queryInt } from '../lib/pydantic-query';
 import {
@@ -559,8 +559,8 @@ async function ensureTxProjectionSynced(db: D1Database, userId: string): Promise
     const changes = await db
       .prepare(
         `SELECT change_id, entity_type, entity_sync_id, action, payload_json, user_id, updated_at, updated_by_user_id
-         FROM sync_changes 
-         WHERE (ledger_id = ? OR ledger_id = ?) AND entity_type = 'transaction' AND action != 'delete'
+         FROM sync_changes
+         WHERE (ledger_id = ? OR ledger_id = ?) AND entity_type = 'transaction'
          ORDER BY change_id ASC`
       )
       .bind(ledger.id, ledger.external_id)
@@ -577,6 +577,15 @@ async function ensureTxProjectionSynced(db: D1Database, userId: string): Promise
     
     for (const change of changes.results) {
       try {
+        if (change.action === 'delete') {
+          // 必须按事件顺序重放 delete，否则 Web 删除最后一笔交易后（旧 upsert
+          // 未压缩）下一次空投影重建会把已删交易复活。
+          await db
+            .prepare('DELETE FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?')
+            .bind(ledger.id, change.entity_sync_id)
+            .run();
+          continue;
+        }
         const payload = JSON.parse(change.payload_json);
 
         // 与原版 transaction_normalization 对齐：重建投影同口径清空无效账户列
@@ -638,7 +647,8 @@ async function ensureTxProjectionSynced(db: D1Database, userId: string): Promise
             change.user_id,
             payload.tx_type || 'expense',
             payload.amount || 0,
-            payload.happened_at || payload.happenedAt || change.updated_at,
+            toStorageUtcIso(payload.happened_at || payload.happenedAt || change.updated_at)
+              ?? (payload.happened_at || payload.happenedAt || change.updated_at),
             payload.note || null,
             payload.category_sync_id ?? payload.categoryId ?? null,
             payload.category_name ?? payload.categoryName ?? null,
@@ -814,12 +824,14 @@ readRouter.get('/workspace/transactions', async (c) => {
   };
   if (dateFrom) {
     query += ' AND rt.happened_at >= ?';
-    bindings.push(toUtcIso(dateFrom));
+    const boundary = toUtcIso(dateFrom);
+    bindings.push(toStorageUtcIso(boundary) ?? boundary);
   }
 
   if (dateTo) {
     query += ' AND rt.happened_at < ?';
-    bindings.push(toUtcIso(dateTo));
+    const boundary = toUtcIso(dateTo);
+    bindings.push(toStorageUtcIso(boundary) ?? boundary);
   }
 
   if (txType) {
@@ -878,7 +890,9 @@ readRouter.get('/workspace/transactions', async (c) => {
     bindings.push(pattern, pattern, pattern);
   }
 
-  query += ' ORDER BY rt.happened_at DESC, rt.tx_index DESC LIMIT ? OFFSET ?'; // 对齐上游二级排序
+  // 对齐上游二级排序；末尾补 rowid 作为并列 tie-break（单账本仍走 ix_read_tx_ledger_time
+  // 索引扫描不触发排序），保证多账本 IN 查询走临时排序时并列顺序也固定为写入顺序，与 App 一致
+  query += ' ORDER BY rt.happened_at DESC, rt.tx_index DESC, rt.rowid ASC LIMIT ? OFFSET ?';
   bindings.push(limit, offset);
 
   const rows = await db.prepare(query).bind(...bindings).all<Record<string, unknown>>();
@@ -1361,7 +1375,7 @@ readRouter.get('/ledgers/:ledgerExternalId/transactions', async (c) => {
     ledgerTxBindings.push(endAt);
   }
 
-  ledgerTxQuery += ' ORDER BY happened_at DESC, tx_index DESC LIMIT ? OFFSET ?';
+  ledgerTxQuery += ' ORDER BY happened_at DESC, tx_index DESC, rowid ASC LIMIT ? OFFSET ?';
   ledgerTxBindings.push(limit, offset);
 
   const rows = await db

@@ -7,7 +7,7 @@ import { isAttachmentStillReferenced } from '../../lib/attachment-reference';
 import { normalizeTransactionAccounts, type TxAccountColumns } from '../../lib/transaction-normalization';
 import { serverLogger } from '../../lib/logger';
 import { nullOr, asStr, safeJsonStringify, resolveTagsCsv, convertBooleans, nowUtc } from './shared';
-import { parseUtcMs } from '../../lib/datetime';
+import { parseUtcMs, toStorageUtcIso } from '../../lib/datetime';
 import { attachmentLocalNames } from './winner';
 import type { PushApplyContext } from './preload';
 import {
@@ -599,13 +599,12 @@ export async function applyChangeToProjection(
   r2?: R2Bucket,
   ctx?: PushApplyContext,
 ): Promise<void> {
-  // 处理 ledger_snapshot delete - 删除整个账本
+  // ledger_snapshot delete：对齐上游 —— 账本删除是软删除，只靠 sync_changes 里的 tombstone
+  // 驱动可见性（上游 sync_applier.INDIVIDUAL_ENTITY_TYPES 不含 ledger_snapshot，applier 不动
+  // 账本行/投影/附件）。早期版本这里 DELETE FROM ledgers：真实 schema 下外键级联会把
+  // tombstone 自身、成员、attachment_files 一起删掉 —— 其它设备永远收不到删除标记而把账本
+  // 再推回来（幽灵账本复活，上游 issue #31），且 R2 对象失去 DB 行成为无法回收的孤儿。
   if (change.entity_type === 'ledger_snapshot' && change.action === 'delete') {
-    await db.batch([
-      db.prepare('DELETE FROM read_tx_projection WHERE ledger_id = ?').bind(ledgerId),
-      db.prepare('DELETE FROM read_budget_projection WHERE ledger_id = ?').bind(ledgerId),
-      db.prepare('DELETE FROM ledgers WHERE id = ?').bind(ledgerId),
-    ]);
     return;
   }
 
@@ -853,7 +852,8 @@ export async function applyChangeToProjection(
         if (p.happenedAt !== null && p.happenedAt !== undefined) happenedAtRaw = p.happenedAt;
         else if (p.happened_at !== null && p.happened_at !== undefined) happenedAtRaw = p.happened_at;
         const happenedAtText = typeof happenedAtRaw === 'string' ? happenedAtRaw.trim() : '';
-        const happenedAt = happenedAtText && parseUtcMs(happenedAtText) !== null ? happenedAtText : nowUtc();
+        const happenedAtOk = happenedAtText && parseUtcMs(happenedAtText) !== null;
+        const happenedAt = toStorageUtcIso(happenedAtOk ? happenedAtText : nowUtc()) ?? nowUtc();
         let attachmentsJson: string | null;
         if (p.attachments !== null && p.attachments !== undefined) {
           attachmentsJson = Array.isArray(p.attachments) && p.attachments.length > 0

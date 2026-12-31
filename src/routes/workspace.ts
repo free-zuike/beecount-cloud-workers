@@ -735,7 +735,7 @@ workspaceRouter.get('/transactions.csv', async (c) => {
       if (dateTo) { txQuery += ' AND julianday(tx.happened_at) < julianday(?)'; params.push(toWallClockSql(dateTo)); }
     }
 
-    txQuery += ' ORDER BY tx.happened_at DESC, tx.tx_index DESC';
+    txQuery += ' ORDER BY tx.happened_at DESC, tx.tx_index DESC, tx.rowid ASC';
     const queried = await db.prepare(txQuery).bind(...params).all<Record<string, any>>();
     txRows = queried.results;
   }
