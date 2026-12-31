@@ -18,6 +18,22 @@ import {
   validateCategoryUpsertPayload,
 } from './category-integrity';
 
+/** 旧版 Flutter App 附件文件名 `sha_<sha256>.<ext>` → sha256（兼容 jpg/png 等后缀）。 */
+function attachmentShaFromFileName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const m = /^sha_([0-9a-f]{64})(?:\.[A-Za-z0-9]+)?$/i.exec(raw.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** 投影批量写入（ctx.batchCollector flush）之后再执行 GC，避免同批其它交易/新投影未被看到。 */
+async function runAfterFlush(ctx: PushApplyContext | undefined, fn: () => Promise<void>): Promise<void> {
+  if (ctx) {
+    ctx.afterFlush.push(fn);
+    return;
+  }
+  await fn();
+}
+
 export async function applyUserChangeToProjection(
   db: D1Database,
   userId: string,
@@ -73,29 +89,31 @@ export async function applyUserChangeToProjection(
         ).bind(userId, entity_type, entity_sync_id),
       ]);
 
-      // gc 孤立图标（best-effort，投影已删后才能检查引用）
-      for (const fileId of fileIds) {
-        try {
-          const stillUsed = await db.prepare(
-            'SELECT COUNT(*) as cnt FROM user_category_projection WHERE icon_cloud_file_id = ? AND user_id = ?'
-          ).bind(fileId, userId).first<{ cnt: number }>();
-          if (stillUsed && stillUsed.cnt > 0) continue;
-          const txRef = await db.prepare(
-            `SELECT COUNT(*) as cnt FROM read_tx_projection
-             WHERE user_id = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
-               OR INSTR(pending_attachment_gc_json, ?) > 0)`,
-          ).bind(userId, `"cloudFileId":"${fileId}"`, `"cloudFileId": "${fileId}"`, `"${fileId}":`)
-            .first<{ cnt: number }>();
-          if (txRef && txRef.cnt > 0) continue;
-          const iconRow = await db.prepare(
-            "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
-          ).bind(fileId).first<{ storage_path: string }>();
-          if (iconRow?.storage_path) {
-            await deleteFromStorage(db, { R2: r2 }, iconRow.storage_path.replace(/^beecount\//, ''));
-          }
-          await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
-        } catch { /* best-effort */ }
-      }
+      // gc 孤立图标（best-effort，投影删除 flush 后才能检查引用）
+      await runAfterFlush(ctx, async () => {
+        for (const fileId of fileIds) {
+          try {
+            const stillUsed = await db.prepare(
+              'SELECT COUNT(*) as cnt FROM user_category_projection WHERE icon_cloud_file_id = ? AND user_id = ?'
+            ).bind(fileId, userId).first<{ cnt: number }>();
+            if (stillUsed && stillUsed.cnt > 0) continue;
+            const txRef = await db.prepare(
+              `SELECT COUNT(*) as cnt FROM read_tx_projection
+               WHERE user_id = ? AND (INSTR(attachments_json, ?) > 0 OR INSTR(attachments_json, ?) > 0
+                 OR INSTR(pending_attachment_gc_json, ?) > 0)`,
+            ).bind(userId, `"cloudFileId":"${fileId}"`, `"cloudFileId": "${fileId}"`, `"${fileId}":`)
+              .first<{ cnt: number }>();
+            if (txRef && txRef.cnt > 0) continue;
+            const iconRow = await db.prepare(
+              "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
+            ).bind(fileId).first<{ storage_path: string }>();
+            if (iconRow?.storage_path) {
+              await deleteFromStorage(db, { R2: r2 }, iconRow.storage_path.replace(/^beecount\//, ''));
+            }
+            await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+          } catch { /* best-effort */ }
+        }
+      });
     } else if (entity_type === 'account') {
       await pushWrites([
         db.prepare('DELETE FROM user_account_projection WHERE sync_id = ? AND user_id = ?')
@@ -642,8 +660,9 @@ export async function applyChangeToProjection(
         const txRow = (existingTxMap
           ? (existingTxMap.get(change.entity_sync_id) ?? null)
           : await db.prepare(
-              'SELECT attachments_json FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?'
-            ).bind(ledgerId, change.entity_sync_id).first<{ attachments_json: string | null }>()) as { attachments_json: string | null } | null;
+              'SELECT attachments_json, pending_attachment_gc_json FROM read_tx_projection WHERE ledger_id = ? AND sync_id = ?'
+            ).bind(ledgerId, change.entity_sync_id).first<{ attachments_json: string | null; pending_attachment_gc_json?: string | null }>()) as
+            { attachments_json: string | null; pending_attachment_gc_json?: string | null } | null;
 
         const fileIdsToClean: string[] = [];
         const shaHashesToClean: string[] = [];
@@ -652,15 +671,22 @@ export async function applyChangeToProjection(
             const attachments = JSON.parse(txRow.attachments_json);
             if (Array.isArray(attachments)) {
               for (const att of attachments) {
-                // Web 端用 cloudFileId，Flutter App 端用 fileName（sha_<sha256>.jpg）
+                // Web 端用 cloudFileId，Flutter App 端用 fileName（sha_<sha256>.jpg/png...）
                 const fileId = att.cloudFileId || att.id || att.file_id;
                 if (fileId && !fileIdsToClean.includes(fileId)) fileIdsToClean.push(fileId);
-                // Flutter App 的 fileName 格式：sha_<sha256>.jpg
-                const fn = att.fileName || att.file_name || '';
-                if (typeof fn === 'string' && fn.startsWith('sha_') && fn.endsWith('.jpg')) {
-                  const sha = fn.slice(4, -4); // 去掉 "sha_" 前缀和 ".jpg" 后缀
-                  if (sha && !shaHashesToClean.includes(sha)) shaHashesToClean.push(sha);
-                }
+                const sha = attachmentShaFromFileName(att.fileName || att.file_name);
+                if (sha && !shaHashesToClean.includes(sha)) shaHashesToClean.push(sha);
+              }
+            }
+          } catch {}
+        }
+        // 之前被移除后仍在挂起等待 GC 的附件也要一起检查，否则删交易后挂起记录丢失成永久孤儿
+        if (txRow?.pending_attachment_gc_json) {
+          try {
+            const pending = JSON.parse(txRow.pending_attachment_gc_json);
+            if (pending && typeof pending === 'object' && !Array.isArray(pending)) {
+              for (const key of Object.keys(pending)) {
+                if (key && !fileIdsToClean.includes(key)) fileIdsToClean.push(key);
               }
             }
           } catch {}
@@ -681,54 +707,49 @@ export async function applyChangeToProjection(
           await db.batch(deleteStmts);
         }
 
-        // gc 孤立附件（R2 无法事务化，做 best-effort）
-        // （对齐原版 gc_orphan_attachments_for_ledger + _fileid_still_referenced_in_ledger）。
-        // R2 删除是外部副作用，无法事务化，做 best-effort。
-        for (const fileId of fileIdsToClean) {
-          const attFile = await db.prepare(
-            'SELECT storage_path, sha256 FROM attachment_files WHERE id = ?'
-          ).bind(fileId).first<{ storage_path: string; sha256: string | null }>();
-          if (!attFile) continue;
+        // gc 孤立附件：等本批投影删除 flush 之后再查引用，避免同批其它被删交易仍留在表里
+        // 导致“共享附件互相认为仍被引用”而永远清不掉（对齐上游 commit 前统一 GC）。
+        const cleanupDeletedAttachments = async (): Promise<void> => {
+          for (const fileId of fileIdsToClean) {
+            const attFile = await db.prepare(
+              'SELECT storage_path, sha256 FROM attachment_files WHERE id = ?'
+            ).bind(fileId).first<{ storage_path: string; sha256: string | null }>();
+            if (!attFile) continue;
 
-          // 是否仍被本 ledger 下其他交易引用（共享附件保留）
-          const stillReferenced = await isAttachmentStillReferenced({
-            db,
-            fileId,
-            sha256: attFile.sha256,
-            scope: { ledgerId },
-            exclude: { ledgerId, syncId: change.entity_sync_id },
-          });
-          if (stillReferenced) continue;
+            const stillReferenced = await isAttachmentStillReferenced({
+              db,
+              fileId,
+              sha256: attFile.sha256,
+              scope: { ledgerId },
+            });
+            if (stillReferenced) continue;
 
-          if (attFile.storage_path) {
-            // 统一删除入口：覆盖 R2 + WebDAV/S3/B2/FTP/SFTP 所有远端 + 前缀/旧路径兼容
-            await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
+            if (attFile.storage_path) {
+              await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
+            }
+            await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
           }
-          await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
-        }
 
-        // 按 sha256 查找 Flutter App 端创建的附件（fileName 格式，无 cloudFileId）并清理
-        for (const sha of shaHashesToClean) {
-          const attFile = await db.prepare(
-            'SELECT id, storage_path, sha256 FROM attachment_files WHERE sha256 = ? LIMIT 1'
-          ).bind(sha).first<{ id: string; storage_path: string; sha256: string | null }>();
-          if (!attFile) continue;
-          // 检查是否仍被其他交易引用（cloudFileId 主判据；该 sha 单行时 fileName 引用也计入，
-          // 多行冗余时只按 cloudFileId 判定，残缺「仅 fileName」引用整组保留）
-          const stillReferenced = await isAttachmentStillReferenced({
-            db,
-            fileId: attFile.id,
-            sha256: attFile.sha256 ?? sha,
-            scope: { ledgerId },
-            exclude: { ledgerId, syncId: change.entity_sync_id },
-          });
-          if (stillReferenced) continue;
-          if (attFile.storage_path) {
-            // 统一删除入口：覆盖 R2 + WebDAV/S3/B2/FTP/SFTP 所有远端 + 前缀/旧路径兼容
-            await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
+          // 按 sha256 查找 Flutter App 端创建的附件（fileName 格式，无 cloudFileId）并清理
+          for (const sha of shaHashesToClean) {
+            const attFile = await db.prepare(
+              'SELECT id, storage_path, sha256 FROM attachment_files WHERE sha256 = ? LIMIT 1'
+            ).bind(sha).first<{ id: string; storage_path: string; sha256: string | null }>();
+            if (!attFile) continue;
+            const stillReferenced = await isAttachmentStillReferenced({
+              db,
+              fileId: attFile.id,
+              sha256: attFile.sha256 ?? sha,
+              scope: { ledgerId },
+            });
+            if (stillReferenced) continue;
+            if (attFile.storage_path) {
+              await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
+            }
+            await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(attFile.id).run();
           }
-          await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(attFile.id).run();
-        }
+        };
+        await runAfterFlush(ctx, cleanupDeletedAttachments);
 
       } else {
         // 合并已有行（与原版 _merge_from_spec 对齐；有预载时直接取）
@@ -957,28 +978,33 @@ export async function applyChangeToProjection(
           : null;
         txMerged.attachment_gc_after = attachmentGcAfter;
 
-        // 完整批次：被移除且未挂起的附件立即回收（对齐上游 commit 前 GC）
+        // 完整批次：被移除且未挂起的附件回收（等本批投影 flush 后判定，
+        // 避免同批另一笔交易正在重新引用同一附件时被误删）。
         if (!incompleteUpload) {
-          for (const fileId of removedFids) {
-            try {
-              const attFile = await db.prepare(
-                'SELECT storage_path, sha256 FROM attachment_files WHERE id = ?'
-              ).bind(fileId).first<{ storage_path: string | null; sha256: string | null }>();
-              if (!attFile) continue;
-              const stillReferenced = await isAttachmentStillReferenced({
-                db, fileId, sha256: attFile.sha256, scope: { userId },
-                checkCategoryIcon: true,
-                exclude: { ledgerId, syncId: change.entity_sync_id },
-              });
-              if (stillReferenced) continue;
-              if (attFile.storage_path) {
-                await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
+          const cleanupRemoved = async (excludeSelf: boolean): Promise<void> => {
+            for (const fileId of removedFids) {
+              try {
+                const attFile = await db.prepare(
+                  'SELECT storage_path, sha256 FROM attachment_files WHERE id = ?'
+                ).bind(fileId).first<{ storage_path: string | null; sha256: string | null }>();
+                if (!attFile) continue;
+                const stillReferenced = await isAttachmentStillReferenced({
+                  db, fileId, sha256: attFile.sha256, scope: { userId },
+                  checkCategoryIcon: true,
+                  ...(excludeSelf ? { exclude: { ledgerId, syncId: change.entity_sync_id } } : {}),
+                });
+                if (stillReferenced) continue;
+                if (attFile.storage_path) {
+                  await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
+                }
+                await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
+              } catch (gcErr) {
+                serverLogger.info('src.routers.sync', '[SYNC] attachment gc skipped:', (gcErr as Error).message);
               }
-              await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
-            } catch (gcErr) {
-              serverLogger.info('src.routers.sync', '[SYNC] attachment gc skipped:', (gcErr as Error).message);
             }
-          }
+          };
+          if (ctx) await runAfterFlush(ctx, () => cleanupRemoved(false));
+          else await cleanupRemoved(true);
         }
 
         const txUpsertStmt = db

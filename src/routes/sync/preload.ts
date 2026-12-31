@@ -43,6 +43,8 @@ export type PushApplyContext = {
   tagNames?: Map<string, string>;
   existingTx: Map<string, Map<string, any>>;
   batchCollector: any[];
+  /** 投影批量写入完成后执行的附件 GC 等副作用（避免批内旧投影行误判“仍被引用”）。 */
+  afterFlush: Array<() => Promise<void>>;
 };
 
 /** 预载一次 push flush 所需的全部读数据；调用方随后把写入收集到 ctx.batchCollector。 */
@@ -144,7 +146,7 @@ export async function preloadPushApplyContext(
     for (const r of rows.results) categories.set(r.sync_id, r);
   }
 
-  return { userGlobal, categories, accountNames, tagNames, existingTx, batchCollector: [] };
+  return { userGlobal, categories, accountNames, tagNames, existingTx, batchCollector: [], afterFlush: [] };
 }
 
 /** 内存版父级解析（谓词与 SQL 版逐条一致），整批分类变更共用一份字典。 */

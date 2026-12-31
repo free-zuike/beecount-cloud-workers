@@ -168,3 +168,102 @@ describe('延迟附件 GC（移植上游 incomplete manifest 场景）', () => {
     expect(attachmentIds()).toEqual([]);
   });
 });
+
+describe('同步批次内附件 GC 时机（同批多交易共享/转移引用）', () => {
+  async function pushChanges(changes: unknown[]): Promise<void> {
+    const res = await app.request('/api/v1/sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: 'd1', changes }),
+    }, { DB: db, JWT_SECRET: 'x' });
+    expect(res.status).toBe(200);
+  }
+
+  function seedTx(syncId: string, attachments: unknown[] | null, pending: Record<string, string[]> | null = null) {
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO read_tx_projection
+        (ledger_id, sync_id, user_id, tx_type, amount, happened_at, attachments_json,
+         pending_attachment_gc_json, attachment_gc_after, tx_index)
+       VALUES ('ledger-1', ?, 'user-1', 'expense', 1, '2026-01-01T00:00:00Z', ?, ?, ? , 0)`
+    ).run(
+      syncId,
+      attachments ? JSON.stringify(attachments) : null,
+      pending ? JSON.stringify(pending) : null,
+      pending ? new Date(Date.now() + 86400000).toISOString() : null,
+    );
+  }
+
+  function attachmentExists(id: string): boolean {
+    return Boolean(sqlite.prepare('SELECT 1 FROM attachment_files WHERE id = ?').get(id));
+  }
+
+  it('同批删除多笔共享同一附件的交易 → flush 后附件应被清理', async () => {
+    sqlite.prepare(
+      "INSERT INTO attachment_files (id, ledger_id, user_id, sha256, storage_path, attachment_kind) VALUES ('shared-x', 'ledger-1', 'user-1', 'sha-x', 'x.bin', 'transaction')"
+    ).run();
+    seedTx('tx-d1', [{ cloudFileId: 'shared-x', fileName: 'a.png' }]);
+    seedTx('tx-d2', [{ cloudFileId: 'shared-x', fileName: 'a.png' }]);
+    const now = new Date(Date.now() + 60000).toISOString();
+
+    await pushChanges([
+      { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-d1', action: 'delete', payload: {}, updated_at: now },
+      { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-d2', action: 'delete', payload: {}, updated_at: now },
+    ]);
+
+    expect(attachmentExists('shared-x')).toBe(false);
+  });
+
+  it('同批 A 交易移除附件、B 交易重新引用同一附件 → 附件必须保留', async () => {
+    sqlite.prepare(
+      "INSERT INTO attachment_files (id, ledger_id, user_id, sha256, storage_path, attachment_kind) VALUES ('shared-y', 'ledger-1', 'user-1', 'sha-y', 'y.bin', 'transaction')"
+    ).run();
+    seedTx('tx-a', [{ cloudFileId: 'shared-y', fileName: 'a.png' }]);
+    seedTx('tx-b', []);
+    const now = new Date(Date.now() + 60000).toISOString();
+    const base = { type: 'expense', amount: 1, happenedAt: '2026-01-01T00:00:00Z' };
+
+    await pushChanges([
+      {
+        ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-a',
+        action: 'upsert', updated_at: now,
+        payload: { syncId: 'tx-a', ...base, attachments: [] },
+      },
+      {
+        ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-b',
+        action: 'upsert', updated_at: now,
+        payload: { syncId: 'tx-b', ...base, amount: 2, attachments: [{ cloudFileId: 'shared-y', fileName: 'a.png' }] },
+      },
+    ]);
+
+    expect(attachmentExists('shared-y')).toBe(true);
+  });
+
+  it('删除交易时也会清理 pending_attachment_gc_json 中挂起的附件', async () => {
+    sqlite.prepare(
+      "INSERT INTO attachment_files (id, ledger_id, user_id, sha256, storage_path, attachment_kind) VALUES ('pending-z', 'ledger-1', 'user-1', 'sha-z', 'z.bin', 'transaction')"
+    ).run();
+    seedTx('tx-pending', null, { 'pending-z': ['z.png'] });
+    const now = new Date(Date.now() + 60000).toISOString();
+
+    await pushChanges([
+      { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-pending', action: 'delete', payload: {}, updated_at: now },
+    ]);
+
+    expect(attachmentExists('pending-z')).toBe(false);
+  });
+
+  it('App sha_ 文件名支持非 .jpg 后缀（如 .png）', async () => {
+    const sha = 'a'.repeat(64);
+    sqlite.prepare(
+      "INSERT INTO attachment_files (id, ledger_id, user_id, sha256, storage_path, attachment_kind) VALUES ('sha-png', 'ledger-1', 'user-1', ?, 'p.bin', 'transaction')"
+    ).run(sha);
+    seedTx('tx-png', [{ fileName: `sha_${sha}.png` }]);
+    const now = new Date(Date.now() + 60000).toISOString();
+
+    await pushChanges([
+      { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-png', action: 'delete', payload: {}, updated_at: now },
+    ]);
+
+    expect(attachmentExists('sha-png')).toBe(false);
+  });
+});

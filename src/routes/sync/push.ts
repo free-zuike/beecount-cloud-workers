@@ -858,7 +858,14 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
 
       // 执行插入 + 地图/回执/投影更新（阶段1、阶段2 共用）
       const flushInsertPromises = async (): Promise<void> => {
-      if (insertPromises.length === 0) return;
+      if (insertPromises.length === 0) {
+        // 全部变更都是冲突时没有 insertPromises，但冲突审计仍需落库
+        for (let i = 0; i < conflictAuditStmts.length; i += 100) {
+          await db.batch(conflictAuditStmts.slice(i, i + 100));
+        }
+        conflictAuditStmts.length = 0;
+        return;
+      }
 
       {
         const stmts = insertPromises.map(p => p.stmt);
@@ -960,6 +967,15 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
         for (let i = 0; i < batchCollector.length; i += 100) {
           await db.batch(batchCollector.slice(i, i + 100));
         }
+        // 投影落库后再执行附件 GC（同批多笔交易共享附件/先删后引用等场景）
+        for (const after of applyCtx.afterFlush) {
+          try {
+            await after();
+          } catch (gcErr) {
+            serverLogger.warn('src.routers.sync', '[SYNC] deferred attachment gc failed:', gcErr instanceof Error ? gcErr.message : String(gcErr));
+          }
+        }
+        applyCtx.afterFlush.length = 0;
         // 批量执行冲突审计 INSERT（100 条/批，避免逐条 INSERT 超 api_limit）
         for (let i = 0; i < conflictAuditStmts.length; i += 100) {
           await db.batch(conflictAuditStmts.slice(i, i + 100));
