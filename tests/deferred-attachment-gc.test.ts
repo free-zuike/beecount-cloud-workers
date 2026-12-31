@@ -267,3 +267,60 @@ describe('同步批次内附件 GC 时机（同批多交易共享/转移引用�
     expect(attachmentExists('sha-png')).toBe(false);
   });
 });
+
+describe('同时间戳交易顺序稳定性', () => {
+  it('更新交易不能改变投影 rowid/同 happened_at 排序（与 App 本地 id 顺序一致）', async () => {
+    const basePayload = {
+      type: 'expense',
+      amount: 1,
+      happenedAt: '2026-09-29T16:00:00.000Z',
+    };
+    const now = new Date(Date.now() + 60000).toISOString();
+    const res1 = await app.request('/api/v1/sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        device_id: 'd1',
+        changes: [
+          { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-o1', action: 'upsert', updated_at: now, payload: { syncId: 'tx-o1', ...basePayload, note: '一' } },
+          { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-o2', action: 'upsert', updated_at: now, payload: { syncId: 'tx-o2', ...basePayload, note: '二' } },
+          { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-o3', action: 'upsert', updated_at: now, payload: { syncId: 'tx-o3', ...basePayload, note: '三' } },
+        ],
+      }),
+    }, { DB: db, JWT_SECRET: 'x' });
+    expect(res1.status).toBe(200);
+
+    const orderBefore = (sqlite.prepare(
+      "SELECT sync_id FROM read_tx_projection WHERE ledger_id = 'ledger-1' ORDER BY happened_at DESC, tx_index DESC"
+    ).all() as Array<{ sync_id: string }>).map(r => r.sync_id);
+    expect(orderBefore).toEqual(['tx-o1', 'tx-o2', 'tx-o3']);
+    const rowidBefore = (sqlite.prepare(
+      "SELECT rowid AS r FROM read_tx_projection WHERE ledger_id = 'ledger-1' AND sync_id = 'tx-o1'"
+    ).get() as { r: number }).r;
+
+    // 编辑第一笔（例如补传附件/改备注）：rowid 必须保持不变，否则 Web 列表顺序会跳到末尾
+    const later = new Date(Date.now() + 120000).toISOString();
+    const res2 = await app.request('/api/v1/sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        device_id: 'd1',
+        changes: [{
+          ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-o1',
+          action: 'upsert', updated_at: later,
+          payload: { syncId: 'tx-o1', ...basePayload, note: '一（已编辑）' },
+        }],
+      }),
+    }, { DB: db, JWT_SECRET: 'x' });
+    expect(res2.status).toBe(200);
+
+    const rowidAfter = (sqlite.prepare(
+      "SELECT rowid AS r FROM read_tx_projection WHERE ledger_id = 'ledger-1' AND sync_id = 'tx-o1'"
+    ).get() as { r: number }).r;
+    expect(rowidAfter).toBe(rowidBefore);
+    const orderAfter = (sqlite.prepare(
+      "SELECT sync_id FROM read_tx_projection WHERE ledger_id = 'ledger-1' ORDER BY happened_at DESC, tx_index DESC"
+    ).all() as Array<{ sync_id: string }>).map(r => r.sync_id);
+    expect(orderAfter).toEqual(['tx-o1', 'tx-o2', 'tx-o3']);
+  });
+});
