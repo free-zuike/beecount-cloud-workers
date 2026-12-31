@@ -82,13 +82,15 @@ function configWith(vision: boolean, text: boolean = true) {
   };
 }
 
+let lastR2PutKey: string | null = null;
 const mockR2 = {
-  put: async () => ({}) as never,
+  put: async (key: string) => { lastR2PutKey = key; return {} as never; },
   get: async () => null as never,
   delete: async () => ({}) as never,
 };
 
 beforeEach(() => {
+  lastR2PutKey = null;
   sqlite = new DatabaseSync(':memory:');
   sqlite.exec(DDL);
   db = makeD1(sqlite);
@@ -163,9 +165,10 @@ describe('parse-tx-image（移植上游 test_ai_parse_tx.py）', () => {
     expect(body.tx_drafts[0].amount).toBe(35);
     expect(body.tx_drafts[0].confidence).toBe('high');
     expect(body.image_id).toBeTruthy();
-    // 缓存落库
+    // 缓存落库，且对象存储 key 带 beecount/ 前缀（与 storage-adapter / batch consume 一致）
     const cnt = sqlite.prepare('SELECT COUNT(*) AS c FROM ai_image_cache WHERE user_id = ?').get(USER) as { c: number };
     expect(cnt.c).toBe(1);
+    expect(lastR2PutKey).toMatch(/^beecount\/ai-tmp\/user-1\//);
   });
 
   it('6MB 超限 → 413 AI_IMAGE_TOO_LARGE', async () => {

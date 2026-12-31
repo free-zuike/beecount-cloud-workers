@@ -263,12 +263,26 @@ async function consumeAiImageAsAttachment(
     .first<{ user_id: string; mime_type: string; size_bytes: number; r2_key: string }>();
   let imageBytes: Uint8Array | null = null;
   if (cacheRow && cacheRow.user_id === userId) {
+    // 新数据统一存 beecount/ai-tmp/...（downloadFromStorage 自动加前缀）；
+    // 兼容历史上直接 env.R2.put 写入的无前缀对象，避免旧缓存全部丢失。
     imageBytes = await downloadFromStorage(db, env, cacheRow.r2_key);
+    if (!imageBytes && env.R2) {
+      const legacyObj = await env.R2.get(cacheRow.r2_key).catch(() => null);
+      if (legacyObj) {
+        imageBytes = new Uint8Array(await legacyObj.arrayBuffer());
+        if (imageBytes.byteLength === 0) imageBytes = null;
+      }
+    }
   }
-  // 清理缓存文件
-  if (cacheRow?.r2_key) await deleteFromStorage(db, env, cacheRow.r2_key);
+  // 清理缓存文件（同时清理历史的无前缀对象，避免残留）
+  if (cacheRow?.r2_key) {
+    await deleteFromStorage(db, env, cacheRow.r2_key);
+    if (env.R2) {
+      try { await env.R2.delete(cacheRow.r2_key); } catch {}
+    }
+  }
   if (!imageBytes) {
-    // 缓存已过期/异用户/无 R2：删 DB 缓存行后返回 null
+    // 缓存已过期/异用户/无可用存储：删 DB 缓存行后返回 null
     await db.prepare('DELETE FROM ai_image_cache WHERE image_id = ?').bind(attachImageId).run().catch(() => {});
     return null;
   }
@@ -298,7 +312,13 @@ async function consumeAiImageAsAttachment(
   // 直接 env.R2.put(r2Key) 会存无前缀 key，与其余附件不一致，且清理入口
   // （deleteFromStorage 加前缀）删不到 → 残留对象。
   const uploadResult = await uploadToStorage(db, env, r2Key, imageBytes, mime);
-  if (!uploadResult.ok) { /* 附件上传失败不阻断主流程 */ }
+  if (!uploadResult.ok) {
+    // 上传失败不能写 attachment_files（会留下“有记录无原件”的缺失附件）；
+    // 删缓存后返回 null，让交易照常落库但不挂损坏的附件。
+    await db.prepare('DELETE FROM ai_image_cache WHERE image_id = ?').bind(attachImageId).run().catch(() => {});
+    serverLogger.error('src.routes.batch_write', '[BATCH] AI image attachment upload failed: no available storage', { r2Key });
+    return null;
+  }
   // 删缓存 + 插附件同事务原子写入
   await db.batch([
     db.prepare('DELETE FROM ai_image_cache WHERE image_id = ?').bind(attachImageId),
