@@ -78,3 +78,15 @@ export const WRITE_PATH_TABLES = `
     UNIQUE(user_id, device_id, idempotency_key)
   );
 `;
+/**
+ * 模拟 D1 的外键语义：D1 里每个查询都在隐式事务中、`foreign_keys=on`，
+ * `PRAGMA foreign_keys = OFF` 无效（实测仍为 1）；node:sqlite 却会 honoring 这条 PRAGMA，
+ * 让"关外键躲级联"的代码在测试里看起来正常、到 D1 上才炸（备份恢复即此类）。
+ * 把 OFF 改写成 ON，保证测试与生产行为一致。
+ */
+export function emulateD1ForeignKeys(db: D1Database): D1Database {
+  const orig = db.prepare.bind(db);
+  (db as any).prepare = (sql: string) =>
+    orig(sql.replace(/PRAGMA foreign_keys\s*=\s*OFF/i, 'PRAGMA foreign_keys = ON'));
+  return db;
+}

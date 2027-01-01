@@ -36,6 +36,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 | 时间字段序列化 | SQLite 场景为 naive UTC，PostgreSQL 保留时区 | 对外时间字段统一返回带 `Z` 的 UTC ISO | 避免 Web/App 在 UTC+8 等本地时区解析出现 8 小时偏差 |
 | `happened_at` 存储格式 | SQLAlchemy DateTime 列（naive UTC） | `read_tx_projection.happened_at` 统一为固定 3 位毫秒 UTC `Z` 文本，schema v13 一次性归一化历史行 | 历史上 App 推送（`.000Z`）、Web 写入（`+00:00`）、导入（无小数）多格式混存，按文本比较的排序与日期边界会错乱 |
 | 交易列表并列排序 | `ORDER BY happened_at DESC, tx_index DESC`，并列顺序随查询计划而定（多账本 `IN` 走临时排序时不固定） | 末尾补 `rowid ASC` 作为并列 tie-break | 单账本仍走 `ix_read_tx_ledger_time` 索引扫描，输出与原版一致；多账本「全部账本」视图并列顺序固定为写入顺序，与 App 一致 |
+| 备份恢复 | 停服后用备份文件整体替换 sqlite 文件 | 按外键依赖排序（父表先导）+ `ON CONFLICT DO UPDATE` 逐表导入 D1，再归一化 `happened_at`、重建协议形状的 sync_changes | D1 每个查询都在隐式事务中且 `foreign_keys=on`，`PRAGMA foreign_keys = OFF` 无效（实测）；`INSERT OR REPLACE` 会先 DELETE 触发级联，备份按表名字母序 dump 则子表先于 `users`/`ledgers` 导入会整批外键失败 |
 
 ### 对齐范围与已知差异
 

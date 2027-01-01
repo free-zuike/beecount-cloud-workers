@@ -10,6 +10,13 @@ import { z } from 'zod';
 import { httpError, httpErrorPayload } from '../lib/http-error';
 import { getRequestId } from '../lib/request-id';
 import { deleteFromStorage } from '../lib/storage-adapter';
+import { buildTxUpsertPayload, TX_PROJECTION_COLS, type TxProjectionRow } from '../lib/tx-upsert-payload';
+import {
+  buildAccountUpsertPayload, buildBudgetUpsertPayload, buildCategoryUpsertPayload,
+  buildExchangeRateUpsertPayload, buildTagUpsertPayload,
+} from '../lib/entity-upsert-payload';
+
+type Row = Record<string, unknown>;
 
 type Bindings = {
   DB: D1Database;
@@ -36,46 +43,97 @@ function nowUtc(): string {
 // ===========================
 
 /**
- * 为指定用户创建 sync_changes 记录（restore 后自动调用）
- * 这样 App 的 sync/pull 就能获取到投影数据
+ * 为指定用户从投影重建 sync_changes（restore 后自动调用 / fix-data）
+ * 这样 App 的 sync/pull 就能以新的 change_id 拉到恢复后的数据。
+ *
+ * payload 必须是协议形状（camelCase）：早期实现直接把 snake_case 投影行当 payload 写入，
+ * 设备端读不到 type / happenedAt / categoryId，会把交易覆盖成默认值（#B5 事故同类；
+ * pull 的自愈只认「缺 amount」，而投影行本身就有 amount 列，根本命中不了）。
+ * 幂等：某实体的最新变更已是协议形状的 upsert 则跳过，fix-data 反复调用不会堆重复变更。
+ * 返回各 entity_type 实际补写的变更数。
  */
-export async function createSyncChangesForUser(db: D1Database, targetUserId: string): Promise<void> {
-  const projectionTables: Array<{ table: string; entityType: string; ledgerIdCol: string | null }> = [
-    { table: 'user_category_projection', entityType: 'category', ledgerIdCol: null },
-    { table: 'user_tag_projection', entityType: 'tag', ledgerIdCol: null },
-    { table: 'read_budget_projection', entityType: 'budget', ledgerIdCol: 'ledger_id' },
-    { table: 'user_account_projection', entityType: 'account', ledgerIdCol: null },
-    { table: 'user_exchange_rate_projection', entityType: 'exchange_rate_override', ledgerIdCol: null },
-    { table: 'read_tx_projection', entityType: 'transaction', ledgerIdCol: 'ledger_id' },
-  ];
+export async function createSyncChangesForUser(db: D1Database, targetUserId: string): Promise<Record<string, number>> {
+  const now = nowUtc();
+  const insertedByType: Record<string, number> = {};
 
-  for (const pt of projectionTables) {
-    const ledgerSelect = pt.ledgerIdCol ? `${pt.ledgerIdCol} AS ledger_id` : 'NULL AS ledger_id';
-    const rows = await db.prepare(`SELECT sync_id, ${ledgerSelect} FROM "${pt.table}" WHERE user_id = ? AND sync_id IS NOT NULL AND sync_id != ''`).bind(targetUserId).all<{ sync_id: string; ledger_id: string | null }>();
-    for (const row of (rows.results || [])) {
-      const fullRow = await db.prepare(`SELECT * FROM "${pt.table}" WHERE user_id = ? AND sync_id = ?`).bind(targetUserId, row.sync_id).first<Record<string, unknown>>();
-      if (!fullRow) continue;
-      const payload: Record<string, unknown> = {};
-      const BOOL_KEYS = ['enabled', 'exclude_from_stats', 'exclude_from_budget', 'is_default', 'hidden', 'exclude_from_total', 'excludeFromTotal', 'income_is_red'];
-      for (const [k, v] of Object.entries(fullRow)) {
-        if (k === 'id' || k === 'rowid') continue;
-        if (BOOL_KEYS.includes(k) && typeof v === 'number') { payload[k] = v === 1; } else { payload[k] = v; }
-      }
-      if (payload.ledger_id && typeof payload.ledger_id === 'string') {
-        const ledger = await db.prepare('SELECT external_id FROM ledgers WHERE id = ?').bind(payload.ledger_id).first<{ external_id: string }>();
-        if (ledger) payload.ledger_id = ledger.external_id;
-      }
-      try {
-        const inserted = await db.prepare(`INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, scope) VALUES (?, ?, ?, ?, 'upsert', ?, ?, ?)`)
-          .bind(targetUserId, row.ledger_id || null, pt.entityType, row.sync_id, JSON.stringify(payload), new Date().toISOString(), pt.ledgerIdCol ? 'ledger' : 'user').run();
-        const changeId = Number(inserted.meta.last_row_id || 0);
-        if (changeId > 0) {
-          await db.prepare(`UPDATE "${pt.table}" SET source_change_id = ? WHERE user_id = ? AND sync_id = ?`)
-            .bind(changeId, targetUserId, row.sync_id).run();
-        }
-      } catch {}
+  // 软删账本（最新 ledger_snapshot 为 delete）里的交易/预算不下发，避免设备端复活已删账本的数据
+  const deletedLedgers = new Set<string>();
+  const ledgerRows = await db.prepare('SELECT id FROM ledgers WHERE user_id = ?').bind(targetUserId).all<{ id: string }>();
+  for (const l of ledgerRows.results ?? []) {
+    const tomb = await db.prepare(
+      `SELECT action FROM sync_changes WHERE ledger_id = ? AND entity_type = 'ledger_snapshot' AND action = 'delete'
+       ORDER BY change_id DESC LIMIT 1`,
+    ).bind(l.id).first<{ action: string }>();
+    if (tomb?.action === 'delete') deletedLedgers.add(l.id);
+  }
+
+  // 各实体最新一条变更（按 user_id 归属）：已是协议形状的 upsert → 跳过
+  const latest = await db.prepare(
+    `SELECT sc.entity_type, sc.entity_sync_id, sc.ledger_id, sc.action, sc.payload_json
+     FROM sync_changes sc
+     JOIN (
+       SELECT entity_type AS et, entity_sync_id AS esid, ledger_id AS lid, MAX(change_id) AS cid
+       FROM sync_changes WHERE user_id = ? GROUP BY entity_type, entity_sync_id, ledger_id
+     ) m ON m.et = sc.entity_type AND m.esid = sc.entity_sync_id AND m.lid IS sc.ledger_id AND m.cid = sc.change_id
+     WHERE sc.user_id = ?`,
+  ).bind(targetUserId, targetUserId).all<{ entity_type: string; entity_sync_id: string; ledger_id: string | null; action: string; payload_json: string }>();
+  const alreadyDone = new Set<string>();
+  for (const r of latest.results ?? []) {
+    if (r.action === 'upsert' && String(r.payload_json ?? '').includes('"syncId"')) {
+      alreadyDone.add(`${r.entity_type}|${r.ledger_id ?? ''}|${r.entity_sync_id}`);
     }
   }
+
+  type Pending = { entityType: string; ledgerId: string | null; syncId: string; payload: string; table: string; scope: 'ledger' | 'user' };
+  const pending: Pending[] = [];
+  const add = (p: Pending) => {
+    if (!alreadyDone.has(`${p.entityType}|${p.ledgerId ?? ''}|${p.syncId}`)) pending.push(p);
+  };
+
+  const txs = await db.prepare(`SELECT ledger_id, ${TX_PROJECTION_COLS} FROM read_tx_projection WHERE user_id = ?`)
+    .bind(targetUserId).all<TxProjectionRow & { ledger_id: string }>();
+  for (const t of txs.results ?? []) {
+    if (deletedLedgers.has(t.ledger_id)) continue;
+    add({ entityType: 'transaction', ledgerId: t.ledger_id, syncId: t.sync_id, payload: buildTxUpsertPayload(t), table: 'read_tx_projection', scope: 'ledger' });
+  }
+  const budgets = await db.prepare('SELECT ledger_id, sync_id, budget_type, category_sync_id, amount, period, start_day, enabled FROM read_budget_projection WHERE user_id = ?')
+    .bind(targetUserId).all<Record<string, unknown> & { ledger_id: string; sync_id: string }>();
+  for (const b of budgets.results ?? []) {
+    if (deletedLedgers.has(b.ledger_id)) continue;
+    add({ entityType: 'budget', ledgerId: b.ledger_id, syncId: b.sync_id, payload: JSON.stringify(buildBudgetUpsertPayload(b)), table: 'read_budget_projection', scope: 'ledger' });
+  }
+  const userScoped: Array<{ table: string; entityType: string; build: (r: Record<string, unknown>) => Row }> = [
+    { table: 'user_category_projection', entityType: 'category', build: buildCategoryUpsertPayload },
+    { table: 'user_tag_projection', entityType: 'tag', build: buildTagUpsertPayload },
+    { table: 'user_account_projection', entityType: 'account', build: buildAccountUpsertPayload },
+    { table: 'user_exchange_rate_projection', entityType: 'exchange_rate_override', build: (r) => buildExchangeRateUpsertPayload(r, now) },
+  ];
+  for (const { table, entityType, build } of userScoped) {
+    const rows = await db.prepare(`SELECT * FROM "${table}" WHERE user_id = ? AND sync_id IS NOT NULL AND sync_id != ''`)
+      .bind(targetUserId).all<Record<string, unknown> & { sync_id: string }>();
+    for (const r of rows.results ?? []) {
+      add({ entityType, ledgerId: null, syncId: r.sync_id, payload: JSON.stringify(build(r)), table, scope: 'user' });
+    }
+  }
+
+  for (let i = 0; i < pending.length; i += 100) {
+    const slice = pending.slice(i, i + 100);
+    const inserted = await db.batch(slice.map(p => db.prepare(
+      `INSERT INTO sync_changes (user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, scope)
+       VALUES (?, ?, ?, ?, 'upsert', ?, ?, ?)`,
+    ).bind(targetUserId, p.ledgerId, p.entityType, p.syncId, p.payload, now, p.scope)));
+    const updates: D1PreparedStatement[] = [];
+    slice.forEach((p, idx) => {
+      const changeId = Number(inserted[idx]?.meta?.last_row_id || 0);
+      if (changeId <= 0) return;
+      insertedByType[p.entityType] = (insertedByType[p.entityType] ?? 0) + 1;
+      const where = p.ledgerId ? 'ledger_id = ? AND user_id = ? AND sync_id = ?' : 'user_id = ? AND sync_id = ?';
+      const args = p.ledgerId ? [changeId, p.ledgerId, targetUserId, p.syncId] : [changeId, targetUserId, p.syncId];
+      updates.push(db.prepare(`UPDATE "${p.table}" SET source_change_id = ? WHERE ${where}`).bind(...args));
+    });
+    if (updates.length) await db.batch(updates);
+  }
+  return insertedByType;
 }
 
 /**
@@ -274,87 +332,17 @@ backupRouter.post('/fix-data', async (c) => {
     } catch {}
   }
 
-  // 2. 为投影表中有数据但 sync_changes 中缺失的记录补充 sync_changes
-  // 这样 sync/pull 才能把数据推送给 App
-  const projectionTables: Array<{ table: string; entityType: string; ledgerIdCol: string; userCol: string }> = [
-    { table: 'read_budget_projection', entityType: 'budget', ledgerIdCol: 'ledger_id', userCol: 'user_id' },
-    { table: 'user_account_projection', entityType: 'account', ledgerIdCol: '', userCol: 'user_id' },
-    { table: 'user_category_projection', entityType: 'category', ledgerIdCol: '', userCol: 'user_id' },
-    { table: 'user_tag_projection', entityType: 'tag', ledgerIdCol: '', userCol: 'user_id' },
-    { table: 'user_exchange_rate_projection', entityType: 'exchange_rate_override', ledgerIdCol: '', userCol: 'user_id' },
-    { table: 'read_tx_projection', entityType: 'transaction', ledgerIdCol: 'ledger_id', userCol: 'user_id' },
-  ];
-
-  for (const pt of projectionTables) {
-    try {
-      // 只重建当前用户的该 entity_type；绝不能触碰其他租户的同步历史。
-      const deleted = await db.prepare(`DELETE FROM sync_changes WHERE entity_type = ? AND user_id = ?`).bind(pt.entityType, userId).run();
-      if (deleted.meta?.changes && deleted.meta.changes > 0) {
-        fixes[`deleted_${pt.entityType}`] = deleted.meta.changes;
-      }
-
-      // 查找投影表中所有有 sync_id 的记录
-      const ledgerSelect = pt.ledgerIdCol ? `p.${pt.ledgerIdCol} as ledger_id,` : `NULL as ledger_id,`;
-      const missing = await db.prepare(`
-        SELECT p.sync_id, p.${pt.userCol} as user_id, ${ledgerSelect} p.source_change_id
-        FROM "${pt.table}" p
-        WHERE p.${pt.userCol} = ? AND p.sync_id IS NOT NULL AND p.sync_id != ''
-      `).bind(userId).all<{ sync_id: string; user_id: string; ledger_id: string | null; source_change_id: number | null }>();
-
-      if (missing.results && missing.results.length > 0) {
-        let insertedCount = 0;
-        for (const row of missing.results) {
-          // 从投影表中获取完整数据构建 payload
-          const fullRow = await db.prepare(`SELECT * FROM "${pt.table}" WHERE sync_id = ? AND ${pt.userCol} = ?`).bind(row.sync_id, userId).first<Record<string, unknown>>();
-          if (!fullRow) continue;
-
-          const payload: Record<string, unknown> = {};
-          const BOOLEAN_FIELDS = new Set(['enabled', 'exclude_from_stats', 'exclude_from_budget', 'is_default', 'hidden', 'exclude_from_total', 'income_is_red']);
-          for (const [k, v] of Object.entries(fullRow)) {
-            if (k === 'id' || k === 'rowid') continue;
-            // SQLite 用 0/1 存储布尔值，Flutter 期望 bool
-            if (BOOLEAN_FIELDS.has(k) && typeof v === 'number') {
-              payload[k] = v === 1;
-            } else {
-              payload[k] = v;
-            }
-          }
-
-          // 将 payload 中的 ledger_id 从内部 D1 ID 转换为 external_id（Flutter 期望 external_id）
-          if (payload.ledger_id && typeof payload.ledger_id === 'string') {
-            const ledger = await db.prepare('SELECT external_id FROM ledgers WHERE id = ?').bind(payload.ledger_id).first<{ external_id: string }>();
-            if (ledger) payload.ledger_id = ledger.external_id;
-          }
-
-          const maxChangeId = await db.prepare('SELECT MAX(change_id) as max_id FROM sync_changes').first<{ max_id: number | null }>();
-          const newChangeId = (maxChangeId?.max_id ?? 0) + 1;
-
-          try {
-            await db.prepare(`
-              INSERT INTO sync_changes (change_id, user_id, ledger_id, entity_type, entity_sync_id, action, payload_json, updated_at, updated_by_device_id, scope)
-              VALUES (?, ?, ?, ?, ?, 'upsert', ?, ?, NULL, ?)
-            `).bind(
-              newChangeId,
-              row.user_id,
-              row.ledger_id || null,
-              pt.entityType,
-              row.sync_id,
-              JSON.stringify(payload),
-              new Date().toISOString(),
-              pt.ledgerIdCol ? 'ledger' : 'user'
-            ).run();
-            await db.prepare(`UPDATE "${pt.table}" SET source_change_id = ? WHERE ${pt.userCol} = ? AND sync_id = ?`)
-              .bind(newChangeId, userId, row.sync_id).run();
-            insertedCount++;
-          } catch (err) {
-            serverLogger.error('src.routers.admin', `[FixData] Failed to insert sync_changes for ${pt.entityType} ${row.sync_id}:`, (err as Error).message);
-          }
-        }
-        fixes[`sync_changes_${pt.entityType}`] = insertedCount;
-      }
-    } catch (err) {
-      serverLogger.error('src.routers.admin', `[FixData] Failed processing ${pt.table}:`, (err as Error).message);
+  // 2. 补齐 sync_changes：复用 createSyncChangesForUser（协议形状 payload、幂等、保留删除墓碑）。
+  //    旧实现在这里先 DELETE 该用户某 entity_type 的全部变更再按 snake_case 投影行重建：
+  //    删除墓碑一并丢失（其它设备永远收不到删除标记，旧设备会把已删实体推回来），且设备端
+  //    读不到 type/happenedAt 会把交易覆盖成默认值（#B5 事故同类）。
+  try {
+    const inserted = await createSyncChangesForUser(db, userId);
+    for (const [entityType, cnt] of Object.entries(inserted)) {
+      fixes[`sync_changes_${entityType}`] = cnt;
     }
+  } catch (err) {
+    serverLogger.error('src.routers.admin', '[FixData] createSyncChangesForUser failed:', (err as Error).message);
   }
 
   return c.json({ fixes, message: 'Fixed sync_id and created missing sync_changes records' });
