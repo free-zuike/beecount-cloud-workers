@@ -140,6 +140,10 @@ function zonedParts(utc: Date, timeZone: string): number[] {
 export function wallTimeCandidates(wall: Date, timeZone: string): Date[] {
   ianaZoneOrThrow(timeZone);
   const wallMs = wall.getTime(); // 以 UTC 分量承载的墙钟字面值
+  // zonedParts 只到秒（Intl parts 无毫秒），回代比较时必须补回墙钟的亚秒部分，
+  // 否则 nowMs 带毫秒（Date.now() 常态）时 roundTrip 永远差 <1s → 0 候选 →
+  // wallTimeToUtc 抛错（年度报告当前年份 500 的根因）。时区偏移都是整分钟，不影响毫秒。
+  const subSecondMs = ((wallMs % 1000) + 1000) % 1000;
   const offsets = new Set<number>();
   // 取前后各 24h 的偏移，覆盖 DST 切换两侧（再补上按字面值求得的偏移）
   for (const delta of [-24 * 3600_000, 0, 24 * 3600_000]) {
@@ -149,7 +153,7 @@ export function wallTimeCandidates(wall: Date, timeZone: string): Date[] {
   for (const offsetMinutes of offsets) {
     const candidate = wallMs - offsetMinutes * 60_000;
     const [y, mo, d, h, mi, s] = zonedParts(new Date(candidate), timeZone);
-    const roundTrip = Date.UTC(y, mo - 1, d, h, mi, s);
+    const roundTrip = Date.UTC(y, mo - 1, d, h, mi, s) + subSecondMs;
     if (roundTrip === wallMs) candidates.add(candidate);
   }
   return [...candidates].sort((a, b) => a - b).map(ms => new Date(ms));

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createFullAppHarness, initFullApp, fetchApp, type FullAppHarness } from './helpers/full-app';
 import { insertRow } from './mcp-harness';
+import { annualStoryBounds } from '../src/lib/annual-story';
 
 let h: FullAppHarness;
 let token = '';
@@ -108,6 +109,22 @@ describe('年度报告（移植上游 tests/test_annual_story.py）', () => {
     expect(await empty.json()).toBeNull();
     const stranger = await call('GET', params, otherToken);
     expect(stranger.status).toBe(404);
+  });
+
+  it('进行中的年份（cutoff = now，毫秒非零）不 500', async () => {
+    // 回归：annualStoryBounds 用 now 构造 prevCutoffParts 时毫秒非零；旧实现
+    // wallTimeCandidates 回代丢掉毫秒 → 0 候选 → wallTimeToUtc 抛错 → 500。
+    const nowMs = Date.UTC(2026, 5, 1, 0, 0, 0, 123);
+    const bounds = annualStoryBounds(2026, 10, 'Asia/Shanghai', nowMs);
+    expect(bounds.cutoffMs).toBe(nowMs);
+    expect(bounds.prevCutoffMs).toBe(Date.UTC(2025, 5, 1, 0, 0, 0, 123));
+
+    const now = new Date();
+    const y = now.getUTCFullYear();
+    // month_start_day=10：选一个「起始日 <= now < 结束日」的年份，使 cutoff=now
+    const targetYear = now.getTime() >= Date.UTC(y, 0, 10) ? y : y - 1;
+    const res = await call('GET', `/api/v1/read/ledgers/L24/annual-story?year=${targetYear}&zone=Asia/Shanghai`);
+    expect(res.status).toBe(200);
   });
 
   it('外币缺少 native_amount 时隐藏所有部分汇总', async () => {

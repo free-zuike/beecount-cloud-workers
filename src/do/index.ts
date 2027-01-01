@@ -250,6 +250,38 @@ export class BeeCountDO extends DurableObject<BackupPackEnv> {
     return new Response('Not found', { status: 404 });
   }
 
+  /**
+   * Durable Object 闹钟：清理到期的导入会话（/import/save 过期后由 alarm 回收）。
+   *
+   * Workers 运行时要求：类只要调用过 storage.setAlarm() 就必须实现本方法，否则
+   * setAlarm() 直接抛 TypeError（"Your Durable Object class must have an alarm()
+   * handler in order to call setAlarm()"）→ /import/save 失败 → 导入 upload 500。
+   */
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    const entries = await this.ctx.storage.list<{
+      data?: { userId?: string };
+      expiresAt?: number;
+    }>({ prefix: 'import:' });
+    let nextAlarm: number | null = null;
+    for (const [key, entry] of entries) {
+      const expiresAt = Number(entry?.expiresAt ?? 0);
+      if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+        await this.ctx.storage.delete(key);
+        const token = key.slice('import:'.length);
+        const userId = entry?.data?.userId;
+        if (userId) {
+          const activeKey = `import_active:${userId}`;
+          const activeToken = await this.ctx.storage.get<string | null>(activeKey);
+          if (activeToken === token) await this.ctx.storage.delete(activeKey);
+        }
+      } else if (nextAlarm === null || expiresAt < nextAlarm) {
+        nextAlarm = expiresAt;
+      }
+    }
+    if (nextAlarm !== null) await this.ctx.storage.setAlarm(nextAlarm);
+  }
+
   /** 打包备份：读 R2 sqlite（可选）→ 生成 db.json/附件/tar.gz（或 AES zip）→ 写回 R2
    *
    * sqliteR2Key 非空：有 CLOUDFLARE_API_TOKEN → 读取 db.sqlite3 + 清理运维表 +
