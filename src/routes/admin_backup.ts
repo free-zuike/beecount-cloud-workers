@@ -290,6 +290,22 @@ function nowUtc(): string {
 }
 
 /**
+ * 恢复后重建 sync_changes（协议形状、幂等）。要覆盖备份里实际导入了数据的所有用户 ——
+ * 备份可能带别的用户（按邮箱映射到现有账号，或新建账号），只给发起恢复的管理员重建，
+ * 这些用户的新设备 pull 会拿不到任何变更（预览 E2E 实测：新用户恢复后 pull 返回空）。
+ */
+async function rebuildSyncChangesAfterRestore(db: D1Database, callerUserId: string, affectedUserIds: string[] | undefined): Promise<void> {
+  const { createSyncChangesForUser } = await import('./backup');
+  for (const uid of new Set([callerUserId, ...(affectedUserIds ?? [])])) {
+    try {
+      await createSyncChangesForUser(db, uid);
+    } catch (e) {
+      serverLogger.error('src.routers.admin', `[Restore] Sync changes creation failed for ${uid}: ${e}`);
+    }
+  }
+}
+
+/**
  * 解析 schedule 的 remote_ids：读 backup_schedule_remotes M2M（对齐原版）。
  */
 async function resolveScheduleRemoteIds(db: D1Database, scheduleId: number | string): Promise<Array<string | number>> {
@@ -2123,12 +2139,7 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
 
     if (result.success) {
       // 重建 sync_changes，让 App 能同步到恢复后的数据
-      try {
-        const { createSyncChangesForUser } = await import('./backup');
-        await createSyncChangesForUser(db, userId);
-      } catch (e) {
-        serverLogger.error('src.routers.admin', `[Restore] Sync changes creation failed: ${e}`);
-      }
+      await rebuildSyncChangesAfterRestore(db, userId, result.affectedUserIds);
     }
 
     return c.json({ ok: true, message: result.message }, 200);
@@ -2357,12 +2368,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
     }, password);
 
     if (result.success) {
-      try {
-        const { createSyncChangesForUser } = await import('./backup');
-        await createSyncChangesForUser(db, userId);
-      } catch (e) {
-        serverLogger.error('src.routers.admin', `[Restore] Sync changes creation failed: ${e}`);
-      }
+      await rebuildSyncChangesAfterRestore(db, userId, result.affectedUserIds);
     }
 
     return c.json({
