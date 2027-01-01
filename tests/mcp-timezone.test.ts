@@ -50,6 +50,16 @@ describe('交易时间解析（对齐上游 parse_transaction_datetime）', () =
   it('非歧义时间正常解析（含 DST 生效期）', () => {
     expect(parseTxDatetime('2026-07-01T12:00:00', 'America/New_York')).toBe('2026-07-01T16:00:00.000Z');
   });
+
+  it('墙钟时间带毫秒（Date.now() 常态）也能唯一回代，且不破坏 DST 消歧', () => {
+    const wall = new Date(Date.UTC(2027, 0, 2, 16, 30, 45, 123));
+    expect(wallTimeCandidates(wall, 'UTC')).toHaveLength(1);
+    const shanghai = wallTimeCandidates(wall, 'Asia/Shanghai');
+    expect(shanghai).toHaveLength(1);
+    expect(shanghai[0].toISOString()).toBe('2027-01-02T08:30:45.123Z');
+    expect(wallTimeCandidates(new Date(Date.UTC(2026, 10, 1, 1, 30, 0, 123)), 'America/New_York')).toHaveLength(2);
+    expect(wallTimeCandidates(new Date(Date.UTC(2026, 2, 8, 2, 30, 0, 123)), 'America/New_York')).toHaveLength(0);
+  });
 });
 
 describe('查询边界（对齐上游 date_boundary）', () => {
