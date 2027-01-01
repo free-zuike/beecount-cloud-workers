@@ -9,7 +9,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { httpError, httpErrorPayload } from '../lib/http-error';
 import { getRequestId } from '../lib/request-id';
-import { deleteFromStorage } from '../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../lib/attachment-r2';
 import { buildTxUpsertPayload, TX_PROJECTION_COLS, type TxProjectionRow } from '../lib/tx-upsert-payload';
 import {
   buildAccountUpsertPayload, buildBudgetUpsertPayload, buildCategoryUpsertPayload,
@@ -222,9 +222,9 @@ backupRouter.delete('/clear-data', async (c) => {
     // 删账本会按外键级联删掉带 ledger_id 的 attachment_files 行，
     // 远端对象的 storage_path 必须在删账本之前取出，否则 R2 blob 会变成任何清理器都找不到的孤儿
     const attachmentFiles = await db
-      .prepare('SELECT id, storage_path FROM attachment_files WHERE user_id = ?')
+      .prepare('SELECT id, sha256, storage_path FROM attachment_files WHERE user_id = ?')
       .bind(userId)
-      .all<{ id: string; storage_path: string | null }>();
+      .all<{ id: string; sha256: string | null; storage_path: string | null }>();
 
     // 2. 删除所有账本（会通过外键级联删除大部分数据）
     const ledgers = await db
@@ -264,7 +264,7 @@ backupRouter.delete('/clear-data', async (c) => {
     for (const att of attachmentFiles.results ?? []) {
       if (!att.storage_path) continue;
       try {
-        await deleteFromStorage(db, { R2: c.env.R2 }, att.storage_path.replace(/^beecount\//, ''));
+        await deleteAttachmentObjects(db, { R2: c.env.R2 }, att);
       } catch { /* best-effort */ }
     }
 

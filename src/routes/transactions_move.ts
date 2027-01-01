@@ -23,6 +23,7 @@ import { randomUUID } from 'crypto';
 
 import { serverLogger } from '../lib/logger';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage } from '../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../lib/attachment-r2';
 import { hashRequest } from '../lib/idempotency';
 import { TX_PROJECTION_COLS, type TxProjectionRow } from '../lib/tx-upsert-payload';
 import { toPydanticUtcIso, toPythonUtcIso, toStorageUtcIso } from '../lib/datetime';
@@ -251,11 +252,11 @@ async function gcMovedSourceAttachments(
       ).first<{ cnt: number }>();
       if (ref?.cnt) continue;
       const att = await db.prepare(
-        "SELECT id, storage_path FROM attachment_files WHERE id = ? AND ledger_id = ? AND attachment_kind = 'transaction'"
-      ).bind(fileId, sourceLedgerId).first<{ id: string; storage_path: string }>();
+        "SELECT id, sha256, storage_path FROM attachment_files WHERE id = ? AND ledger_id = ? AND attachment_kind = 'transaction'"
+      ).bind(fileId, sourceLedgerId).first<{ id: string; sha256: string | null; storage_path: string }>();
       if (!att) continue;
       if (att.storage_path) {
-        try { await deleteFromStorage(db, env, att.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+        try { await deleteAttachmentObjects(db, env, att); } catch { /* ignore */ }
       }
       await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
     } catch { /* best-effort */ }

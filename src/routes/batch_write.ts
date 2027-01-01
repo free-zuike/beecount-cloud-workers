@@ -22,6 +22,7 @@ import { serverLogger } from '../lib/logger';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage, r2ObjectExists } from '../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../lib/attachment-r2';
 import { randomUUID } from 'crypto';
 import { insertAuditRecord } from '../lib/audit';
 import { idempotencyMiddleware } from '../lib/idempotency';
@@ -181,11 +182,11 @@ async function gcLedgerAttachments(
       ).bind(ledgerId, cf1, cf2, `"${fileId}":`).first<{ cnt: number }>();
       if (ref?.cnt) continue;
       const att = await db.prepare(
-        'SELECT id, storage_path FROM attachment_files WHERE id = ? AND ledger_id = ?'
-      ).bind(fileId, ledgerId).first<{ id: string; storage_path: string }>();
+        'SELECT id, sha256, storage_path FROM attachment_files WHERE id = ? AND ledger_id = ?'
+      ).bind(fileId, ledgerId).first<{ id: string; sha256: string | null; storage_path: string }>();
       if (!att) continue;
       if (att.storage_path) {
-        try { await deleteFromStorage(db, env, att.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+        try { await deleteAttachmentObjects(db, env, att); } catch { /* ignore */ }
       }
       await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
     } catch { /* best-effort */ }

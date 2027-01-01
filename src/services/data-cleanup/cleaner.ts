@@ -6,7 +6,7 @@
  */
 
 import type { CleanupRecord, CleanupResult } from './types';
-import { deleteFromStorage } from '../../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../../lib/attachment-r2';
 import { buildTxUpsertPayload, TX_PROJECTION_COLS, type TxProjectionRow } from '../../lib/tx-upsert-payload';
 import { deleteOrphanCategory } from '../category-orphans';
 
@@ -153,15 +153,15 @@ async function deleteAttachmentWithFile(
 ): Promise<void> {
   if (!record.row_id) throw new Error('attachment record 缺 row_id');
   const att = await db.prepare(
-    'SELECT storage_path FROM attachment_files WHERE id = ?'
-  ).bind(record.row_id).first<{ storage_path: string }>();
+    'SELECT sha256, storage_path FROM attachment_files WHERE id = ?'
+  ).bind(record.row_id).first<{ sha256: string | null; storage_path: string }>();
   await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(record.row_id).run();
   if (att?.storage_path) {
     try {
       // 统一删除入口：storage-adapter 内部加 beecount/ 前缀并覆盖 R2 + 所有远端，
       // 与 write.ts / sync.ts 的 GC 一致（直接 r2.delete(storage_path) 会因前缀
       // 不匹配而漏删实际对象，产生「R2 有对象无行」残留）。
-      await deleteFromStorage(db, { R2: r2 }, att.storage_path.replace(/^beecount\//, ''));
+      await deleteAttachmentObjects(db, { R2: r2 }, { id: record.row_id, ...att });
     } catch {
       // R2 unlink 失败不阻塞（对齐原版 warn 不抛）
     }
@@ -224,12 +224,12 @@ async function consolidateDupRef(
   }
 
   const att = await db.prepare(
-    'SELECT storage_path FROM attachment_files WHERE id = ?'
-  ).bind(dupId).first<{ storage_path: string }>();
+    'SELECT sha256, storage_path FROM attachment_files WHERE id = ?'
+  ).bind(dupId).first<{ sha256: string | null; storage_path: string }>();
   await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(dupId).run();
   if (att?.storage_path) {
     try {
-      await deleteFromStorage(db, { R2: r2 }, att.storage_path.replace(/^beecount\//, ''));
+      await deleteAttachmentObjects(db, { R2: r2 }, { id: dupId, ...att });
     } catch {
       // 对象删除失败不阻塞（内容同 sha，保留行对象仍在）
     }

@@ -2,7 +2,7 @@
  * 投影应用：user-global（category/account/tag/rate）与 ledger-scoped（transaction 等）变更落投影。
  * 写入统一收集到 PushApplyContext.batchCollector，由 push 流程按批执行。
  */
-import { deleteFromStorage } from '../../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../../lib/attachment-r2';
 import { isAttachmentStillReferenced } from '../../lib/attachment-reference';
 import { normalizeTransactionAccounts, type TxAccountColumns } from '../../lib/transaction-normalization';
 import { serverLogger } from '../../lib/logger';
@@ -105,11 +105,9 @@ export async function applyUserChangeToProjection(
               .first<{ cnt: number }>();
             if (txRef && txRef.cnt > 0) continue;
             const iconRow = await db.prepare(
-              "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
-            ).bind(fileId).first<{ storage_path: string }>();
-            if (iconRow?.storage_path) {
-              await deleteFromStorage(db, { R2: r2 }, iconRow.storage_path.replace(/^beecount\//, ''));
-            }
+              "SELECT sha256, storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
+            ).bind(fileId).first<{ sha256: string | null; storage_path: string }>();
+            await deleteAttachmentObjects(db, { R2: r2 }, { id: fileId, ...iconRow });
             await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
           } catch { /* best-effort */ }
         }
@@ -723,9 +721,7 @@ export async function applyChangeToProjection(
             });
             if (stillReferenced) continue;
 
-            if (attFile.storage_path) {
-              await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
-            }
+            await deleteAttachmentObjects(db, { R2: r2 }, { id: fileId, ...attFile });
             await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
           }
 
@@ -742,9 +738,7 @@ export async function applyChangeToProjection(
               scope: { ledgerId },
             });
             if (stillReferenced) continue;
-            if (attFile.storage_path) {
-              await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
-            }
+            await deleteAttachmentObjects(db, { R2: r2 }, attFile);
             await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(attFile.id).run();
           }
         };
@@ -994,9 +988,7 @@ export async function applyChangeToProjection(
                   ...(excludeSelf ? { exclude: { ledgerId, syncId: change.entity_sync_id } } : {}),
                 });
                 if (stillReferenced) continue;
-                if (attFile.storage_path) {
-                  await deleteFromStorage(db, { R2: r2 }, attFile.storage_path.replace(/^beecount\//, ''));
-                }
+                await deleteAttachmentObjects(db, { R2: r2 }, { id: fileId, ...attFile });
                 await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
               } catch (gcErr) {
                 serverLogger.info('src.routers.sync', '[SYNC] attachment gc skipped:', (gcErr as Error).message);

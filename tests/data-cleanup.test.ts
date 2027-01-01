@@ -240,6 +240,57 @@ describe('B 类:附件孤儿扫描(本地 R2 模型,对齐上游语义)', () => 
     } as unknown as R2Bucket;
     const report = await scanAll(db, r2);
     expect(report.file_orphans.some(r => r.type === 'disk_file_no_row')).toBe(true);
+    // 同一 key 在多个前缀下只报一次
+    expect(report.file_orphans.filter(r => r.type === 'disk_file_no_row').length).toBe(1);
+  });
+
+  it('B3:thumbnails/ 缩略图缓存 — 所属附件行已删 → disk_file_no_row；行仍在 → 不算孤儿', async () => {
+    seedUserLedger();
+    addAttachment({ id: 'att-ok', storage_path: 'attachments/ok.png' });
+    const shaLive = 'a'.repeat(64);
+    const shaGhost = 'b'.repeat(64);
+    sqlite.prepare('UPDATE attachment_files SET sha256 = ? WHERE id = ?').run(shaLive, 'att-ok');
+    const listed: string[] = [];
+    const r2 = {
+      head: async (key: string) => (key === 'attachments/ok.png' ? { key } : null),
+      list: async (opts: { prefix: string }) => {
+        listed.push(opts.prefix);
+        if (opts.prefix === 'beecount/thumbnails/') {
+          return {
+            objects: [
+              { key: `beecount/thumbnails/v1/att-ok_${shaLive}.jpg`, size: 1 },
+              { key: `beecount/thumbnails/v1/ghost-file_${shaGhost}.jpg`, size: 1 },
+            ],
+            truncated: false,
+          };
+        }
+        return { objects: [], truncated: false };
+      },
+      delete: async () => {},
+    } as unknown as R2Bucket;
+    const report = await scanAll(db, r2);
+    expect(listed).toContain('beecount/thumbnails/');
+    const orphans = report.file_orphans.filter(r => r.type === 'disk_file_no_row');
+    expect(orphans.map(r => r.file_path)).toEqual([`beecount/thumbnails/v1/ghost-file_${shaGhost}.jpg`]);
+  });
+
+  it('B3 清理：孤儿缩略图缓存对象按完整 key 从 R2 删除', async () => {
+    seedUserLedger();
+    const shaGhost = 'c'.repeat(64);
+    const deleted: string[] = [];
+    const r2 = {
+      head: async () => null,
+      list: async (opts: { prefix: string }) => (opts.prefix === 'beecount/thumbnails/'
+        ? { objects: [{ key: `beecount/thumbnails/v1/ghost-file_${shaGhost}.jpg`, size: 1 }], truncated: false }
+        : { objects: [], truncated: false }),
+      delete: async (key: string) => { deleted.push(key); },
+    } as unknown as R2Bucket;
+    const report = await scanAll(db, r2);
+    const records = report.file_orphans.filter(r => r.type === 'disk_file_no_row');
+    expect(records.length).toBe(1);
+    const result = await clean(db, records as any, r2);
+    expect(result.success_count).toBe(1);
+    expect(deleted).toEqual([`beecount/thumbnails/v1/ghost-file_${shaGhost}.jpg`]);
   });
 
   it('B4:tx attachments_json 引用不存在的 fileId → tx_ref_broken_attachment', async () => {

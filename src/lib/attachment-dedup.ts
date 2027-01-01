@@ -1,5 +1,5 @@
 import { serverLogger } from './logger';
-import { deleteFromStorage } from './storage-adapter';
+import { deleteAttachmentObjects } from './attachment-r2';
 
 /**
  * 附件竞态清扫：同一 (sha256, ledger_id, attachment_kind) 只保留最早一行。
@@ -24,12 +24,12 @@ export async function sweepDuplicateAttachments(
   try {
     const rows = await db
       .prepare(
-        `SELECT id, storage_path FROM attachment_files
+        `SELECT id, sha256, storage_path FROM attachment_files
          WHERE sha256 = ? AND ledger_id = ? AND attachment_kind = ?
          ORDER BY created_at ASC, id ASC`
       )
       .bind(sha256, ledgerId, kind)
-      .all<{ id: string; storage_path: string | null }>();
+      .all<{ id: string; sha256: string; storage_path: string | null }>();
 
     const dups = rows.results.slice(1);
     if (dups.length === 0) return 0;
@@ -49,7 +49,7 @@ export async function sweepDuplicateAttachments(
       if (ref && ref.cnt > 0) continue;
 
       if (dup.storage_path) {
-        await deleteFromStorage(db, env as { R2?: R2Bucket }, dup.storage_path.replace(/^beecount\//, ''));
+        await deleteAttachmentObjects(db, env as { R2?: R2Bucket }, dup);
       }
       await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(dup.id).run();
       removed++;

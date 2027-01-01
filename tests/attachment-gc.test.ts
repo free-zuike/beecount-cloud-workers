@@ -9,6 +9,7 @@
 // 豁免：例 9（dedup/空输入）为函数内部细节，本地无独立函数。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'crypto';
 import { Hono } from 'hono';
 import writeRouter from '../src/routes/write';
 
@@ -83,14 +84,18 @@ const DDL = `
   CREATE TABLE user_category_projection (sync_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, kind TEXT, level INTEGER, sort_order INTEGER, icon TEXT, icon_type TEXT, custom_icon_path TEXT, icon_cloud_file_id TEXT, icon_cloud_sha256 TEXT, parent_name TEXT, parent_sync_id TEXT, source_change_id INTEGER DEFAULT 0);
   CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, ledger_id TEXT, action TEXT, metadata_json TEXT, created_at TEXT);
   CREATE TABLE backup_remotes (id TEXT PRIMARY KEY, backend_type TEXT, config_summary TEXT);
+  CREATE TABLE read_budget_projection (ledger_id TEXT, sync_id TEXT, user_id TEXT, budget_type TEXT, category_sync_id TEXT, amount REAL, period TEXT, start_day INTEGER, enabled INTEGER DEFAULT 1, source_change_id INTEGER DEFAULT 0, PRIMARY KEY (ledger_id, sync_id));
+  CREATE TABLE sync_cursors (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, device_id TEXT, ledger_external_id TEXT, last_cursor INTEGER DEFAULT 0, updated_at TEXT);
 `;
 
-function seedAttachment(fileId: string, opts: { storagePath?: string; kind?: string } = {}) {
+function seedAttachment(fileId: string, opts: { storagePath?: string; kind?: string; sha256?: string } = {}) {
   sqlite.prepare(
     `INSERT INTO attachment_files (id, ledger_id, user_id, sha256, size_bytes, mime_type, file_name, storage_path, attachment_kind, created_at)
      VALUES (?, 'lg1', ?, ?, 5, 'image/png', 'a.png', ?, ?, '2025-01-01T00:00:00Z')`
-  ).run(fileId, USER, fileId, opts.storagePath ?? `attachments/L1/${fileId}.jpg`, opts.kind ?? 'transaction');
+  ).run(fileId, USER, opts.sha256 ?? fileId, opts.storagePath ?? `attachments/L1/${fileId}.jpg`, opts.kind ?? 'transaction');
 }
+
+const thumbKey = (id: string, sha: string) => `beecount/thumbnails/v1/${id}_${sha}.jpg`;
 
 function seedTx(syncId: string, attachments: Array<{ cloudFileId: string }>) {
   sqlite.prepare(
@@ -173,6 +178,34 @@ describe('attachment GC（移植上游 test_attachment_gc.py，集成断言）',
     const row = sqlite.prepare('SELECT COUNT(*) AS c FROM attachment_files WHERE id = ?').get('f-orphan') as { c: number };
     expect(row.c).toBe(0);
     expect(r2Calls.some(k => k.includes('f-orphan'))).toBe(true);
+  });
+
+  it('删交易 → 该附件的 R2 缩略图缓存（原图 + thumbnails/v1/<id>_<sha256>.jpg）一并删除', async () => {
+    const sha = createHash('sha256').update('receipt').digest('hex');
+    seedAttachment('f-thumb', { sha256: sha });
+    seedTx('tx-1', [{ cloudFileId: 'f-thumb' }]);
+    const r2 = makeR2();
+
+    const res = await deleteTx('tx-1', r2);
+    expect(res.status).toBe(200);
+    expect(r2Calls).toContain(`beecount/attachments/L1/f-thumb.jpg`);
+    expect(r2Calls).toContain(thumbKey('f-thumb', sha));
+  });
+
+  it('删账本 → 账本下所有附件的原图与缩略图缓存一并删除', async () => {
+    const sha = createHash('sha256').update('ledger pic').digest('hex');
+    seedAttachment('f-ledger', { sha256: sha, storagePath: 'attachments/L1/f-ledger.png' });
+    seedTx('tx-1', [{ cloudFileId: 'f-ledger' }]);
+    const r2 = makeR2();
+
+    const res = await app.request('/api/v1/write/ledgers/L1', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'X-Device-ID': 'd1', 'CF-Connecting-IP': '127.0.0.1' },
+      body: JSON.stringify({ base_change_id: 0 }),
+    }, env(r2));
+    expect(res.status).toBe(200);
+    expect(r2Calls).toContain('beecount/attachments/L1/f-ledger.png');
+    expect(r2Calls).toContain(thumbKey('f-ledger', sha));
   });
 
   it('另一笔 tx 还引用 → 保留（共享附件不误删）', async () => {
