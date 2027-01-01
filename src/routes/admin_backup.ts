@@ -2384,6 +2384,7 @@ backupRouter.post('/restore-from-r2', async (c) => {
  */
 backupRouter.delete('/phantom-devices', async (c) => {
   const db = c.env.DB;
+  // 本 router 整体挂 requireAdmin：管理员清理所有用户在恢复过程中误建的占位设备，跨用户是预期行为
   const result = await db.prepare(`DELETE FROM devices WHERE name = 'restored-device'`).run();
   return c.json({ deleted: result.meta?.changes || 0 });
 });

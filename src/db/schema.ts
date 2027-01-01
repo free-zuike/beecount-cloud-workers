@@ -8,6 +8,32 @@ export const SCHEMA_VERSION = 13;
 // 把 D1 免费版每日 10 万行写入配额瞬间烧光（曾经 1 小时烧穿）。
 const MIGRATION_RETRY_BACKOFF_MS = 30 * 60 * 1000;
 
+/**
+ * 把 read_tx_projection.happened_at 归一化为固定 3 位毫秒 UTC Z 文本（v13）。
+ * 幂等（已规范的行被 GLOB 过滤），按 rowid 分块避免单条 UPDATE 过大；
+ * 返回改写行数。schema 迁移与备份恢复（restore-service）共用：
+ * 恢复旧备份会把 Python/旧 Web 格式（`2026-12-30 13:56:00.819058` / `+00:00`）原样写回。
+ */
+export async function normalizeProjectionHappenedAt(db: D1Database, chunkSize = 5000): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < 100000; i++) {
+    const r = await db.prepare(
+      `UPDATE read_tx_projection
+       SET happened_at = strftime('%Y-%m-%dT%H:%M:%fZ', happened_at)
+       WHERE rowid IN (
+         SELECT rowid FROM read_tx_projection
+         WHERE happened_at IS NOT NULL
+           AND strftime('%Y-%m-%dT%H:%M:%fZ', happened_at) IS NOT NULL
+           AND happened_at NOT GLOB '????-??-??T??:??:??.???Z'
+         LIMIT ?)`
+    ).bind(chunkSize).run();
+    const changes = Number(r.meta?.changes ?? 0);
+    total += changes;
+    if (changes < chunkSize) break;
+  }
+  return total;
+}
+
 export async function initializeDatabase(db: D1Database): Promise<void> {
   try {
     console.log('[INIT] Checking and creating database tables...');
@@ -16,10 +42,21 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     // worker 冷启动不再重复执行 40+ 条 CREATE/ALTER，省 D1 行读取）。
     try {
       const meta = await db.prepare(
-        `SELECT value FROM app_metadata WHERE key = 'schema_version'`
-      ).first<{ value: string }>();
-      if (meta?.value === String(SCHEMA_VERSION)) {
+        `SELECT key, value FROM app_metadata WHERE key IN ('schema_version', 'happened_at_normalize_pending')`
+      ).all<{ key: string; value: string }>();
+      const version = meta.results?.find(r => r.key === 'schema_version')?.value;
+      if (version === String(SCHEMA_VERSION)) {
         console.log('[INIT] Schema already at version', SCHEMA_VERSION, '— skipped');
+        // v13 数据归一化上次失败 → 在快路径里重试（幂等、分块），成功后清标记
+        if (meta.results?.some(r => r.key === 'happened_at_normalize_pending')) {
+          try {
+            await normalizeProjectionHappenedAt(db);
+            await db.prepare(`DELETE FROM app_metadata WHERE key = 'happened_at_normalize_pending'`).run();
+            console.log('[INIT] v13 happened_at normalization retry succeeded');
+          } catch (err) {
+            console.warn('[INIT] v13 happened_at normalization retry failed:', (err as Error).message);
+          }
+        }
         return;
       }
     } catch { /* app_metadata 表尚未创建（首次初始化），继续走完整 DDL */ }
@@ -1095,15 +1132,18 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
 
     // v13：统一 read_tx_projection.happened_at 为固定 3 位毫秒 UTC Z 文本，
     // 避免 App（.000Z）与 Web（+00:00 / 无小数）混存导致排序和日期边界比较错乱。
+    // 失败时留 pending 标记（版本号照常推进），后续冷启动在快路径里重试，不阻塞请求。
     try {
-      await db.prepare(
-        `UPDATE read_tx_projection
-         SET happened_at = strftime('%Y-%m-%dT%H:%M:%fZ', happened_at)
-         WHERE happened_at IS NOT NULL
-           AND strftime('%Y-%m-%dT%H:%M:%fZ', happened_at) IS NOT NULL
-           AND happened_at NOT GLOB '????-??-??T??:??:??.???Z'`
-      ).run();
-    } catch { /* 表结构异常时跳过数据修复，不影响初始化主流程 */ }
+      await normalizeProjectionHappenedAt(db);
+    } catch (err) {
+      console.warn('[INIT] v13 happened_at normalization failed, will retry on next cold start:', (err as Error).message);
+      try {
+        await db.prepare(
+          `INSERT OR REPLACE INTO app_metadata (key, value, updated_at)
+           VALUES ('happened_at_normalize_pending', '1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`
+        ).run();
+      } catch { /* 标记写不进去也只能放弃 */ }
+    }
 
     // v8：旧 MCP 写入的周期规则行 revision 可能为 NULL/0（关闭/停用需要
     // expected_revision 比对，前端会带上列表返回的 revision）—— 幂等回填为 1。

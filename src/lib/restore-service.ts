@@ -205,6 +205,34 @@ function parseTar(data: Uint8Array): { name: string; size: number; data: Uint8Ar
 }
 
 /**
+ * 按外键依赖排序：父表先于子表。
+ *
+ * D1 不能关闭外键（每个查询都在隐式事务里 foreign_keys=on，`PRAGMA foreign_keys = OFF`
+ * 实测无效），而备份按表名字母序 dump —— `attachment_files` / `ledger_members` 排在
+ * `ledgers` 之前、所有子表排在 `users` 之前；不排序会整批 `FOREIGN KEY constraint failed`。
+ * 环（自引用等）按原顺序落下。
+ */
+async function orderByForeignKeyDependencies(db: D1Database, tableNames: string[]): Promise<string[]> {
+  const deps = new Map<string, string[]>();
+  for (const t of tableNames) {
+    const r = await db.prepare(`PRAGMA foreign_key_list("${t}")`).all<{ table: string }>();
+    deps.set(t, [...new Set((r.results ?? []).map(x => x.table).filter(p => p && p !== t && tableNames.includes(p)))]);
+  }
+  const out: string[] = [];
+  const state = new Map<string, 1 | 2>();
+  const visit = (t: string): void => {
+    const s = state.get(t);
+    if (s) return;
+    state.set(t, 1);
+    for (const p of deps.get(t) ?? []) visit(p);
+    state.set(t, 2);
+    out.push(t);
+  };
+  for (const t of tableNames) visit(t);
+  return out;
+}
+
+/**
  * 导入数据到 D1
  * 策略：先查表的实际列，只导入匹配的列，保留原始 user_id
  * userIdMapping: 备份中旧 user_id → 现有用户实际 user_id 的映射（按邮箱匹配）
@@ -222,23 +250,16 @@ async function importToD1(
   const existingTablesResult = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all<{ name: string }>();
   const existingTableNames = new Set((existingTablesResult.results || []).map(r => r.name));
 
-  const tableNames = Object.keys(tables);
-  for (const tableName of tableNames) {
+  // 跳过运维表，这些是运行时数据，不应被备份覆盖
+  const SKIP_TABLES = new Set(['backup_runs', 'backup_run_targets', 'backup_restores', 'backup_snapshots', 'sync_cursors', 'sync_push_idempotency', 'mcp_call_logs']);
+
+  // 只处理 D1 中存在且不在跳过名单里的表，并按外键依赖排序（父表先导）
+  const importable = Object.keys(tables).filter(t =>
+    Array.isArray(tables[t]) && tables[t].length > 0 && !SKIP_TABLES.has(t) && existingTableNames.has(t));
+  const orderedNames = await orderByForeignKeyDependencies(db, importable);
+
+  for (const tableName of orderedNames) {
     const rows = tables[tableName];
-    if (!Array.isArray(rows) || rows.length === 0) continue;
-
-    // 跳过运维表，这些是运行时数据，不应被备份覆盖
-    const SKIP_TABLES = new Set(['backup_runs', 'backup_run_targets', 'backup_restores', 'backup_snapshots', 'sync_cursors', 'sync_push_idempotency', 'mcp_call_logs']);
-    if (SKIP_TABLES.has(tableName)) {
-      console.debug(`[Restore] Skipping ${tableName}: operational table`);
-      continue;
-    }
-
-    // 跳过 D1 中不存在的表
-    if (!existingTableNames.has(tableName)) {
-      console.debug(`[Restore] Skipping table ${tableName}: not found in D1`);
-      continue;
-    }
 
     // 获取表的实际列
     const tableInfoResult = await db.prepare(`PRAGMA table_info("${tableName}")`).all<{ name: string; pk: number }>();
@@ -263,9 +284,19 @@ async function importToD1(
       console.debug(`[Restore] ${tableName}: skipping columns: ${missingInD1.join(', ')}`);
     }
 
-    // 获取主键列（用于 INSERT OR REPLACE）
+    // 主键齐全时用 ON CONFLICT DO UPDATE：`INSERT OR REPLACE` 会先 DELETE 再 INSERT，
+    // 在 D1（外键不可关）上触发 ON DELETE CASCADE，把先导入/已存在的子表行级联删掉
+    // （实测：同账号恢复后 attachment_files / ledger_members 归零），还会改变投影 rowid。
     const pkColumns = tableInfoRows.filter(c => c.pk > 0).map(c => c.name);
-    const useReplace = pkColumns.length > 0;
+    const canUpsert = pkColumns.length > 0 && pkColumns.every(c => matchedColumns.includes(c));
+    // users：现有用户保留自己的 password_hash（只从 SET 里排除；列里仍带备份值供新用户插入——
+    // SQLite 先做 INSERT 的 NOT NULL 检查再走 DO UPDATE，直接去掉列会让整批失败）
+    const keepOnUpdate = new Set(tableName === 'users' ? ['password_hash'] : []);
+    const updateCols = matchedColumns.filter(c => !pkColumns.includes(c) && !keepOnUpdate.has(c));
+    const conflictSql = !canUpsert ? ''
+      : updateCols.length === 0 ? ` ON CONFLICT(${pkColumns.map(c => `"${c}"`).join(', ')}) DO NOTHING`
+      : ` ON CONFLICT(${pkColumns.map(c => `"${c}"`).join(', ')}) DO UPDATE SET ${updateCols
+          .map(c => `"${c}" = excluded."${c}"`).join(', ')}`;
 
     // 批量插入（每批最多 100 条，避免超过 Workers 子请求限制）
     let importedCount = 0;
@@ -273,7 +304,7 @@ async function importToD1(
     for (let i = 0; i < rows.length; i += BATCH_SIZE) {
       const batch = rows.slice(i, i + BATCH_SIZE);
       const stmts: D1PreparedStatement[] = [];
-      
+
       for (const row of batch) {
         const record = row as Record<string, unknown>;
         // 如果指定了 userIdMapping，替换 user_id 列
@@ -284,24 +315,13 @@ async function importToD1(
         if (tableName === 'users' && userIdMapping && record['id'] && userIdMapping[String(record['id'])]) {
           continue;
         }
-        // users 表：保留现有用户的 password_hash
-        if (tableName === 'users' && record['id']) {
-          const existingUser = await db.prepare('SELECT id FROM users WHERE id = ?').bind(record['id']).first<{ id: string }>();
-          if (existingUser) {
-            const skipPassword = matchedColumns.indexOf('password_hash');
-            if (skipPassword >= 0) {
-              matchedColumns.splice(skipPassword, 1);
-            }
-          }
-        }
         const values = matchedColumns.map(col => record[col] ?? null);
-        if (useReplace) {
-          stmts.push(db.prepare(`INSERT OR REPLACE INTO "${tableName}" (${matchedColumns.map(c => `"${c}"`).join(',')}) VALUES (${matchedColumns.map(() => '?').join(',')})`).bind(...values));
-        } else {
-          stmts.push(db.prepare(`INSERT INTO "${tableName}" (${matchedColumns.map(c => `"${c}"`).join(',')}) VALUES (${matchedColumns.map(() => '?').join(',')})`).bind(...values));
-        }
+        stmts.push(
+          db.prepare(`INSERT INTO "${tableName}" (${matchedColumns.map(c => `"${c}"`).join(',')}) VALUES (${matchedColumns.map(() => '?').join(',')})${conflictSql}`)
+            .bind(...values),
+        );
       }
-      
+
       if (stmts.length > 0) {
         try {
           await db.batch(stmts);
@@ -465,8 +485,8 @@ export async function performRestore(
   preloadedData?: Uint8Array,
 ): Promise<RestoreResult> {
   try {
-    // 禁用外键约束，防止 INSERT OR REPLACE 触发 ON DELETE CASCADE 删除关联数据
-    await db.prepare('PRAGMA foreign_keys = OFF').run();
+    // 注意：D1 不能关闭外键（PRAGMA foreign_keys = OFF 无效，实测仍为 1），
+    // 导入顺序与冲突语义由 importToD1 负责（父表先导 + ON CONFLICT DO UPDATE）。
 
     // Phase 1: 下载并解压（支持加密备份）
     onProgress?.({ phase: 'downloading', bytesTransferred: 0, bytesTotal: 0 });
@@ -502,6 +522,20 @@ export async function performRestore(
 
     const { tablesImported, rowsImported, errors } = await importToD1(db, tables, userIdMapping);
 
+    // 旧备份（Python / 旧 Web）会把 happened_at 以 `2026-12-30 13:56:00.819058` / `+00:00`
+    // 原样写回，而 v13 schema 迁移不会重跑 —— 这里复用同一归一化，避免排序/日期边界再次错乱
+    if (tablesImported > 0) {
+      try {
+        const hasProjection = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='read_tx_projection'`).first<{ name: string }>();
+        if (hasProjection) {
+          const { normalizeProjectionHappenedAt } = await import('../db/schema');
+          await normalizeProjectionHappenedAt(db);
+        }
+      } catch (e) {
+        errors.push(`happened_at normalization: ${(e as Error).message}`);
+      }
+    }
+
     const errMsg = errors.length > 0 ? ` (${errors.length} errors: ${errors.slice(0, 3).join('; ')})` : '';
     onProgress?.({ phase: 'importing', bytesTransferred: totalBytes, bytesTotal: totalBytes });
 
@@ -511,16 +545,18 @@ export async function performRestore(
     // 对齐头像：原版 avatar_file_id 是纯文件名，改写成 worker 的 R2 key 格式
     const remappedAvatars = await remapAvatarFileIds(db, uploadedKeys);
 
-    // 重新启用外键约束
-    await db.prepare('PRAGMA foreign_keys = ON').run();
-
     onProgress?.({ phase: 'uploading', bytesTransferred: attachmentsUploaded, bytesTotal: attachments.size });
 
-    onProgress?.({ phase: 'done', bytesTransferred: 0, bytesTotal: 0 });
+    // 有表导入失败（外键/唯一约束等）就是部分恢复，不能报成功：
+    // 调用方会按 success 把 backup_restores 记成 done 并重建 sync_changes
+    const success = errors.length === 0;
+    onProgress?.({ phase: success ? 'done' : 'failed', bytesTransferred: 0, bytesTotal: 0, message: success ? undefined : `Restore incomplete${errMsg}` });
 
     return {
-      success: true,
-      message: `Restored ${tablesImported} tables, ${rowsImported} rows, ${attachmentsUploaded} attachments, ${remapped} storage_path remapped, ${remappedAvatars} avatars remapped${errMsg}`,
+      success,
+      message: success
+        ? `Restored ${tablesImported} tables, ${rowsImported} rows, ${attachmentsUploaded} attachments, ${remapped} storage_path remapped, ${remappedAvatars} avatars remapped`
+        : `Restore incomplete: ${tablesImported} tables, ${rowsImported} rows, ${attachmentsUploaded} attachments imported${errMsg}`,
       tablesImported,
       rowsImported,
       attachmentsUploaded,
