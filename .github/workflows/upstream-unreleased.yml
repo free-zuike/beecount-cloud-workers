@@ -119,6 +119,13 @@ jobs:
           --upstream-dir .parity/upstream
           --upstream-ref "unreleased@${{ steps.range.outputs.main_commit }} (${{ steps.range.outputs.tag }}..main)"
 
+      - name: Validate unreleased frontend drift (no merge)
+        if: steps.range.outputs.has_unreleased == 'true'
+        run: >-
+          node scripts/parity/check-frontend-drift.mjs
+          --upstream-dir .parity/upstream
+          --upstream-ref "unreleased@${{ steps.range.outputs.main_commit }} (${{ steps.range.outputs.tag }}..main)"
+
       - name: Upload validation report
         if: always() && steps.range.outputs.has_unreleased == 'true'
         uses: actions/upload-artifact@v4

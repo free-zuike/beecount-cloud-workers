@@ -39,6 +39,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'frontend/**'
       - 'scripts/parity/**'
       - 'package.json'
       - 'package-lock.json'
@@ -49,6 +50,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'frontend/**'
       - 'scripts/parity/**'
       - 'package.json'
       - 'package-lock.json'
@@ -223,6 +225,12 @@ jobs:
           if [ -n "${{ steps.overlay.outputs.label }}" ]; then
             echo "叠加修正: ${{ steps.overlay.outputs.label }}"
           fi
+
+      - name: Frontend drift check (unsynced upstream frontend must fail)
+        run: >-
+          node scripts/parity/check-frontend-drift.mjs
+          --upstream-dir .parity/upstream
+          --upstream-ref "${{ steps.upstream.outputs.ref }}@${{ steps.upstream_sha.outputs.sha }}"
 
       - name: Setup Python
         uses: actions/setup-python@v6
