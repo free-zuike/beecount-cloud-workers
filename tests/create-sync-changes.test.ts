@@ -44,6 +44,7 @@ afterEach(() => sqlite.close());
 const changes = (type: string) => sqlite.prepare(
   `SELECT change_id, ledger_id, entity_sync_id, action, payload_json, scope, user_id FROM sync_changes WHERE entity_type = ? ORDER BY change_id`,
 ).all(type) as { change_id: number; ledger_id: string | null; entity_sync_id: string; action: string; payload_json: string; scope: string; user_id: string }[];
+const rows = (sql: string, ...p: (string | number)[]) => sqlite.prepare(sql).all(...p) as Record<string, unknown>[];
 const parse = (s: string) => JSON.parse(s) as Record<string, unknown>;
 
 describe('createSyncChangesForUser：按协议形状重建 sync_changes', () => {
@@ -154,5 +155,69 @@ describe('DELETE /backup/phantom-devices', () => {
     const res = await app.request('/api/v1/backup/phantom-devices', { method: 'DELETE', headers: { 'X-User': 'admin-1' } }, { DB: db, JWT_SECRET: 'x' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ deleted: 2 });
+  });
+});
+
+// ---- 预览 E2E 实测发现：restore-from-r2 被 backup.ts 的旧 handler 遮蔽，恢复后不重建 sync_changes ----
+import { gzipSync } from 'node:zlib';
+
+function buildTar(files: Record<string, Uint8Array>): Uint8Array {
+  const chunks: Buffer[] = [];
+  for (const [name, data] of Object.entries(files)) {
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100, 'utf8'); header.write('0000644\0', 100); header.write('0000000\0', 108); header.write('0000000\0', 116);
+    header.write(data.length.toString(8).padStart(11, '0') + '\0', 124); header.write('00000000000\0', 136);
+    header.write(' ' + '0'.repeat(7), 148); header.write('0', 156); header.write('ustar\0', 257); header.write('00', 263);
+    let sum = 0; for (const b of header) sum += b; header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    chunks.push(header, Buffer.from(data));
+    const pad = (512 - (data.length % 512)) % 512; if (pad) chunks.push(Buffer.alloc(pad));
+  }
+  chunks.push(Buffer.alloc(1024));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+describe('POST /backup/restore-from-r2（按 index.ts 顺序同时挂两个 router）', () => {
+  it('备份带新用户且不含 sync_changes → 恢复后为新用户重建协议形状的变更，新设备 pull 能拿到', async () => {
+    sqlite.prepare("INSERT INTO users (id, email, password_hash, is_admin) VALUES ('admin-1', 'admin@x.com', 'x', 1)").run();
+    // 字母序：子表在 users/ledgers 之前；不带 sync_changes
+    const at = '2026-12-30 13:56:00.819058';
+    const tables = {
+      attachment_files: [{ id: 'f-new', ledger_id: 'lg-new', user_id: 'u-new', sha256: 'c'.repeat(64), size_bytes: 3, storage_path: 'attachments/lg-new/f-new_a.png', attachment_kind: 'transaction', created_at: at }],
+      ledger_members: [{ ledger_id: 'lg-new', user_id: 'u-new', role: 'owner', joined_at: at }],
+      ledgers: [{ id: 'lg-new', user_id: 'u-new', external_id: 'led-new', name: '新', currency: 'CNY', month_start_day: 1, created_at: at }],
+      read_tx_projection: [{ ledger_id: 'lg-new', sync_id: 'tx-new', user_id: 'u-new', tx_type: 'expense', amount: 7, happened_at: at, attachments_json: '[{"cloudFileId":"f-new","fileName":"a.png"}]', tx_index: 0, source_change_id: 0 }],
+      users: [{ id: 'u-new', email: 'unew@x.com', password_hash: 'h', is_admin: 0 }],
+    };
+    const tar = gzipSync(Buffer.from(buildTar({
+      'meta.json': new TextEncoder().encode('{}'),
+      'db.json': new TextEncoder().encode(JSON.stringify({ tables })),
+      'attachments/lg-new/f-new_a.png': new TextEncoder().encode('png'),
+    })));
+    const objects = new Map<string, Uint8Array>([['beecount/backups/admin-1/e2e/restore.tar.gz', tar]]);
+    const r2 = {
+      get: async (k: string) => { const d = objects.get(k); return d ? { arrayBuffer: async () => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength), body: null, size: d.byteLength } : null; },
+      put: async (k: string, v: Uint8Array) => { objects.set(k, v); },
+      list: async () => ({ objects: [], truncated: false }),
+    } as unknown as R2Bucket;
+
+    const app = buildApp();
+    const res = await app.request('/api/v1/backup/restore-from-r2', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User': 'admin-1' },
+      body: JSON.stringify({ backupPath: 'beecount/backups/admin-1/e2e/restore.tar.gz' }),
+    }, { DB: db, JWT_SECRET: 'x', R2: r2 });
+    expect(res.status).toBe(200);
+    const body = await res.json() as { ok?: boolean; success?: boolean; message: string };
+    expect(body.message).toMatch(/Restored 5 tables/);
+
+    // 新用户（不是发起恢复的管理员）必须拿到重建的协议形状变更
+    const rebuilt = changes('transaction').filter(c => c.user_id === 'u-new');
+    expect(rebuilt).toHaveLength(1);
+    expect(parse(rebuilt[0].payload_json)).toMatchObject({ syncId: 'tx-new', type: 'expense', amount: 7, happenedAt: '2026-12-30T13:56:00.819Z' });
+    // 附件行保留且 storage_path 对齐到 R2 key
+    expect(objects.has('beecount/attachments/lg-new/f-new_a.png')).toBe(true);
+    expect(rows("SELECT storage_path FROM attachment_files WHERE id = 'f-new'")[0].storage_path).toBe('beecount/attachments/lg-new/f-new_a.png');
+    // 非管理员 403
+    const denied = await app.request('/api/v1/backup/restore-from-r2', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User': USER }, body: '{}' }, { DB: db, JWT_SECRET: 'x', R2: r2 });
+    expect(denied.status).toBe(403);
   });
 });

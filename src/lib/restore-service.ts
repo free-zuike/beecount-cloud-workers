@@ -31,6 +31,8 @@ export interface RestoreResult {
   tablesImported: number;
   rowsImported: number;
   attachmentsUploaded: number;
+  /** 实际导入了数据的用户 id（已按邮箱映射）：调用方需为这些用户重建 sync_changes */
+  affectedUserIds: string[];
 }
 
 /**
@@ -241,10 +243,13 @@ async function importToD1(
   db: D1Database,
   tables: Record<string, unknown[]>,
   userIdMapping?: Record<string, string>,
-): Promise<{ tablesImported: number; rowsImported: number; errors: string[] }> {
+): Promise<{ tablesImported: number; rowsImported: number; errors: string[]; affectedUserIds: string[] }> {
   let tablesImported = 0;
   let rowsImported = 0;
   const errors: string[] = [];
+  // 实际导入过数据的用户（映射后的 user_id）：恢复后要为这些用户重建 sync_changes，
+  // 而不只是发起恢复的管理员 —— 备份里可能带别的用户（按邮箱映射或新建）
+  const affectedUsers = new Set<string>();
 
   // 获取 D1 中已存在的表
   const existingTablesResult = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all<{ name: string }>();
@@ -326,6 +331,12 @@ async function importToD1(
         try {
           await db.batch(stmts);
           importedCount += stmts.length;
+          if (matchedColumns.includes('user_id')) {
+            for (const row of batch) {
+              const uid = (row as Record<string, unknown>)['user_id'];
+              if (uid) affectedUsers.add(String(uid));
+            }
+          }
         } catch (e) {
           errors.push(`${tableName} batch ${Math.floor(i / BATCH_SIZE) + 1}: ${(e as Error).message}`);
         }
@@ -339,7 +350,7 @@ async function importToD1(
     }
   }
 
-  return { tablesImported, rowsImported, errors };
+  return { tablesImported, rowsImported, errors, affectedUserIds: [...affectedUsers] };
 }
 
 /**
@@ -520,7 +531,7 @@ export async function performRestore(
       // 不跳过 users 表，importToD1 中会跳过已存在邮箱的用户行
     }
 
-    const { tablesImported, rowsImported, errors } = await importToD1(db, tables, userIdMapping);
+    const { tablesImported, rowsImported, errors, affectedUserIds } = await importToD1(db, tables, userIdMapping);
 
     // 旧备份（Python / 旧 Web）会把 happened_at 以 `2026-12-30 13:56:00.819058` / `+00:00`
     // 原样写回，而 v13 schema 迁移不会重跑 —— 这里复用同一归一化，避免排序/日期边界再次错乱
@@ -560,6 +571,7 @@ export async function performRestore(
       tablesImported,
       rowsImported,
       attachmentsUploaded,
+      affectedUserIds,
     };
   } catch (err) {
     const message = (err as Error).message;
@@ -570,6 +582,7 @@ export async function performRestore(
       tablesImported: 0,
       rowsImported: 0,
       attachmentsUploaded: 0,
+      affectedUserIds: [],
     };
   }
 }
