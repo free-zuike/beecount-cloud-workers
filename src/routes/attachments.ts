@@ -22,6 +22,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { uploadToStorage, downloadFromStorage, deleteFromStorage, r2ObjectExists } from '../lib/storage-adapter';
+import { attachmentThumbnailKey } from '../lib/attachment-r2';
 import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { detectSafeImageMime } from '../lib/image-mime';
 import { imagesToThumbnailJpeg, pngToThumbnailJpeg } from '../lib/image-thumbnail';
@@ -509,9 +510,7 @@ attachmentsRouter.get('/:id/thumbnail', async (c) => {
         return httpError(c, 403, 'Attachment access forbidden');
     }
 
-    const cacheKey = row.sha256
-        ? `beecount/thumbnails/v1/${row.id}_${row.sha256}.jpg`
-        : null;
+    const cacheKey = attachmentThumbnailKey(row.id, row.sha256);
 
     // 顺序对齐上游：先确认原图存在（missing → 404），再读缩略图缓存，最后才解码/变换。
     let bytes: Uint8Array | null = null;

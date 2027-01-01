@@ -11,7 +11,7 @@
  */
 
 import { isAttachmentStillReferenced } from '../lib/attachment-reference';
-import { deleteFromStorage } from '../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../lib/attachment-r2';
 
 type GCStorage = { R2?: R2Bucket };
 
@@ -82,9 +82,7 @@ async function gcAttachmentFile(
     checkCategoryIcon: true,
   });
   if (stillReferenced) return;
-  if (attFile.storage_path) {
-    await deleteFromStorage(db, storage, attFile.storage_path.replace(/^beecount\//, ''));
-  }
+  await deleteAttachmentObjects(db, storage, { id: fileId, ...attFile });
   await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
 }
 

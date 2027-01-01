@@ -39,7 +39,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { insertAuditLog } from '../lib/audit';
-import { deleteFromStorage } from '../lib/storage-adapter';
+import { deleteAttachmentObjects } from '../lib/attachment-r2';
 import { isAttachmentStillReferenced } from '../lib/attachment-reference';
 import { idempotencyMiddleware } from '../lib/idempotency';
 import { apiValidator } from '../lib/api-validator';
@@ -97,7 +97,7 @@ async function gcOrphanAttachmentsByFileIds(
       if (stillReferenced) continue;
       // 无其他引用，安全删除（统一入口：覆盖 R2 + WebDAV/S3/B2/FTP/SFTP 所有远端）
       if (att.storage_path) {
-        try { await deleteFromStorage(db, env, att.storage_path.replace(/^beecount\//, '')); } catch {}
+        try { await deleteAttachmentObjects(db, env, att); } catch {}
       }
       await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fid).run();
     }
@@ -1224,8 +1224,8 @@ writeRouter.delete('/ledgers/:ledgerId', async (c) => {
     .map(m => m.user_id);
 
   const attachments = await db
-    .prepare("SELECT id, storage_path FROM attachment_files WHERE ledger_id = ? AND attachment_kind = 'transaction'")
-    .bind(ledger.id).all<{ id: string; storage_path: string }>();
+    .prepare("SELECT id, sha256, storage_path FROM attachment_files WHERE ledger_id = ? AND attachment_kind = 'transaction'")
+    .bind(ledger.id).all<{ id: string; sha256: string | null; storage_path: string }>();
 
   const batchResults = await db.batch([
     db.prepare(
@@ -1244,7 +1244,7 @@ writeRouter.delete('/ledgers/:ledgerId', async (c) => {
 
   for (const att of (attachments.results ?? [])) {
     if (att.storage_path) {
-      try { await deleteFromStorage(db, { R2: r2 }, att.storage_path.replace(/^beecount\//, '')); } catch { /* best-effort */ }
+      try { await deleteAttachmentObjects(db, { R2: r2 }, att); } catch { /* best-effort */ }
     }
   }
 
@@ -2422,10 +2422,10 @@ writeRouter.patch('/ledgers/:ledgerId/categories/:id', apiValidator('json', Writ
       ).bind(oldIconFileId, userId).first<{ cnt: number }>();
       if (!stillUsed?.cnt) {
         const iconRow = await db.prepare(
-          "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
-        ).bind(oldIconFileId).first<{ storage_path: string }>();
+          "SELECT sha256, storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
+        ).bind(oldIconFileId).first<{ sha256: string | null; storage_path: string }>();
         if (iconRow?.storage_path) {
-          try { await deleteFromStorage(db, c.env, iconRow.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+          try { await deleteAttachmentObjects(db, c.env, { id: oldIconFileId, ...iconRow }); } catch { /* ignore */ }
         }
         await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(oldIconFileId).run();
       }
@@ -2523,10 +2523,10 @@ writeRouter.delete('/ledgers/:ledgerId/categories/:id', apiValidator('json', Wri
         .first<{ cnt: number }>();
       if (txRef?.cnt) continue;
       const iconRow = await db.prepare(
-        "SELECT storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
-      ).bind(fileId).first<{ storage_path: string }>();
+        "SELECT sha256, storage_path FROM attachment_files WHERE id = ? AND attachment_kind = 'category_icon'"
+      ).bind(fileId).first<{ sha256: string | null; storage_path: string }>();
       if (iconRow?.storage_path) {
-        try { await deleteFromStorage(db, c.env, iconRow.storage_path.replace(/^beecount\//, '')); } catch { /* ignore */ }
+        try { await deleteAttachmentObjects(db, c.env, { id: fileId, ...iconRow }); } catch { /* ignore */ }
       }
       await db.prepare('DELETE FROM attachment_files WHERE id = ?').bind(fileId).run();
     } catch { /* best-effort */ }

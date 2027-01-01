@@ -170,12 +170,12 @@ describe('延迟附件 GC（移植上游 incomplete manifest 场景）', () => {
 });
 
 describe('同步批次内附件 GC 时机（同批多交易共享/转移引用）', () => {
-  async function pushChanges(changes: unknown[]): Promise<void> {
+  async function pushChanges(changes: unknown[], extraEnv: Record<string, unknown> = {}): Promise<void> {
     const res = await app.request('/api/v1/sync/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ device_id: 'd1', changes }),
-    }, { DB: db, JWT_SECRET: 'x' });
+    }, { DB: db, JWT_SECRET: 'x', ...extraEnv } as never);
     expect(res.status).toBe(200);
   }
 
@@ -211,6 +211,25 @@ describe('同步批次内附件 GC 时机（同批多交易共享/转移引用�
     ]);
 
     expect(attachmentExists('shared-x')).toBe(false);
+  });
+
+  it('同步删除交易 → 附件原图与 R2 缩略图缓存一并删除', async () => {
+    const sha = createHash('sha256').update('thumb source').digest('hex');
+    sqlite.prepare(
+      "INSERT INTO attachment_files (id, ledger_id, user_id, sha256, storage_path, attachment_kind) VALUES ('shared-t', 'ledger-1', 'user-1', ?, 'attachments/shared-t.png', 'transaction')"
+    ).run(sha);
+    seedTx('tx-t', [{ cloudFileId: 'shared-t', fileName: 't.png' }]);
+    const deleted: string[] = [];
+    const r2 = { delete: async (key: string) => { deleted.push(key); } } as unknown as R2Bucket;
+    const now = new Date(Date.now() + 60000).toISOString();
+
+    await pushChanges([
+      { ledger_id: 'L1', entity_type: 'transaction', entity_sync_id: 'tx-t', action: 'delete', payload: {}, updated_at: now },
+    ], { R2: r2 });
+
+    expect(attachmentExists('shared-t')).toBe(false);
+    expect(deleted).toContain('beecount/attachments/shared-t.png');
+    expect(deleted).toContain(`beecount/thumbnails/v1/shared-t_${sha}.jpg`);
   });
 
   it('同批 A 交易移除附件、B 交易重新引用同一附件 → 附件必须保留', async () => {

@@ -299,13 +299,19 @@ async function scanAttachmentFileMissing(db: D1Database, r2?: R2Bucket): Promise
 async function scanDiskFileNoRow(db: D1Database, r2?: R2Bucket): Promise<OrphanRecord[]> {
   if (!r2) return [];
   const dbPaths = new Set<string>();
+  const dbIds = new Set<string>();
   const rows = await db.prepare(
-    `SELECT storage_path FROM attachment_files WHERE storage_path IS NOT NULL AND storage_path != ''`
-  ).all<{ storage_path: string }>();
-  for (const r of rows.results) dbPaths.add(r.storage_path.replace(/^beecount\//, ''));
+    `SELECT id, storage_path FROM attachment_files`
+  ).all<{ id: string; storage_path: string | null }>();
+  for (const r of rows.results) {
+    dbIds.add(r.id);
+    if (r.storage_path) dbPaths.add(r.storage_path.replace(/^beecount\//, ''));
+  }
 
   const orphans: OrphanRecord[] = [];
-  for (const prefix of ['beecount/attachments/', 'attachments/']) {
+  const seen = new Set<string>();
+  // thumbnails/ 前缀：缩略图缓存（v1/<fileId>_<sha256>.jpg），按 fileId 是否仍有 attachment_files 行判定
+  for (const prefix of ['beecount/attachments/', 'attachments/', 'beecount/thumbnails/', 'thumbnails/']) {
     let cursor: string | undefined;
     do {
       let listing;
@@ -315,8 +321,13 @@ async function scanDiskFileNoRow(db: D1Database, r2?: R2Bucket): Promise<OrphanR
         break;
       }
       for (const obj of listing.objects) {
+        if (seen.has(obj.key)) continue;
+        seen.add(obj.key);
         const key = obj.key.replace(/^beecount\//, '');
-        if (dbPaths.has(key)) continue;
+        if (key.startsWith('thumbnails/')) {
+          const owner = /^thumbnails\/v1\/(.+)_([0-9a-f]{64})\.jpg$/.exec(key)?.[1];
+          if (owner && dbIds.has(owner)) continue;
+        } else if (dbPaths.has(key)) continue;
         orphans.push({
           type: 'disk_file_no_row' as const,
           title: obj.key.split('/').pop() || obj.key,
