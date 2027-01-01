@@ -1,0 +1,4 @@
+# 上游年度报告播放器模板有 SHA-256 固定校验（annual-story/document.test.ts），必须保持 LF：
+# Windows autocrlf=true 会把工作区改成 CRLF 导致 `pnpm test` 校验失败（git blob 本身仍是 LF）。
+.gitattributes text eol=lf
+frontend/apps/web/src/annual-story/player.html text eol=lf

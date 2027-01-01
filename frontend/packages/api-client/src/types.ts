@@ -50,28 +50,6 @@ export type ProfileAppearance = {
   note_display_mode?: 'category' | 'note'
 }
 
-export type AIProviderProtocol = 'standardChat' | 'zhipu' | 'onDevice'
-export type AIModelCapability = 'text' | 'chatTools' | 'vision' | 'speech' | 'thinking'
-export type AIModelThinkingControl = 'unknown' | 'unsupported' | 'toggle' | 'effortLevels' | 'fixedOn'
-export type AIThinkingEffort = 'low' | 'high' | 'max'
-export type AIThinkingMode = 'off' | 'followModel' | 'on'
-
-export type AIModelEntry = {
-  id: string
-  displayName?: string
-  capabilities?: AIModelCapability[]
-  thinkingControl?: AIModelThinkingControl
-  supportedEfforts?: AIThinkingEffort[]
-  verified?: boolean
-  verifiedAt?: string | null
-}
-
-export type AIThinkingSettings = {
-  thinkingMode?: AIThinkingMode
-  thinkingEffort?: AIThinkingEffort
-  bookkeepingThinkingMode?: AIThinkingMode
-}
-
 /** GitHub API 速率配额快照（与 App `GitHubRateLimit.toJson()` 字段完全对齐）。 */
 export interface GitHubRateLimit {
   limit: number
@@ -133,6 +111,28 @@ export interface GitHubCommunitySyncPayload {
   updatedAt?: number
   profile?: GitHubCommunityProfile | null
   prefs?: GitHubRewardPreferences
+}
+
+export type AIProviderProtocol = 'standardChat' | 'zhipu' | 'onDevice'
+export type AIModelCapability = 'text' | 'chatTools' | 'vision' | 'speech' | 'thinking'
+export type AIModelThinkingControl = 'unknown' | 'unsupported' | 'toggle' | 'effortLevels' | 'fixedOn'
+export type AIThinkingEffort = 'low' | 'high' | 'max'
+export type AIThinkingMode = 'off' | 'followModel' | 'on'
+
+export type AIModelEntry = {
+  id: string
+  displayName?: string
+  capabilities?: AIModelCapability[]
+  thinkingControl?: AIModelThinkingControl
+  supportedEfforts?: AIThinkingEffort[]
+  verified?: boolean
+  verifiedAt?: string | null
+}
+
+export type AIThinkingSettings = {
+  thinkingMode?: AIThinkingMode
+  thinkingEffort?: AIThinkingEffort
+  bookkeepingThinkingMode?: AIThinkingMode
 }
 
 /**

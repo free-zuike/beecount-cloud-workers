@@ -41,6 +41,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 ### 对齐范围与已知差异
 
 - **已对齐并由 CI 门禁覆盖**：REST 原始响应差分（188 个用例，覆盖上游 150 条路由）、HTTP 协议/CORS/SPA/参数校验矩阵、OpenAPI 快照、MCP 工具目录/参数校验/传输层，以及上游 89 个测试文件的映射覆盖。
+- **前端对齐与漂移门禁**：前端基于上游官方前端同步，本地定制逐项登记在 `scripts/parity/frontend-drift-manifest.json`。`scripts/parity/check-frontend-drift.mjs` 用 git blob hash 逐文件比对上游 `frontend/`：上游新增文件、改动未登记文件、或改动已登记的 fork 定制文件都会让 CI 失败，无需人工定期核对。上游 `1.13.1` 的沉浸式年度报告播放器（#185/#186，含 `/read/ledgers/:id/annual-story` 调用）已同步。
 - **图像缩略图**：通过 Cloudflare Images binding 对 R2/备份远端原图生成缩略图；无 `IMAGES` binding、Images 免费额度耗尽（9422）或临时异常时，PNG 回退纯 JS 缩略图，JPEG/WebP/GIF 返回原图，不影响原图读取/下载。
 - **平台架构例外（不要求逐字复刻，行为由对应测试覆盖）**：
   - 备份/恢复执行器：Worker 由 JS backup-executor 直连 S3/WebDAV/SFTP/FTP 等远端，并用 D1 快照同步恢复；无 rclone 子进程、本地文件系统与 restore 状态机。
@@ -52,11 +53,11 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
 ### CI 与发布策略（本移植版定制）
 
 - **Upstream parity check**（`.github/workflows/parity.yml`）
-  - 在 push / PR / 每日定时任务中从上游重新生成 golden、OpenAPI、路由表、MCP 目录并运行 28 个差分测试文件。
+  - 在 push / PR / 每日定时任务中从上游重新生成 golden、OpenAPI、路由表、MCP 目录并运行 28 个差分测试文件；同时运行前端漂移门禁（对比上游 `frontend/` 文件，未同步/未登记即失败）。
   - 分支名包含上游 PR 编号时（如 `feat/upstream-*-191`、`feat/upstream-193-latest`），自动通过 GitHub API 解析对应 PR 合并提交，并结合本地最近 release tag 反向隔离前置 PR，只校验当前分支对应的上游改动。
   - `main` / 不带上游 PR 编号的分支默认对齐上游**最新 release tag**，不直接使用 upstream main 上未发布的提交作为稳定基线。
 - **Upstream unreleased validation**（`.github/workflows/upstream-unreleased.yml`）
-  - 每日/手动检查上游「最新 release tag → upstream main」之间的未发布提交；有提交时只读运行 parity 校验并上传报告，**不自动合并、不触发生产部署**。
+  - 每日/手动检查上游「最新 release tag → upstream main」之间的未发布提交；有提交时只读运行 parity 校验与前端漂移门禁并上传报告，**不自动合并、不触发生产部署**。
 - **Deploy to Cloudflare Workers**（`.github/workflows/deploy.yml`）
   - 任何仓库（包括普通 Fork）推送到 `main`：完整校验后只部署独立 Preview 环境，不读写生产数据。
   - 推送版本 tag（`x.y.z` / `vx.y.z`）：校验 `src/version.ts` 的 `APP_VERSION` 与 tag 一致、且上游存在同名 release tag 后，才执行 `wrangler deploy` 生产部署。
@@ -79,7 +80,7 @@ BeeCount Cloud 的 Cloudflare Workers 实现 — 原版 [BeeCount-Cloud](https:/
   - `1.13.1` 的 tag 与 Release 已固定，不再回写或移动；后续日常同步只推送 `main` 自动部署 Preview 环境。
   - 不自动创建新 tag / Release；仅在明确发版需求时才新建版本 tag 触发生产部署。
 - **本地定制保留**
-  - 同步上游官方前端时只合并对齐所需改动，继续保留本移植版的首次部署初始化向导、年度报告 key 处理、BatchTxItem 多币种展示字段等本地定制。
+  - 同步上游官方前端时只合并对齐所需改动；本地定制（首次部署初始化向导 SetupForm、BatchTxItem 多币种展示字段、备份日志/恢复流程差异、Cloudflare R2 备份远端、Workers 请求日志来源、Service Worker 缓存修复、许可证/依赖元数据等）逐项登记在 `scripts/parity/frontend-drift-manifest.json`，由前端漂移门禁校验：上游修改这些文件或新增文件时 CI 会失败，提醒 review 同步并更新清单。
 
 ### 本地全量验证命令
 
@@ -89,6 +90,8 @@ npx tsc --noEmit --pretty false --project tsconfig.json
 npm run check:schema
 cd frontend && pnpm test && pnpm build && cd ..
 node scripts/parity/check.mjs --upstream-dir .parity/upstream --python python
+# 前端漂移门禁（需先 git add 改动；上游 checkout 到 .parity/upstream 或传 --upstream-dir）
+node scripts/parity/check-frontend-drift.mjs --upstream-dir .parity/upstream
 ```
 
 ## 备份

@@ -1,0 +1,81 @@
+{
+  "_comment": "前端漂移门禁清单（scripts/parity/check-frontend-drift.mjs）：frontend/ 与上游官方前端的差异必须在此显式登记。forkCustomized 记录「上游文件当时的 blob」，上游一旦改动该文件会 fail 提醒 review；forkOnly 记录本地独有文件。",
+  "baseline": "upstream 1.13.1 (390e2b91)，含 #185/#186 年度报告播放器同步",
+  "forkCustomized": {
+    "frontend/apps/web/package.json": {
+      "upstreamBlob": "21cef63c73694d628c77fa84a07e193539f5ab00",
+      "reason": "fork 依赖版本（react-router-dom ^7.18.4）与许可证元数据不跟随上游"
+    },
+    "frontend/apps/web/public/sw.js": {
+      "upstreamBlob": "b3b4f1db4c5314630595a879680c78643538b9d7",
+      "reason": "fork 修复：Service Worker 只在响应 HTML 时回写 /index.html 缓存，避免缓存非页面响应"
+    },
+    "frontend/apps/web/src/App.tsx": {
+      "upstreamBlob": "433af538377891f8f3b327e505cefce5e353c548",
+      "reason": "fork 定制：首次部署初始化向导（SetupForm）入口"
+    },
+    "frontend/packages/web-features/src/components/BackupRestoreGuideDialog.tsx": {
+      "upstreamBlob": "161fc560ecb2caeeadf91489314c3c7d1569e6d8",
+      "reason": "fork 定制：Workers 恢复流程由 onTrigger 驱动，移除上游 onRestore 恢复按钮"
+    },
+    "frontend/apps/web/src/components/AboutDialog.tsx": {
+      "upstreamBlob": "4988b0b5d17414add150b7e736bb5f2d49ea678c",
+      "reason": "fork 定制：markdown 转义增强并导出 renderMarkdownLite 供单元测试"
+    },
+    "frontend/apps/web/src/components/LogsDialog.tsx": {
+      "upstreamBlob": "f78d23bbf10e9e53ef2d8527e234783ef3b887b2",
+      "reason": "fork 定制：日志来源 uvicorn 映射到 Workers 请求日志 beecount.access"
+    },
+    "frontend/apps/web/src/context/SyncSocketContext.tsx": {
+      "upstreamBlob": "d94c65261d711f5865cabfde0918ad7ec1b88d8f",
+      "reason": "fork 定制：移除 backup_log 实时行事件（Workers 备份日志只读 DB log_text，避免 Workflow 重放重复广播）"
+    },
+    "frontend/apps/web/src/pages/sections/AdminBackupPage.tsx": {
+      "upstreamBlob": "034aacab9002bbf231ec30932e2a89e957cb7718",
+      "reason": "fork 定制：不提供 triggerRestore / backup_log 实时日志（Workers 备份执行器架构差异）"
+    },
+    "frontend/apps/web/vite.config.ts": {
+      "upstreamBlob": "bfa414f3fd8c51f7848a8e15db3826b0942d3e55",
+      "reason": "fork 定制：版本号从 src/version.ts 单点读取，并在构建时注入 Service Worker 缓存版本"
+    },
+    "frontend/package.json": {
+      "upstreamBlob": "ebee1943084abb285a40918baf35bad97b87be01",
+      "reason": "fork 元数据（license/version 字段由 fork 根仓库维护）"
+    },
+    "frontend/packages/api-client/package.json": {
+      "upstreamBlob": "90480a5677639594fafd5664ef008031a05c30fb",
+      "reason": "fork 元数据（license 字段由 fork 根仓库维护）"
+    },
+    "frontend/packages/api-client/src/admin_backup.ts": {
+      "upstreamBlob": "bf13b14cf8553ff62dbdb6366744657f2e54263b",
+      "reason": "fork 定制：移除 triggerRestore（Workers 备份恢复架构无此步骤）"
+    },
+    "frontend/packages/api-client/src/ai.ts": {
+      "upstreamBlob": "5f661cbdccd29417ec02e2f1a9dd708fcf864838",
+      "reason": "fork 定制：BatchTxItem 保留多币种展示字段 currency_code / native_amount"
+    },
+    "frontend/packages/ui/package.json": {
+      "upstreamBlob": "c215b33259bdd8ca4d6602602ceae8ae4167d033",
+      "reason": "fork 元数据（license 字段由 fork 根仓库维护）"
+    },
+    "frontend/packages/web-features/package.json": {
+      "upstreamBlob": "be51ffa6f2b5a3dc3337d5d1b86e08fe30637cd1",
+      "reason": "fork 元数据（license 字段由 fork 根仓库维护）"
+    },
+    "frontend/packages/web-features/src/features/BackupRemotesPanel.tsx": {
+      "upstreamBlob": "b799ccd034a5ccbae99761fb5f8211d535ca0d62",
+      "reason": "fork 定制：备份远端类型增加 Cloudflare R2（r2）"
+    },
+    "frontend/pnpm-lock.yaml": {
+      "upstreamBlob": "dfcee385b21de0ddde3d7e6a230a3757bf835165",
+      "reason": "fork 锁文件（react-router-dom 版本与 pnpm 元数据差异）"
+    }
+  },
+  "forkOnly": {
+    "frontend/apps/web/src/app/SetupForm.tsx": "fork 定制：首次部署初始化管理员表单",
+    "frontend/apps/web/src/components/AboutDialog.test.ts": "fork 定制：AboutDialog markdown 转义单元测试",
+    "frontend/apps/web/src/components/dashboard/AccountsCompositionMini.test.tsx": "fork 定制：组件单元测试",
+    "frontend/apps/web/src/components/dashboard/AmountAnimationDom.test.tsx": "fork 定制：组件单元测试",
+    "frontend/apps/web/src/components/dashboard/HomeTopAccounts.test.tsx": "fork 定制：组件单元测试"
+  }
+}
