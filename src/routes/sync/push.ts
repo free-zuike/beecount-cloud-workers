@@ -36,6 +36,7 @@ import { apiValidator } from '../../lib/api-validator';
 import { pydanticDatetimeSchema } from '../../lib/pydantic-validation';
 import { incMetric } from '../../lib/metrics';
 import { getRequestId } from '../../lib/request-id';
+import { acquireSyncWriterLock } from '../../lib/sync-writer-lock';
 
 export const pushRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -98,7 +99,13 @@ pushRouter.post('/push', apiValidator('json', SyncPushRequestSchema), async (c) 
   incMetric('beecount_sync_push_requests_total');
   const userId = c.get('userId');
   const db = c.env.DB;
+  // 对齐上游 lock_sync_writer：串行化并发 push 的「读最新版本 → LWW 判定 → 写 sync_changes/投影」。
+  // 不加锁时两设备并发推同一实体都会读到旧最新版本、双双 accepted，旧时间戳可能后写覆盖新值。
+  const releaseSyncWriterLock = await acquireSyncWriterLock(
+    (c.env as { BEECOUNT_DO?: DurableObjectNamespace }).BEECOUNT_DO,
+  );
   try {
+    try {
     serverLogger.info('src.routers.sync', '[SYNC] /sync/push started');
     serverLogger.info('src.routers.sync', '[SYNC] userId:', userId);
     const req = c.req.valid('json');
@@ -1253,5 +1260,8 @@ const USER_GLOBAL_TYPES = ['category', 'account', 'tag', 'exchange_rate_override
       ...httpErrorPayload(500, 'Internal server error', getRequestId(c)),
       detail: errMessage.slice(0, 300),
     }, 500);
+  }
+  } finally {
+    await releaseSyncWriterLock();
   }
 });
