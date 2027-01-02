@@ -11,6 +11,7 @@ import { createTarGz, type TarEntrySource } from '../lib/tar';
 import { createEncryptedZipStream } from '../lib/zip-lib';
 import { exportD1ToSqlite, DEFAULT_EXCLUDED_TABLES } from '../lib/sqlite-writer';
 import { downloadFromStorage } from '../lib/storage-adapter';
+import { parseRemoteConfigWithSecrets } from '../lib/backup-remote-config';
 
 /**
  * 用 sql.js 改写 db.sqlite3 的 attachment_files.storage_path 为原版固定绝对路径
@@ -1309,7 +1310,7 @@ export async function resolveAliasRemote(
     .bind(targetName)
     .first<{ id: string; backend_type: string; config_summary: string }>();
   if (!target) return { ...config, error: `Alias target "${targetName}" not found` };
-  const targetConfig = (() => { try { return JSON.parse(target.config_summary || '{}'); } catch { return {}; } })();
+  const targetConfig = parseRemoteConfigWithSecrets(target.config_summary);
   const resolved: Record<string, string> = { backend_type: target.backend_type, ...targetConfig };
   if (aliasPath) resolved.savePath = aliasPath;
   return resolved;
