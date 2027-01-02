@@ -83,6 +83,8 @@ const REMOTE_ALLOWED_FIELDS: Record<string, Set<string>> = {
   ftp: new Set(['host', 'user', 'pass', 'port']),
   alias: new Set(['remote']),
   local: new Set(),
+  // fork 定制：Cloudflare R2 远端（bucket 来自 Worker R2 binding，无配置字段）
+  r2: new Set(),
 };
 const REMOTE_SENSITIVE_FIELDS = new Set([
   'secret_access_key', 'key', 'client_secret', 'token', 'pass', 'password',
