@@ -61,7 +61,7 @@ async function rewriteSqliteAttachmentPaths(
 }
 import { APP_VERSION } from '../version';
 import { computeRetentionDeletes, filterBackupFiles } from './backup-retention';
-import { uploadToOAuth2Provider, listOAuth2Files, deleteOAuth2File, refreshAccessToken } from '../lib/oauth2-storage';
+import { uploadToOAuth2Provider, listOAuth2Files, deleteOAuth2File, downloadFromOAuth2Provider } from '../lib/oauth2-storage';
 
 
 // ===========================
@@ -1261,36 +1261,9 @@ export async function downloadBackupFile(
   }
 
   if (bt === 'drive' || bt === 'onedrive' || bt === 'dropbox') {
-    const tokenEndpoints: Record<string, string> = {
-      drive: 'https://oauth2.googleapis.com/token',
-      onedrive: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
-      dropbox: 'https://api.dropbox.com/oauth2/token',
-    };
-    const token = await refreshAccessToken(bt as any, remoteConfig.client_id!, remoteConfig.client_secret!, remoteConfig.token!);
-    if (!token) return null;
-
-    if (bt === 'drive') {
-      // Google Drive: use file ID in key (Path from list)
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${key}?alt=media`, {
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      if (!res.ok) return null;
-      const buffer = await res.arrayBuffer();
-      return new Uint8Array(buffer);
-    }
-    if (bt === 'dropbox') {
-      const res = await fetch('https://content.dropboxapi.com/2/files/download', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Dropbox-API-Arg': JSON.stringify({ path: key }),
-        },
-      });
-      if (!res.ok) return null;
-      const buffer = await res.arrayBuffer();
-      return new Uint8Array(buffer);
-    }
-    return null;
+    // 统一走 oauth2-storage 的按路径下载：OneDrive 直接按路径、Drive 逐级解析 fileId、
+    // Dropbox 按路径；修复此前 OneDrive 缺分支、Drive 把整条路径当 fileId 的问题。
+    return await downloadFromOAuth2Provider({ ...remoteConfig, backend_type: bt }, key);
   }
 
   return null;
