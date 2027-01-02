@@ -1,4 +1,5 @@
 import { performBackupFanOut, calculateNextRun } from './backup-executor';
+import { parseRemoteConfigWithSecrets } from '../lib/backup-remote-config';
 
 /**
  * 清理超时的 pending 状态备份记录
@@ -165,7 +166,7 @@ export async function processBackupSchedule(
       const remote = await db.prepare('SELECT id, backend_type, config_summary, encrypted FROM backup_remotes WHERE id = ? AND user_id = ?')
         .bind(String(rid), schedule.user_id).first<{ id: string; backend_type: string; config_summary: string; encrypted: number }>();
       if (remote) {
-        const parsedConfig = (() => { try { return JSON.parse(remote.config_summary || '{}'); } catch { return {}; } })();
+        const parsedConfig = parseRemoteConfigWithSecrets(remote.config_summary);
         if (remote.backend_type === 'r2' && r2) parsedConfig._r2Bucket = r2;
         remoteConfigs.push({ remoteId: remote.id, config: { backend_type: remote.backend_type, ...parsedConfig } });
         if (remote.encrypted === 1) shouldEncrypt = true;

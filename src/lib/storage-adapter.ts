@@ -10,6 +10,7 @@ import { uploadToS3, downloadFromS3, deleteS3Object } from './s3';
 import { createFtpClient } from './ftp';
 import { createSftpClient } from './sftp';
 import { uploadToOAuth2Provider, downloadFromOAuth2Provider, deleteOAuth2FileByPath } from './oauth2-storage';
+import { parseRemoteConfigWithSecrets } from './backup-remote-config';
 
 // 统一前缀，所有存储操作都在 beecount/ 子目录下
 const PREFIX = 'beecount/';
@@ -45,10 +46,9 @@ export async function r2ObjectExists(env: { R2?: R2Bucket }, key: string): Promi
   }
 }
 
-// 安全解析 config_summary
+// 安全解析 config_summary：合并 _secrets（新建远端敏感字段存于 _secrets，兼容旧格式明文）
 function parseConfig(summary: string): Record<string, any> {
-  if (!summary) return {};
-  try { return JSON.parse(summary); } catch { return {}; }
+  return parseRemoteConfigWithSecrets(summary);
 }
 
 interface RemoteEntry {

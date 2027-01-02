@@ -41,6 +41,7 @@ import { coercePydanticInt } from '../lib/pydantic-validation';
 import { formFileValue, formStringValue, readFormDataSafe } from '../lib/pydantic-form';
 import { requireAnyScopes } from '../middleware/scope';
 import { toPydanticUtcIso } from '../lib/datetime';
+import { parseRemoteConfigWithSecrets } from '../lib/backup-remote-config';
 import { apiValidator, decodeJsonBodyState, validateDecodedJsonState } from '../lib/api-validator';
 
 /**
@@ -1068,7 +1069,7 @@ backupRouter.post('/remotes/:id/test', async (c) => {
     return httpError(c, 404, 'remote not found');
   }
 
-  const config = safeParseConfig(remote.config_summary);
+  const config = parseRemoteConfigWithSecrets(remote.config_summary);
 
   try {
     let testResult = {
@@ -1675,7 +1676,7 @@ backupRouter.post('/schedules/:id/run-now', async (c) => {
       .bind(strRid)
       .first<{ backend_type: string; config_summary: string; encrypted: number }>();
     if (remote) {
-      const parsedConfig = safeParseConfig(remote.config_summary);
+      const parsedConfig = parseRemoteConfigWithSecrets(remote.config_summary);
       if (remote.backend_type === 'r2' && c.env.R2) parsedConfig._r2Bucket = c.env.R2;
       remoteConfigs.push({ remoteId: strRid, config: { backend_type: remote.backend_type, ...parsedConfig } });
       if (remote.encrypted === 1) shouldEncrypt = true;
@@ -2090,7 +2091,7 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
            WHERE t.run_id = ? AND t.status = 'succeeded' LIMIT 1`
         ).bind(runId).first<{ remote_id: number; config_summary: string }>();
         if (target?.config_summary) {
-          const config = safeParseConfig(target.config_summary);
+          const config = parseRemoteConfigWithSecrets(target.config_summary);
           password = config.age_passphrase || config.zipryption_password;
         }
       } catch {}
@@ -2106,7 +2107,7 @@ backupRouter.post('/restores/:runId/trigger', async (c) => {
          WHERE brt.run_id = ? AND brt.status = 'succeeded' LIMIT 1`
       ).bind(runId).first<{ backend_type: string; config_summary: string }>();
       if (target) {
-        const config = (() => { try { return JSON.parse(target.config_summary || '{}') as Record<string, string>; } catch { return {} as Record<string, string>; } })();
+        const config = parseRemoteConfigWithSecrets(target.config_summary) as Record<string, string>;
         const remoteConfig: Record<string, string> = { backend_type: target.backend_type, ...config };
         const { downloadBackupFile } = await import('../services/backup-executor');
         preloadedData = await downloadBackupFile(remoteConfig, backupPath);
@@ -2747,7 +2748,7 @@ backupRouter.post('/restore/:runId', async (c) => {
       ).bind(runId).all<{ backend_type: string; config_summary: string }>();
       
       for (const target of targets.results) {
-        const config = (() => { try { return JSON.parse(target.config_summary || '{}') as Record<string, string>; } catch { return {} as Record<string, string>; } })();
+        const config = parseRemoteConfigWithSecrets(target.config_summary) as Record<string, string>;
         const remoteConfig: Record<string, string> = { backend_type: target.backend_type, ...config };
         backupFile = await downloadBackupFile(remoteConfig, backupPath);
         if (backupFile) break;
