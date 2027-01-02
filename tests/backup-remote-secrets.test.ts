@@ -6,7 +6,7 @@
  * 恢复下载、alias 解析、storage-adapter 远端上传都直接读顶层 → 拿 '******' 当密码，
  * 新建远端测试/备份必然失败（用生产真实凭证在预览实测发现）。
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { createRealDb } from './helpers/realsql-db';
 import { initializeDatabase } from '../src/db/schema';
@@ -76,18 +76,21 @@ describe('backup_remotes._secrets 合并', () => {
     expect(stored.secret_access_key).toBe('******');
     expect(stored._secrets.secret_access_key).toBe(secret);
 
-    const expected = await signS3Request(accessKey, secret, 'auto', endpoint, bucket, '', 'GET');
-    const expectedAuth = (expected.headers as Record<string, string>)['Authorization']
-      ?? (expected.headers as Record<string, string>)['authorization'];
-    let capturedAuth: string | null = null;
-    let capturedUrl = '';
+    // 冻结 Date，避免测试计算期望签名与路由实际签名跨秒导致 x-amz-date 不同
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      capturedUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      capturedAuth = new Headers(init?.headers as HeadersInit | undefined).get('authorization');
-      return new Response('<?xml version="1.0"?><ListBucketResult></ListBucketResult>', { status: 200, headers: { 'Content-Type': 'application/xml' } });
-    }) as typeof fetch;
     try {
+      const expected = await signS3Request(accessKey, secret, 'auto', endpoint, bucket, '', 'GET');
+      const expectedAuth = (expected.headers as Record<string, string>)['Authorization']
+        ?? (expected.headers as Record<string, string>)['authorization'];
+      let capturedAuth: string | null = null;
+      let capturedUrl = '';
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        capturedAuth = new Headers(init?.headers as HeadersInit | undefined).get('authorization');
+        return new Response('<?xml version="1.0"?><ListBucketResult></ListBucketResult>', { status: 200, headers: { 'Content-Type': 'application/xml' } });
+      }) as typeof fetch;
       const testRes = await app.request(`/api/v1/admin/backup/remotes/${created.id}/test`, { method: 'POST' }, env());
       expect(testRes.status).toBe(200);
       const body = await testRes.json() as { ok: boolean; message: string };
@@ -96,6 +99,7 @@ describe('backup_remotes._secrets 合并', () => {
       expect(capturedAuth).toBe(expectedAuth);
       expect(capturedAuth).not.toBeNull();
     } finally {
+      vi.useRealTimers();
       globalThis.fetch = originalFetch;
     }
   });
