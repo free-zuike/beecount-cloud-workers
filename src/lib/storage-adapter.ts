@@ -74,6 +74,39 @@ function filterUploadable(remotes: RemoteEntry[]): RemoteEntry[] {
   return remotes.filter(r => !['alias'].includes(r.backend_type));
 }
 
+function makeFtpClient(c: Record<string, any>) {
+  return createFtpClient({
+    host: c.host || c.hostname || '',
+    port: parseInt(c.port || '21'),
+    username: c.username || c.user || '',
+    password: c.password || c.pass || '',
+  });
+}
+
+function makeSftpClient(c: Record<string, any>) {
+  return createSftpClient({
+    host: c.host || c.hostname || '',
+    port: parseInt(c.port || '22'),
+    username: c.username || c.user || '',
+    password: c.password || c.pass || '',
+    privateKey: c.private_key || c.privateKey || c.key_file,
+  });
+}
+
+/** OAuth2 远端配置：folder_path 优先，否则回退 savePath/save_path（排除 custom） */
+function oauth2Config(c: Record<string, any>, backendType: string): Record<string, string> {
+  const folderPath =
+    c.folder_path ||
+    (c.savePath && c.savePath !== 'custom' ? c.savePath : '') ||
+    (c.save_path && c.save_path !== 'custom' ? c.save_path : '');
+  return {
+    ...c,
+    backend_type: backendType,
+    folder_path: folderPath ? String(folderPath) : '',
+    folder_id: (c.folder_id || '').toString(),
+  };
+}
+
 /** 构建 S3 兼容上传参数（兼容 S3/B2 字段名差异） */
 function toS3UploadParams(rc: RemoteEntry, key: string, contentType: string, body: Uint8Array) {
   const c = rc.config;
@@ -221,34 +254,28 @@ async function uploadToRemote(rc: RemoteEntry, key: string, body: Uint8Array, co
 
   if (bt === 'ftp') {
     try {
-      const client = createFtpClient({
-        host: c.host || c.hostname || '', port: parseInt(c.port || '21'),
-        username: c.username || '', password: c.password || '',
-      });
+      const client = makeFtpClient(c);
       let prefix = (c.savePath && c.savePath !== 'custom') ? c.savePath.replace(/^\/+|\/+$/g, '') + '/' :
                    (c.root_path ? c.root_path.replace(/^\/+|\/+$/g, '') + '/' : '');
-      await client.upload(prefix + prefixKey(key), body);
-      return { ok: true, message: 'ok' };
+      const ok = await client.upload(prefix + prefixKey(key), body);
+      return ok ? { ok: true, message: 'ok' } : { ok: false, message: 'FTP upload failed' };
     } catch (e) { return { ok: false, message: (e as Error).message }; }
   }
 
   if (bt === 'sftp') {
     try {
-      const client = createSftpClient({
-        host: c.host || c.hostname || '', port: parseInt(c.port || '22'),
-        username: c.username || '', password: c.password || '', privateKey: c.private_key || c.privateKey,
-      });
+      const client = makeSftpClient(c);
       let prefix = (c.savePath && c.savePath !== 'custom') ? c.savePath.replace(/^\/+|\/+$/g, '') + '/' :
                    (c.root_path ? c.root_path.replace(/^\/+|\/+$/g, '') + '/' : '');
-      await client.upload(prefix + prefixKey(key), body);
-      return { ok: true, message: 'ok' };
+      const ok = await client.upload(prefix + prefixKey(key), body);
+      return ok ? { ok: true, message: 'ok' } : { ok: false, message: 'SFTP upload failed' };
     } catch (e) { return { ok: false, message: (e as Error).message }; }
   }
 
   if (bt === 'drive' || bt === 'onedrive' || bt === 'dropbox') {
     try {
-      const ok = await uploadToOAuth2Provider({ ...c, backend_type: bt, folder_path: (c.folder_path || c.save_path && c.save_path !== 'custom' ? c.save_path : '')?.toString(), folder_id: (c.folder_id || '').toString() }, prefixKey(key), body);
-      return ok ? { ok: true, message: 'ok' } : { ok: false, message: `Upload failed via ${bt}` };
+      const result = await uploadToOAuth2Provider(oauth2Config(c, bt), prefixKey(key), body);
+      return result.ok ? { ok: true, message: 'ok' } : { ok: false, message: result.message || `Upload failed via ${bt}` };
     } catch (e) { return { ok: false, message: (e as Error).message }; }
   }
 
@@ -294,10 +321,7 @@ async function downloadFromRemote(rc: RemoteEntry, key: string): Promise<{ ok: b
 
   if (bt === 'ftp') {
     try {
-      const client = createFtpClient({
-        host: c.host || c.hostname || '', port: parseInt(c.port || '21'),
-        username: c.username || '', password: c.password || '',
-      });
+      const client = makeFtpClient(c);
       let prefix = (c.savePath && c.savePath !== 'custom') ? c.savePath.replace(/^\/+|\/+$/g, '') + '/' :
                    (c.root_path ? c.root_path.replace(/^\/+|\/+$/g, '') + '/' : '');
       // 兼容旧路径：先试当前 prefixKey 路径，再试无 beecount/ 前缀的旧路径
@@ -308,10 +332,7 @@ async function downloadFromRemote(rc: RemoteEntry, key: string): Promise<{ ok: b
 
   if (bt === 'sftp') {
     try {
-      const client = createSftpClient({
-        host: c.host || c.hostname || '', port: parseInt(c.port || '22'),
-        username: c.username || '', password: c.password || '', privateKey: c.private_key || c.privateKey,
-      });
+      const client = makeSftpClient(c);
       let prefix = (c.savePath && c.savePath !== 'custom') ? c.savePath.replace(/^\/+|\/+$/g, '') + '/' :
                    (c.root_path ? c.root_path.replace(/^\/+|\/+$/g, '') + '/' : '');
       // 兼容旧路径：先试当前 prefixKey 路径，再试无 beecount/ 前缀的旧路径
@@ -322,7 +343,7 @@ async function downloadFromRemote(rc: RemoteEntry, key: string): Promise<{ ok: b
 
   if (bt === 'drive' || bt === 'onedrive' || bt === 'dropbox') {
     try {
-      const body = await downloadFromOAuth2Provider({ ...c, backend_type: bt, folder_path: (c.folder_path || c.save_path && c.save_path !== 'custom' ? c.save_path : '')?.toString(), folder_id: (c.folder_id || '').toString() }, prefixKey(key));
+      const body = await downloadFromOAuth2Provider(oauth2Config(c, bt), prefixKey(key));
       return body ? { ok: true, body } : { ok: false };
     } catch { return { ok: false }; }
   }
@@ -365,10 +386,7 @@ async function deleteFromRemote(rc: RemoteEntry, key: string): Promise<{ ok: boo
   // FTP/SFTP 删除支持（可选）
   if (bt === 'ftp') {
     try {
-      const client = createFtpClient({
-        host: c.host || c.hostname || '', port: parseInt(c.port || '21'),
-        username: c.username || '', password: c.password || '',
-      });
+      const client = makeFtpClient(c);
       let prefix = (c.savePath && c.savePath !== 'custom') ? c.savePath.replace(/^\/+|\/+$/g, '') + '/' :
                    (c.root_path ? c.root_path.replace(/^\/+|\/+$/g, '') + '/' : '');
       // 兼容旧路径：先删当前 prefixKey 路径，再删无 beecount/ 前缀的旧路径
@@ -379,10 +397,7 @@ async function deleteFromRemote(rc: RemoteEntry, key: string): Promise<{ ok: boo
 
   if (bt === 'sftp') {
     try {
-      const client = createSftpClient({
-        host: c.host || c.hostname || '', port: parseInt(c.port || '22'),
-        username: c.username || '', password: c.password || '', privateKey: c.private_key || c.privateKey,
-      });
+      const client = makeSftpClient(c);
       let prefix = (c.savePath && c.savePath !== 'custom') ? c.savePath.replace(/^\/+|\/+$/g, '') + '/' :
                    (c.root_path ? c.root_path.replace(/^\/+|\/+$/g, '') + '/' : '');
       // 兼容旧路径：先删当前 prefixKey 路径，再删无 beecount/ 前缀的旧路径
@@ -393,7 +408,7 @@ async function deleteFromRemote(rc: RemoteEntry, key: string): Promise<{ ok: boo
 
   if (bt === 'drive' || bt === 'onedrive' || bt === 'dropbox') {
     try {
-      const ok = await deleteOAuth2FileByPath({ ...c, backend_type: bt, folder_path: (c.folder_path || c.save_path && c.save_path !== 'custom' ? c.save_path : '')?.toString(), folder_id: (c.folder_id || '').toString() }, prefixKey(key));
+      const ok = await deleteOAuth2FileByPath(oauth2Config(c, bt), prefixKey(key));
       return { ok };
     } catch { return { ok: false }; }
   }
